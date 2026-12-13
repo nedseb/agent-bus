@@ -533,6 +533,20 @@ class RequestStatusTest(TopicTestCase):
         self.send("codex@h", "#wiki", reply_to=q)  # "a" follows this one
         self.assertEqual(self.state(q), "answered")
 
+    def test_reply_to_the_old_name_of_the_asker_does_not_reach_it(self) -> None:
+        self.session("codex@h:b", "s-codex")
+        self.session("codex@h")
+        q = self.send("a", "codex@h:b", expects_reply="one")
+        self.db.register_agent("a2", "claude", "h", previous_id="a")
+        self.execute("UPDATE agents SET session_key = 's-new' WHERE agent_id = 'a'")  # taken over a day later
+        note = self.send("codex@h", "a", reply_to=q)
+        self.assertEqual(self.state(q), "unread")
+        self.assertNotIn(note, [m["id"] for m in self.db.list_messages("codex@h:b", limit=200)])
+        self.send("codex@h:b", "a", reply_to=q)
+        self.assertEqual(self.state(q), "unread")
+        self.send("codex@h", "a2", reply_to=q)
+        self.assertEqual(self.state(q), "answered")
+
     def test_client_name_does_not_answer_for_an_unidentified_session(self) -> None:
         self.db.touch_agent("reviewer", "codex", "h", "steamicc")
         self.session("codex@h")

@@ -8,9 +8,10 @@ from typing import Any
 EXPECTS = ("", "one", "everyone")  # nobody has to reply, one reply is enough, every recipient must reply
 
 
-# The reply `r` reaches the session that asked
+# The reply `r` reaches the session that asked. Its name alone is enough only if this session has no identifier:
+# another session may have taken the name since.
 _REACHES_ASKER = """(
-    r.to_agent = :asker
+    (r.to_agent = :asker AND :asker_key IN ('', :asker))
     OR (:asker_key != '' AND r.to_key = :asker_key)
     OR EXISTS (SELECT 1 FROM message_recipients t WHERE t.message_id = r.id AND t.session_key = :asker_key)
 )"""
