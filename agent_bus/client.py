@@ -206,30 +206,30 @@ class AgentBusClient:
         include_wake_notes: bool = False,
         watching: bool = False,
         include_missed: bool = False,
+        consume_meta: bool | None = None,
     ) -> dict[str, Any]:
         """Return the whole response: `messages`, `wake_notes`, and `missed` after a long absence.
 
         The server reports `missed` only once: set `include_missed` only if you show it.
         """
-        return self._request(
-            "GET",
-            "/api/inbox",
-            params={
-                "agent_id": agent_id,
-                "mark_read": "1" if mark_read else "0",
-                "limit": str(limit),
-                "client_type": client_type,
-                "hostname": hostname,
-                "repo": repo,
-                "session_id": session_id,
-                "cwd": cwd,
-                "touch": "1" if touch else "0",
-                "status": status,
-                "include_wake_notes": "1" if include_wake_notes else "0",
-                "watching": "1" if watching else "0",
-                "include_missed": "1" if include_missed else "0",
-            },
-        )
+        params: dict[str, Any] = {
+            "agent_id": agent_id,
+            "mark_read": "1" if mark_read else "0",
+            "limit": str(limit),
+            "client_type": client_type,
+            "hostname": hostname,
+            "repo": repo,
+            "session_id": session_id,
+            "cwd": cwd,
+            "touch": "1" if touch else "0",
+            "status": status,
+            "include_wake_notes": "1" if include_wake_notes else "0",
+            "watching": "1" if watching else "0",
+            "include_missed": "1" if include_missed else "0",
+        }
+        if consume_meta is not None:
+            params["consume_meta"] = "1" if consume_meta else "0"
+        return self._request("GET", "/api/inbox", params=params)
 
     def fetch_inbox_with_notes(
         self,

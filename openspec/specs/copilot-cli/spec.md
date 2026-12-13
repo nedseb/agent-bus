@@ -30,8 +30,10 @@ and MUST track busy and idle state without consuming unread messages on `userPro
 #### Scenario: Unread message injected on session start or tool completion
 - **WHEN** a `copilot-cli` session triggers `sessionStart` or `postToolUse` with unread messages
   waiting on the bus
-- **THEN** the hook marks the session busy, marks the messages read, and outputs JSON containing
-  `additionalContext` with the formatted messages
+- **THEN** the hook marks the session busy on `postToolUse` (leaving status unchanged on
+  `sessionStart`), fits whole messages within the Copilot CLI `additionalContext` size budget
+  (truncating a single oversized message with a pointer to `bus_history`), marks only the delivered
+  messages read, and outputs JSON containing `additionalContext`
 
 #### Scenario: Session marked idle on stop
 - **WHEN** a `copilot-cli` session triggers `agentStop` (or `Stop`)

@@ -153,12 +153,15 @@ class AgentBusHandler(BaseHTTPRequestHandler):
                     status=status,
                 )
             messages = self.server.db.fetch_inbox(agent_id, mark_read=mark_read, limit=limit)
+            consume_meta = (
+                qs.get("consume_meta", [""])[0] in ("1", "true", "yes") if "consume_meta" in qs else mark_read
+            )
             include_notes = qs.get("include_wake_notes", ["0"])[0] in ("1", "true", "yes")
-            wake_notes = self.server.db.fetch_wake_notes(agent_id, mark_delivered=mark_read) if include_notes else []
+            wake_notes = self.server.db.fetch_wake_notes(agent_id, mark_delivered=consume_meta) if include_notes else []
             inbox: dict[str, Any] = {"agent_id": agent_id, "messages": messages, "wake_notes": wake_notes}
             # Only for clients that show it: the others would lose the notice
             if qs.get("include_missed", ["0"])[0] in ("1", "true", "yes") and (
-                missed := self.server.db.take_missed(agent_id, keep=not mark_read)
+                missed := self.server.db.take_missed(agent_id, keep=not consume_meta)
             ):
                 inbox["missed"] = missed
             self._send_json(HTTPStatus.OK, inbox)

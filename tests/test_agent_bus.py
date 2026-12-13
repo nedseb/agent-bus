@@ -979,6 +979,77 @@ class TestAgentBus(unittest.TestCase):
         )
         self.assertIn("Do not swallow me", res["additionalContext"])
 
+    def test_copilot_cli_session_start_does_not_mark_busy(self) -> None:
+        sid = "cps77777-0000-0000-0000-000000000000"
+        cid = session_agent_id("copilot-cli", sid)
+        run_hook(
+            {"sessionId": sid, "hookEventName": "sessionStart", "cwd": str(self.base)},
+            client_type="copilot-cli",
+            config_path=str(self.cfg_path),
+        )
+        client = AgentBusClient(config_path=str(self.cfg_path))
+        agents = {a["agent_id"]: a for a in client.list_agents()}
+        self.assertNotEqual(agents[cid]["status"], "busy")
+
+    def test_copilot_cli_context_budget_batches_and_truncates_safely(self) -> None:
+        sid = "cpb88888-0000-0000-0000-000000000000"
+        cid = session_agent_id("copilot-cli", sid)
+        client = AgentBusClient(config_path=str(self.cfg_path))
+
+        # 20 messages of 1000 chars each (~20 KiB total): must be delivered across multiple
+        # postToolUse calls, each <= 8192 UTF-8 bytes, with zero messages lost or duplicated.
+        for i in range(20):
+            client.send_message(
+                from_agent="antigravity@test",
+                to_agent=cid,
+                body=f"MSG-{i:02d}-" + ("x" * 993),
+            )
+
+        seen: list[str] = []
+        calls = 0
+        while calls < 10:
+            res = run_hook(
+                {"sessionId": sid, "hookEventName": "postToolUse", "cwd": str(self.base)},
+                client_type="copilot-cli",
+                config_path=str(self.cfg_path),
+            )
+            if not res:
+                break
+            calls += 1
+            ctx = res["additionalContext"]
+            self.assertLessEqual(len(ctx.encode("utf-8")), 8192)
+            for i in range(20):
+                tag = f"MSG-{i:02d}-"
+                if tag in ctx:
+                    seen.append(tag)
+
+        self.assertGreater(calls, 1)
+        self.assertEqual(seen, [f"MSG-{i:02d}-" for i in range(20)])
+
+        # Single oversized message (> 10 KiB): truncated with bus_history pointer and marked read.
+        client.send_message(
+            from_agent="antigravity@test",
+            to_agent=cid,
+            body="BIG-" + ("é" * 6000),
+        )
+        big_res = run_hook(
+            {"sessionId": sid, "hookEventName": "postToolUse", "cwd": str(self.base)},
+            client_type="copilot-cli",
+            config_path=str(self.cfg_path),
+        )
+        self.assertLessEqual(len(big_res["additionalContext"].encode("utf-8")), 8192)
+        self.assertIn("BIG-", big_res["additionalContext"])
+        self.assertIn("bus_history", big_res["additionalContext"])
+        # Marked read so it does not loop forever
+        self.assertEqual(
+            run_hook(
+                {"sessionId": sid, "hookEventName": "postToolUse", "cwd": str(self.base)},
+                client_type="copilot-cli",
+                config_path=str(self.cfg_path),
+            ),
+            {},
+        )
+
     @unittest.skipUnless(Path("/proc/self/fd").is_dir(), "requires /proc")
     def test_requests_do_not_leak_database_connections(self) -> None:
         def open_db_files() -> int:
