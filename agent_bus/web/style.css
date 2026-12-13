@@ -17,6 +17,7 @@
   --antigravity: #6f40b3;
   --copilot-cli: #19706d;
   --copilot-vscode: #19706d;
+  --opencode: #8c5a18;
   font: 15px/1.5 system-ui, sans-serif;
 }
 @media (prefers-color-scheme: dark) {
@@ -38,6 +39,7 @@
     --antigravity: #bd9bf0;
     --copilot-cli: #66c5c0;
     --copilot-vscode: #66c5c0;
+    --opencode: #e2a856;
   }
 }
 * { box-sizing: border-box; }
@@ -110,6 +112,7 @@ main { grid-column: 2; position: relative; display: flex; flex-direction: column
 .antigravity { color: var(--antigravity); }
 .copilot-cli { color: var(--copilot-cli); }
 .copilot-vscode { color: var(--copilot-vscode); }
+.opencode { color: var(--opencode); }
 .everyone { color: var(--group); }
 .head span { overflow-wrap: anywhere; min-width: 0; }
 .subject { font-weight: 600; overflow-wrap: anywhere; }

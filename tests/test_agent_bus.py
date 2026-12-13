@@ -1221,6 +1221,84 @@ class TestAgentBus(unittest.TestCase):
         )
         self.assertIn("Keep unread for VS Code", res["additionalContext"])
 
+    def test_opencode_hooks_delivery_stop_and_not_wakeable(self) -> None:
+        from agent_bus.topics import WAKEABLE_CLIENTS
+
+        self.assertNotIn("opencode", WAKEABLE_CLIENTS)
+
+        sid = "ses_oc11111111"
+        oid = session_agent_id("opencode", sid)
+        client = AgentBusClient(config_path=str(self.cfg_path))
+        client.send_message(from_agent="claude@test", to_agent=oid, body="Ping OpenCode", wake=True)
+
+        # Stop (from session.execution.succeeded/failed/interrupted) marks idle without consuming messages
+        stop_res = run_hook(
+            {"session_id": sid, "hook_event_name": "Stop", "cwd": str(self.base)},
+            client_type="opencode",
+            config_path=str(self.cfg_path),
+        )
+        self.assertEqual(stop_res, {})
+        agents = {a["agent_id"]: a for a in client.list_agents()}
+        self.assertEqual(agents[oid]["status"], "idle")
+
+        # PostToolUse (from tool.hook("execute.after")) marks busy and delivers via hookSpecificOutput
+        hook_res = run_hook(
+            {"session_id": sid, "hook_event_name": "PostToolUse", "cwd": str(self.base)},
+            client_type="opencode",
+            config_path=str(self.cfg_path),
+        )
+        self.assertEqual(hook_res["hookSpecificOutput"]["hookEventName"], "PostToolUse")
+        self.assertIn("Ping OpenCode", hook_res["hookSpecificOutput"]["additionalContext"])
+        agents = {a["agent_id"]: a for a in client.list_agents()}
+        self.assertEqual(agents[oid]["status"], "busy")
+
+        # CLI accepts --client opencode
+        client.send_message(from_agent="claude@test", to_agent=oid, body="Second ping")
+        hook_bin = Path(__file__).resolve().parent.parent / "bin" / "agent-bus-hook"
+        proc = subprocess.run(
+            [sys.executable, str(hook_bin), "--client", "opencode", "--config", str(self.cfg_path)],
+            input=json.dumps({"session_id": sid, "hook_event_name": "UserPromptSubmit", "cwd": str(self.base)}),
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        out = json.loads(proc.stdout)
+        self.assertEqual(out["hookSpecificOutput"]["hookEventName"], "UserPromptSubmit")
+        self.assertIn("Second ping", out["hookSpecificOutput"]["additionalContext"])
+
+        # Two OpenCode sessions created seconds apart share the `ses_` + timestamp prefix
+        # and MUST resolve to distinct agent IDs.
+        id_1 = session_agent_id("opencode", "ses_d90839bfcffe3g38ogj2FCX8pw")
+        id_2 = session_agent_id("opencode", "ses_d90839be6ffekUZXZcTMJuEMxy")
+        self.assertNotEqual(id_1, id_2)
+        self.assertTrue(id_1.endswith(":j2FCX8pw"))
+        self.assertTrue(id_2.endswith(":TMJuEMxy"))
+
+    def test_watch_refuses_opencode_without_consuming_messages(self) -> None:
+        sid = "ses_ocw9999"
+        oid = session_agent_id("opencode", sid)
+        client = AgentBusClient(config_path=str(self.cfg_path))
+        client.send_message(from_agent="antigravity@test", to_agent=oid, body="Keep unread for OpenCode")
+
+        script = Path(__file__).resolve().parent.parent / "bin" / "agent-bus-watch"
+        proc = subprocess.run(
+            [sys.executable, str(script), "--agent-id", oid, "--timeout", "1", "--config", str(self.cfg_path)],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("not useful with OpenCode", proc.stderr)
+        self.assertNotIn("agent-bus-wake", proc.stderr)
+
+        res = run_hook(
+            {"session_id": sid, "hook_event_name": "PostToolUse", "cwd": str(self.base)},
+            client_type="opencode",
+            config_path=str(self.cfg_path),
+        )
+        self.assertIn("Keep unread for OpenCode", res["hookSpecificOutput"]["additionalContext"])
+
     @unittest.skipUnless(Path("/proc/self/fd").is_dir(), "requires /proc")
     def test_requests_do_not_leak_database_connections(self) -> None:
         def open_db_files() -> int:

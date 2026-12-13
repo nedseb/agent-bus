@@ -57,6 +57,7 @@ test("a session is named by its client and task, or its short identifier", () =>
     "claude@pc:7ef6": agent("claude", "s2"),
     "copilot-cli@pc:9": agent("copilot-cli", "s3"),
     "copilot-vscode@pc:a": agent("copilot-vscode", "s5"),
+    "opencode@pc:b": agent("opencode", "s6"),
     "claude@pc": agent("claude", "claude@pc"),
     "new-client@pc:1": agent("new-client", "s4", "x"),
   });
@@ -64,6 +65,7 @@ test("a session is named by its client and task, or its short identifier", () =>
   assert.equal(names.get("claude@pc:7ef6"), "Claude · 7ef6");
   assert.equal(names.get("copilot-cli@pc:9"), "Copilot · 9");
   assert.equal(names.get("copilot-vscode@pc:a"), "Copilot (VS Code) · a");
+  assert.equal(names.get("opencode@pc:b"), "OpenCode · b");
   assert.equal(names.get("claude@pc"), "Claude · pc");
   assert.equal(names.get("new-client@pc:1"), "new-client · x");
 });

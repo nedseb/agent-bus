@@ -6,6 +6,7 @@ const CLIENTS = {
   antigravity: "Antigravity",
   "copilot-cli": "Copilot",
   "copilot-vscode": "Copilot (VS Code)",
+  opencode: "OpenCode",
 };
 const MAX_LINES = 6;
 const MAX_CHARS = 600;

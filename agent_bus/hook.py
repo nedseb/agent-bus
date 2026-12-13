@@ -247,11 +247,11 @@ def run_hook(
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="agent-bus inbox hook for Antigravity / Claude Code / Codex / Copilot (CLI and VS Code)."
+        description="agent-bus inbox hook for Antigravity / Claude Code / Codex / Copilot / OpenCode."
     )
     parser.add_argument(
         "--client",
-        choices=["antigravity", "claude", "codex", "copilot-cli", "copilot-vscode"],
+        choices=["antigravity", "claude", "codex", "copilot-cli", "copilot-vscode", "opencode"],
         default=None,
         help="Explicit host agent type (auto-detected from stdin if omitted).",
     )
