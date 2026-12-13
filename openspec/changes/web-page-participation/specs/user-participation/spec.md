@@ -17,12 +17,12 @@ visible tab.
 - **THEN** the agent receives the reply and the request becomes answered
 
 ### Requirement: The user can ask a question
-The page SHALL send a question to the selected topic by default, to every session by default when "All messages" is
+The page SHALL send a question to the selected topic by default, to every session by default when "All" is
 selected, or to the session chosen by the user. The button MUST say how many sessions will receive it. A question
 always expects a reply.
 
 #### Scenario: Who owns this PR
-- **WHEN** "All messages" is selected, six sessions are active and the user writes "Who owns PR #123?"
+- **WHEN** "All" is selected, six sessions are active and the user writes "Who owns PR #123?"
 - **THEN** the button reads "Ask 6 sessions", and these six sessions receive the question
 
 #### Scenario: Everyone must answer
@@ -48,7 +48,7 @@ recipients that have not read it, nor wake them.
 
 #### Scenario: Closing a request between agents
 - **WHEN** the user closes a waiting request
-- **THEN** it shows "Closed" and leaves the "Waiting" filter
+- **THEN** its conversation moves to the recent ones, marked "Closed"
 
 ### Requirement: Waking sessions is explicit
 The page SHALL offer to wake the idle recipients of a question, unchecked by default, and name beforehand the sessions
@@ -86,7 +86,7 @@ and its machine's wake daemon contacted the bus in the last minute.
 ### Requirement: The user can remind silent recipients
 The page SHALL offer to remind the recipients of an open question of the user: those that have not read it and, when
 everyone must answer, those that read it without replying. It names them beforehand as for a wake-up. A reminder
-presents the same question again and MUST NOT add a message to the feed.
+presents the same question again and MUST NOT add a message to the conversation.
 
 #### Scenario: One reply is enough
 - **WHEN** the user reminds a question that one session has read in silence and two have not read

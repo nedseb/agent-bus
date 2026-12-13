@@ -1,119 +1,100 @@
-// The page: asks the bus for its state, and shows it. What comes from agents only goes through text nodes.
+// The page: asks the bus for its state, and shows it.
 
+import { forgetUnused, h, keep, sync } from "./dom.js";
+import { format, inline, plainText } from "./format.js";
 import {
-  arrange,
-  arrangeWaiting,
+  address,
+  approvalEntries,
   decisionsAwaited,
-  describe,
   firstLines,
   isGroup,
-  linkify,
-  clientName,
-  merge,
+  lineColor,
+  listPeople,
   newDecisions,
+  peopleNames,
   pickLanguage,
+  progress,
+  readAddress,
   sessionNames,
   sessionsAwaiting,
+  stops,
+  subjectChange,
+  who,
 } from "./logic.js";
 import { translator } from "./texts.js";
 
 const VISIBLE_DELAY = 2000;
 const HIDDEN_DELAY = 10000;
+const FINISHED = 50; // finished conversations to ask for, and to add each time the user wants older ones
 
 const language = pickLanguage(navigator.languages ?? []);
 const t = translator(language);
 const formats = {
   time: new Intl.DateTimeFormat(language, { hour: "2-digit", minute: "2-digit" }),
-  day: new Intl.DateTimeFormat(language, { weekday: "long", day: "numeric", month: "long" }),
-  short: new Intl.DateTimeFormat(language, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }),
+  day: new Intl.DateTimeFormat(language, { day: "numeric", month: "short" }),
   full: new Intl.DateTimeFormat(language, { dateStyle: "full", timeStyle: "medium" }),
 };
 const $ = (id) => document.getElementById(id);
-const feed = $("feed");
+const list = $("list");
+const talk = $("talk");
+const wide = matchMedia("(min-width: 801px)"); // the list and a conversation side by side: same width in style.css
 
-let view = readView();
+let place = readAddress(location.hash); // the selected tab, and what is open: "message/12", "wait/3" or null
+let followed = null; // session that has its own tab
 let data = null; // last state received
+let shown = null; // tab and open message that `data` answers to
 let names = new Map();
-let messages = new Map(); // loaded messages of the view
-let hasOlder = false;
+let limit = FINISHED;
 let etag = "";
-let opened = false; // the view was shown once
 let awaited = null; // decisions of the user that were already known
 let lostSince = null;
 let timer = 0;
-let request = null; // current poll, aborted when the view changes
-let target = null; // message to show as soon as it is there
+let request = null; // current poll, aborted when the user goes elsewhere
+let day = "";
 const expanded = new Set(); // long messages shown whole
-const below = new Set(); // new messages the user has not reached yet
-const above = new Set(); // new replies to questions higher up
+const reported = new Map(); // conversation -> last message already reported as seen
 
-// Elements
+// Words and small elements
 
-function h(tag, properties = {}, ...children) {
-  const element = document.createElement(tag);
-  for (const [name, value] of Object.entries(properties)) {
-    if (value === undefined || value === false) continue;
-    if (name.startsWith("on")) element.addEventListener(name.slice(2), value);
-    else if (name === "class") element.className = value;
-    else element.setAttribute(name, value === true ? "" : value);
-  }
-  element.append(...children.flat().filter((child) => child !== null && child !== undefined && child !== false));
-  return element;
+const dateOf = (seconds) => new Date(seconds * 1000);
+
+/** Write a time of today, or a date; with `hours`, always the time. */
+function when(seconds, hours = false) {
+  const date = dateOf(seconds);
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+  const time = formats.time.format(date);
+  if (date.toDateString() === new Date().toDateString()) return time;
+  const name = date.toDateString() === yesterday.toDateString() ? t("yesterday") : formats.day.format(date);
+  return hours ? `${name} ${time}` : name;
 }
 
-/** Make `children` the content of `parent` without touching those already in place. */
-function sync(parent, children) {
-  children.forEach((child, index) => {
-    if (parent.childNodes[index] !== child) parent.insertBefore(child, parent.childNodes[index] ?? null);
+const timeElement = (seconds, hours) =>
+  h("time", { datetime: dateOf(seconds).toISOString(), title: formats.full.format(dateOf(seconds)) }, when(seconds, hours));
+
+const elements = (parts) =>
+  parts.map((part) => {
+    if (typeof part === "string") return part;
+    if (part.code) return h("code", {}, elements(part.code));
+    if (part.bold) return h("strong", {}, elements(part.bold));
+    return h("a", { href: part.url, title: part.url, target: "_blank", rel: "noopener noreferrer" }, part.label ?? part.url);
   });
-  while (parent.childNodes.length > children.length) parent.lastChild.remove();
-}
 
-const cache = new Map(); // key -> { content, element }: an element lives as long as its content is the same
-let used = new Set();
+const blocks = (content) =>
+  content.map((block) => {
+    if (block.type === "code") return h("pre", { tabindex: "0" }, block.text);
+    if (block.type === "text") return h("p", {}, elements(block.parts));
+    return h(
+      block.ordered ? "ol" : "ul",
+      {},
+      block.items.map((item) => h("li", { value: item.number }, blocks(item.blocks))),
+    );
+  });
 
-function keep(key, content, build) {
-  const text = JSON.stringify(content);
-  let entry = cache.get(key);
-  if (entry?.content !== text) {
-    const before = entry?.element;
-    entry = { content: text, element: build() };
-    cache.set(key, entry);
-    if (before) restore(before, entry.element);
-  }
-  used.add(key);
-  return entry.element;
-}
-
-/** Keep what the user opened and focused when an element is replaced. */
-function restore(before, after) {
-  const opened = [...before.querySelectorAll("details")];
-  if (before.matches("details")) after.open = before.open;
-  [...after.querySelectorAll("details")].forEach((details, i) => (details.open = opened[i]?.open ?? false));
-  const focusable = "summary, button, a";
-  const index = [...before.querySelectorAll(focusable)].indexOf(document.activeElement);
-  if (index >= 0) queueMicrotask(() => after.querySelectorAll(focusable)[index]?.focus({ preventScroll: true }));
-  if (before.dataset.id) watcher.unobserve(before);
-}
-
-const withLinks = (text) =>
-  linkify(text).map((part) =>
-    typeof part === "string" ? part : h("a", { href: part.url, target: "_blank", rel: "noopener noreferrer" }, part.url),
-  );
-
-const facts = (...pairs) =>
-  h("dl", { class: "facts" }, pairs.filter(([, value]) => value).flatMap(([term, value]) => [h("dt", {}, term), h("dd", {}, value)]));
-
-const nameOf = (id) => names.get(id) ?? id;
-const clientOf = (id) => data.agents[id]?.client ?? id.split("@")[0];
-
-function person(id) {
-  if (id === "all") return h("span", { class: "everyone" }, t("everyone"));
-  if (isGroup(id)) return h("span", { class: "everyone" }, t("everyoneIn", { topic: id.slice(1) }));
-  const client = clientOf(id);
-  const known = ["claude", "codex", "antigravity", "copilot-cli", "copilot-vscode", "opencode"].includes(client);
-  return h("span", { class: known ? client : undefined, title: id }, nameOf(id));
-}
+const facts = (...pairs) => {
+  const known = pairs.filter(([, value]) => value);
+  return h("dl", {}, known.flatMap(([term, value]) => [h("dt", {}, term), h("dd", {}, value)]));
+};
 
 const agentFacts = (id) => {
   const agent = data.agents[id] ?? {};
@@ -122,333 +103,482 @@ const agentFacts = (id) => {
     [t("folder"), agent.folder],
     [t("task"), agent.task],
     [t("title"), agent.title],
-    [t("since"), agent.since && formats.short.format(new Date(agent.since * 1000))],
+    [t("since"), agent.since && when(agent.since, true)],
     [t("identifier"), id],
   ];
 };
 
-// Decisions of the user
+const textOf = (id) => names.get(id)?.text ?? id;
+const clientOf = (id) => names.get(id)?.client ?? id;
+const about = (ids) => ids.map((id) => [id, names.get(id), data.agents[id]?.session]); // to build again when a name changes
 
-/** Say where the user answers, and offer to hide what is settled. `body` says what to hide. */
-function decisionBox(id, body, gone = false) {
-  const hide = async (event) => {
-    event.target.disabled = true;
-    try {
-      await call("/web/hide", body);
-    } catch (error) {
-      if (!(error instanceof Refusal)) throw error;
-      event.target.disabled = false;
-    }
-    poll();
-  };
-  return h(
-    "div",
-    { class: "box" },
-    h("p", {}, t("approvalTitle")),
-    h("p", {}, t("approvalWhere")),
-    // What is known under this name now describes another session
-    h("div", {}, gone ? facts([t("identifier"), id]) : [h("strong", {}, clientName(clientOf(id))), facts(...agentFacts(id))]),
-    h("button", { type: "button", title: t("hideHelp"), onclick: hide }, t("hide")),
-  );
+/** Say in which window the user answers: its folder, and its machine when the bus knows several. */
+function answerIn(id) {
+  const { folder, machine } = data.agents[id] ?? {};
+  const machines = new Set(Object.values(data.agents).map((agent) => agent.machine));
+  return [t("answerIn", { name: textOf(id) }), folder && t("folderOf", { folder }), machines.size > 1 && machine].filter(Boolean).join(", ");
 }
 
-function waitElement(wait) {
-  const date = new Date(wait.created_at * 1000);
-  return keep(`wait ${wait.id}`, [wait, nameOf(wait.agent), data.agents[wait.agent]], () =>
-    h(
-      "article",
-      { class: "message approval wait", "data-wait": wait.id },
-      h(
-        "div",
-        { class: "head" },
-        wait.gone ? h("span", {}, wait.agent) : person(wait.agent),
-        h("time", { datetime: date.toISOString(), title: formats.full.format(date) }, formats.short.format(date)),
-      ),
-      h("p", { class: "subject" }, withLinks(wait.question)),
-      decisionBox(wait.agent, { wait: wait.id }, wait.gone),
-    ),
-  );
-}
+// Tabs
 
-// Messages
+const sameTab = (a, b) => a.kind === b.kind && a.value === b.value;
+const keyOf = (tab) => `${tab.kind}:${tab.value}`;
+const sessionName = (key) => {
+  const id = Object.keys(data.agents).find((other) => data.agents[other].session === key);
+  return id ? names.get(id).name : key;
+};
 
-function messageElement(message, { orphan, dated }) {
-  const state = describe(message, names, t);
-  const date = new Date(message.created_at * 1000);
-  const short = expanded.has(message.id) ? null : firstLines(message.body);
-  const long = firstLines(message.body) !== null;
-  const approvals = message.status.recipients.filter((r) => r.reply === "needs_user" && state.tone === "user");
-  const toggle = () => {
-    expanded.has(message.id) ? expanded.delete(message.id) : expanded.add(message.id);
-    render();
-  };
-  const reading = (r) => {
-    if (r.reply) return t(r.reply === "answered" ? "personAnswered" : "personNeedsUser");
-    if (!r.read) return t("personUnread");
-    return t(message.expects_reply ? "personRead" : "personReadOnly");
-  };
-  const classes = ["message", isGroup(message.to) && "group", approvals.length > 0 && "approval"];
-  return h(
-    "article",
-    { class: classes.filter(Boolean).join(" "), "data-id": message.id },
+function tabElement(tab, label, { unseen = 0, waiting = false } = {}) {
+  const current = sameTab(tab, place.tab);
+  const href = address(tab, wide.matches ? place.open : null);
+  const mark = waiting ? t("approvalMark") : unseen > 0 && t("newMessages");
+  const closable = tab.kind === "session";
+  return keep(`tab ${keyOf(tab)}`, [label, current, href, mark], () =>
     h(
       "div",
-      { class: "head" },
-      person(message.from),
-      h("span", {}, h("span", { class: "arrow", role: "img", "aria-label": t("to") }, "→ "), person(message.to)),
-      h("time", { datetime: date.toISOString(), title: formats.full.format(date) }, (dated ? formats.short : formats.time).format(date)),
-    ),
-    orphan && h("p", { class: "quiet" }, t("replyTo", { id: message.reply_to })),
-    message.subject && h("p", { class: "subject" }, withLinks(message.subject)),
-    h("p", { class: "body" }, withLinks(short ?? message.body)),
-    long && h("button", { type: "button", "aria-expanded": String(short === null), onclick: toggle }, t(short === null ? "showLess" : "showMore")),
-    // Several sessions can wait in one request: each is hidden on its own
-    approvals.map((r) => decisionBox(r.agent_id, { reply: r.reply_id })),
-    h(
-      "details",
-      { class: "state" },
-      h("summary", { class: state.tone }, state.text),
-      facts(
-        [t("sender"), message.from],
-        ...message.status.recipients.map((r, i) => [i ? " " : t("recipients"), `${r.agent_id} · ${reading(r)}`]),
+      { class: `tab ${lineColor(tab.kind === "topic" ? tab.value : "")}` },
+      h(
+        "a",
+        { href, "aria-current": current && "page" },
+        h("span", {}, label),
+        mark && h("i", { class: waiting ? "mark you" : "mark", title: mark, role: "img", "aria-label": mark }),
       ),
+      closable && h("button", { type: "button", "aria-label": t("closeTab", { name: label }), onclick: closeSession }, "✕"),
     ),
   );
 }
 
-function messageIn(thread, message, options) {
-  const { seen, ...content } = message;
-  const people = [message.from, message.to, ...message.status.recipients.map((r) => r.agent_id)];
-  const shown = [content, options, expanded.has(message.id), people.map((id) => [nameOf(id), data.agents[id]])];
-  const element = keep(`message ${thread}/${message.id}`, shown, () => messageElement(message, options));
-  element.classList.toggle("new", !seen);
-  watcher.observe(element);
-  return element;
+function closeSession() {
+  followed = null;
+  if (place.tab.kind === "session") location.hash = address({ kind: "all", value: "" }, wide.matches ? place.open : null);
+  else render();
+  $("tabs").querySelector("[aria-current]")?.focus();
 }
 
-function threadElement({ message, replies }, dated) {
-  const element = keep(`thread ${message.id}`, null, () => h("div", { class: "thread" }, h("div"), h("div", { class: "replies" })));
-  const orphan = message.reply_to !== null && !dated;
-  const first = messageIn(message.id, message, { orphan, dated });
-  if (element.firstChild !== first) element.firstChild.replaceWith(first);
-  sync(element.lastChild, replies.map((reply) => messageIn(message.id, reply, { orphan: false, dated })));
-  return element;
+function renderTabs() {
+  const tabs = [tabElement({ kind: "all", value: "" }, t("everything"), data)];
+  const topics = [...data.topics];
+  // The topic of an old address may no longer be listed
+  if (place.tab.kind === "topic" && !topics.some((topic) => topic.name === place.tab.value)) topics.push({ name: place.tab.value });
+  tabs.push(...topics.map((topic) => tabElement({ kind: "topic", value: topic.name }, topic.name, topic)));
+  if (followed !== null) tabs.push(tabElement({ kind: "session", value: followed }, sessionName(followed)));
+  sync($("tabs"), tabs);
 }
 
-function feedContent() {
-  const list = [...messages.values()];
-  if (view.kind === "waiting") {
-    const { current, older } = arrangeWaiting(list);
-    const { waits } = data.waiting;
-    const content = waits.filter((wait) => !wait.older).map(waitElement);
-    const oldWaits = waits.filter((wait) => wait.older).map(waitElement);
-    content.push(...current.map((thread) => threadElement(thread, true)));
-    if (!content.length) content.push(keep("empty waiting", null, () => h("p", { class: "empty" }, t("emptyWaiting"))));
-    if (older.length + oldWaits.length) {
-      const group = keep("older", null, () => h("details", { class: "older" }, h("summary"), h("div")));
-      group.firstChild.textContent = t("older", { n: older.length + oldWaits.length });
-      sync(group.lastChild, [...oldWaits, ...older.map((thread) => threadElement(thread, true))]);
-      content.push(group);
-    }
-    return content;
-  }
-  if (!list.length) {
-    const text = view.kind === "topic" ? "emptyTopic" : "emptyAll";
-    return [keep(text, null, () => h("p", { class: "empty" }, view.kind === "topic" ? t("emptyTopic") : t("emptyAll")))];
-  }
-  const content = [];
-  if (hasOlder) content.push(keep("load", null, () => h("button", { type: "button", onclick: loadOlder }, t("loadOlder"))));
-  let day = "";
-  for (const thread of arrange(list)) {
-    const date = new Date(thread.message.created_at * 1000);
-    if (date.toDateString() !== day) {
-      day = date.toDateString();
-      content.push(keep(`day ${day}`, null, () => h("p", { class: "day" }, formats.day.format(date))));
-    }
-    content.push(threadElement(thread, false));
-  }
-  return content;
+const showTab = () => $("tabs").querySelector("[aria-current]")?.parentElement.scrollIntoView({ block: "nearest", inline: "nearest" });
+
+// Sessions
+
+const isActive = (session) => session.state !== "offline";
+
+function stateText({ state, last_seen: seen }) {
+  if (state === "working") return t("working");
+  if (state === "offline") return t("offlineSince", { time: when(seen, true) });
+  return seen === null ? t("idle") : t("idleSince", { time: when(seen, true) });
 }
 
-// Topics and sessions
-
-function viewLink(href, label, n, countText, { current, user } = {}) {
-  return keep(`view ${href}`, [label, n, current, user], () =>
+function sessionElement(session, where) {
+  const { id, state, topics, last } = session;
+  const agent = data.agents[id];
+  const state_ = stateText(session);
+  // Most sessions follow the topic of their folder: only say what is not expected
+  const follows = topics.length === 0 ? t("noTopic") : topics.join() !== agent.folder && t("follows", { topics: topics.join(", ") });
+  const time = last && when(last.at);
+  const href = address({ kind: "session", value: agent.session });
+  return keep(`session ${where} ${id}`, [session, agent, names.get(id), state_, time], () =>
     h(
       "a",
-      { href, "aria-current": current && "page" },
-      h("span", {}, label),
-      n > 0 && h("span", { class: user ? "count user" : "count", title: t(countText, { n }), "aria-label": t(countText, { n }) }, n),
+      { class: "session", href, title: id },
+      h("i", { class: state === "working" ? "dot" : "dot idle" }),
+      h("span", { class: "name" }, agent.task || agent.title || names.get(id).name),
+      h("small", {}, [clientOf(id), agent.folder, state_, follows].filter(Boolean).join(" · ")),
+      last && h("small", { class: "last" }, t("lastMessage", { title: plainText(last.title), time })),
     ),
   );
 }
 
-function sessionElement(session) {
-  const states = { working: "working", idle: "idle", watching: "watching", offline: "off" };
-  const alone = session.topics.length === 0;
-  return keep(`session ${session.id}`, [session, nameOf(session.id), data.agents[session.id]], () =>
-    h(
-      "details",
-      { class: "session" },
-      h(
-        "summary",
-        {},
-        h("span", { class: `dot ${session.state}` }),
-        h("span", { class: `name ${clientOf(session.id).replace(/[^\w-]/g, "")}` }, nameOf(session.id)),
-        h("small", {}, t(states[session.state])),
-      ),
-      facts(...agentFacts(session.id), [t("topics"), alone ? t("noTopic") : session.topics.map((topic) => `# ${topic}`).join(", ")]),
-    ),
+function renderSessions() {
+  const order = (a, b) => (a.state === "working" ? 0 : 1) - (b.state === "working" ? 0 : 1) || textOf(a.id).localeCompare(textOf(b.id));
+  const active = data.sessions.filter(isActive).sort(order);
+  const offline = data.sessions.filter((session) => !isActive(session)).sort((a, b) => b.last_seen - a.last_seen);
+  const working = active.filter((session) => session.state === "working");
+  sync(
+    $("at-work"),
+    keep("at work", working.length, () => h("span", {}, h("i", { class: working.length ? "dot" : "dot idle" }), t("atWork", { n: working.length }))),
   );
-}
-
-function renderSide() {
-  const { waiting, topics } = data;
-  const isTopic = view.kind === "topic";
-  sync($("views"), [
-    viewLink("#waiting", t("waiting"), waiting.count, "waitingCount", {
-      current: view.kind === "waiting",
-      user: decisionsAwaited(waiting).length > 0,
-    }),
-    viewLink("#all", t("everything"), data.unseen, "unseen", { current: view.kind === "all" }),
-    keep("caption topics", null, () => h("h2", { class: "caption" }, t("topics"))),
-    ...topics.map(({ name, unseen }) =>
-      viewLink(`#topic/${encodeURIComponent(name)}`, `# ${name}`, unseen, "unseen", { current: isTopic && view.topic === name }),
-    ),
-  ]);
-
-  const listed = data.sessions.filter((session) => !isTopic || session.topics.includes(view.topic));
-  const order = ["working", "watching", "idle"];
-  const active = listed
-    .filter((session) => session.state !== "offline")
-    .sort((a, b) => order.indexOf(a.state) - order.indexOf(b.state) || nameOf(a.id).localeCompare(nameOf(b.id)));
-  const offline = listed.filter((session) => session.state === "offline");
-  const caption = isTopic ? t("inTopic", { topic: view.topic }) : t("sessions");
-  const content = [keep("caption sessions", caption, () => h("h2", { class: "caption" }, caption)), ...active.map(sessionElement)];
-  if (isTopic && !active.length) content.push(keep("no session", null, () => h("p", { class: "quiet" }, t("noSession"))));
+  const content = active.map((session) => sessionElement(session, "menu"));
   if (offline.length) {
-    const group = keep("offline", null, () => h("details", { class: "offline" }, h("summary"), h("div")));
+    const group = keep("offline", null, () => h("details", {}, h("summary"), h("div")));
     group.firstChild.textContent = t("offline", { n: offline.length });
-    sync(group.lastChild, offline.map(sessionElement));
+    sync(group.lastChild, offline.map((session) => sessionElement(session, "menu")));
     content.push(group);
   }
   sync($("sessions"), content);
+  return working;
 }
 
-// Scrolling, and what the user has seen
+// List of conversations
 
-const atEnd = () => feed.scrollHeight - feed.scrollTop - feed.clientHeight < 40;
-const inView = new Set(); // elements on screen
-const reported = new Set(); // messages already reported as seen
+const isOpen = (key) => key === place.open;
 
-const watcher = new IntersectionObserver(
-  (entries) => {
-    for (const { target: element, isIntersecting, intersectionRatio, intersectionRect } of entries) {
-      // Half of a message, or a good part of a tall one
-      if (isIntersecting && (intersectionRatio >= 0.5 || intersectionRect.height >= 120)) inView.add(element);
-      else inView.delete(element);
-    }
-    noticeSeen();
-  },
-  { root: feed, threshold: [0, 0.25, 0.5, 1] },
-);
+function heroElement(entry, large) {
+  const { key, title, agents, gone, at } = entry;
+  const time = when(at);
+  const alone = agents.length === 1 && !gone;
+  const name = gone ? agents[0] : alone ? textOf(agents[0]) : listPeople(agents, names, data.agents, language);
+  const text = gone ? t("goneSession", { name }) : alone ? answerIn(agents[0]) : t("severalAsk", { name });
+  return keep(`row ${key}`, [entry, large, text, time, isOpen(key), keyOf(place.tab)], () =>
+    h(
+      "a",
+      { class: large ? "hero large" : "hero", href: address(place.tab, key), "data-key": key, "aria-current": isOpen(key) },
+      large && h("small", {}, t("approval")),
+      timeElement(at),
+      h("span", { class: "title" }, plainText(title)),
+      h("span", { class: "who" }, text),
+    ),
+  );
+}
 
-let seenTimer = 0;
-function noticeSeen() {
-  if (document.visibilityState !== "visible") return;
-  for (const element of inView) {
-    const id = Number(element.dataset.id);
-    below.delete(id);
-    above.delete(id);
+function rowElement(conversation) {
+  const { id, title, last_subject: subject, topic, group, unseen, at } = conversation;
+  const key = `message/${id}`;
+  const running = group === "running";
+  const text = (running && progress(conversation, names, data.agents, t, language)) || who(conversation, names, data.agents, t, language);
+  const { answered, missing } = stops(conversation, names, data.agents, t);
+  const content = [title, subject, topic, group, unseen > 0, at, text, answered, missing.length, isOpen(key), keyOf(place.tab), when(at)];
+  return keep(`row ${key}`, content, () => {
+    const track = [...Array(Math.min(answered, 6)).fill(false), ...missing.map(() => true)];
+    return h(
+      "a",
+      {
+        class: `${running ? "run" : "row"} ${lineColor(topic)}${unseen ? " new" : ""}`,
+        href: address(place.tab, key),
+        "data-key": key,
+        "aria-current": isOpen(key),
+      },
+      h("span", { class: "title" }, plainText(title), unseen > 0 && h("span", { class: "hidden" }, ` (${t("newMessages")})`)),
+      timeElement(at),
+      subject && h("span", { class: "who" }, t("nowAbout", { subject: plainText(subject) })),
+      running &&
+        missing.length > 0 &&
+        h("span", { class: "track", "aria-hidden": "true" }, track.map((miss, i) => [i > 0 && h("b", { class: miss ? "gap" : "" }), h("i", { class: miss ? "miss" : "" })])),
+      h("span", { class: "who" }, text),
+    );
+  });
+}
+
+const heading = (key, text) => keep(`heading ${key}`, text, () => h("h2", {}, text));
+
+/** Say whose tab it is. */
+function sessionHeader() {
+  const session = data.sessions.find(({ id }) => data.agents[id].session === place.tab.value);
+  if (!session) return null;
+  const { id, topics } = session;
+  const text = [clientOf(id), data.agents[id].folder, stateText(session)].filter(Boolean).join(" · ");
+  const follows = topics.length ? t("follows", { topics: topics.join(", ") }) : t("noTopic");
+  return keep("session header", [id, text, follows, data.agents[id]], () =>
+    h("div", { class: "about" }, h("p", {}, text), h("details", {}, h("summary", {}, t("details")), h("p", {}, follows), facts(...agentFacts(id)))),
+  );
+}
+
+function renderList() {
+  const { current, older } = approvalEntries(data, place.tab);
+  const groups = { running: [], recent: [], older: [] };
+  for (const conversation of data.conversations) groups[conversation.group]?.push(conversation);
+  const content = [];
+  if (place.tab.kind === "session") content.push(sessionHeader());
+  if (current.length > 1) content.push(heading("approvals", t("approvalCount", { n: current.length })));
+  content.push(...current.map((entry, index) => heroElement(entry, index === 0)));
+  if (!current.length && place.tab.kind !== "session") content.push(keep("calm", null, () => h("p", { class: "calm" }, t("noApproval"))));
+  if (data.conversations.some((conversation) => conversation.unseen) || unseenHere()) {
+    content.push(keep("mark seen", null, () => h("button", { type: "button", class: "quiet", onclick: markTabSeen }, t("markSeen"))));
   }
-  renderPills();
-  clearTimeout(seenTimer);
-  seenTimer = setTimeout(reportSeen, 600);
+  if (groups.running.length) content.push(heading("running", t("running")), groups.running.map(rowElement));
+  if (groups.recent.length) {
+    const recent = keep("recent", null, () => h("div", { class: "rows" }));
+    sync(recent, groups.recent.map(rowElement));
+    content.push(heading("recent", t("recent")), recent);
+  }
+  if (data.more) content.push(keep("more", null, () => h("button", { type: "button", class: "quiet", onclick: showOlder }, t("showOlder"))));
+  if (groups.older.length + older.length) {
+    const group = keep("older", null, () => h("details", { class: "older" }, h("summary"), h("div")));
+    group.firstChild.textContent = t("older", { n: groups.older.length + older.length });
+    sync(group.lastChild, older.map((entry) => heroElement(entry, false)), groups.older.map(rowElement));
+    content.push(group);
+  }
+  if (!data.conversations.length && !current.length && !older.length) {
+    const text = t(place.tab.kind === "all" ? "emptyAll" : "emptyTab");
+    content.push(keep("empty", text, () => h("p", { class: "about" }, text)));
+  }
+  sync($("rows"), content);
 }
+
+function unseenHere() {
+  if (place.tab.kind === "all") return data.unseen > 0;
+  return place.tab.kind === "topic" && data.topics.some((topic) => topic.name === place.tab.value && topic.unseen > 0);
+}
+
+// Open conversation
+
+const FACES = { Codex: "Cx", Copilot: "Co", "Copilot (VS Code)": "Co" };
+const face = (client, kind = "") => h("span", { class: `face ${kind}`, "aria-hidden": "true" }, FACES[client] ?? client[0].toUpperCase());
+
+/** Say where the user answers, and offer to hide what is settled. `body` says what to hide. */
+function approvalBox(id, body, gone = false) {
+  const where = gone ? "" : answerIn(id);
+  const hide = async (event) => {
+    event.target.disabled = true;
+    await attempt(() => call("/web/hide", body));
+    event.target.disabled = false;
+    if (data) poll(); // unless the user signed out meanwhile
+  };
+  return keep(`approval ${JSON.stringify(body)}`, [id, names.get(id), where, gone], () =>
+    h(
+      "div",
+      { class: "ask" },
+      h("p", { class: "asks" }, gone ? t("goneSession", { name: id }) : t("asks", { name: clientOf(id) })),
+      !gone && h("p", {}, `${where}.`),
+      h("p", {}, t("givenThere")),
+      h("button", { type: "button", title: t("hideHelp"), onclick: hide }, t("hide")),
+    ),
+  );
+}
+
+/** Say to whom a message goes when it is not obvious: to a group, or to one of several people. */
+function recipient(message, people, crowd) {
+  if (message.to === "all") return t("everyone");
+  if (isGroup(message.to)) return t("group", { topic: message.to.slice(1) });
+  const { client, detail } = people.get(message.to) ?? { client: message.to, detail: "" };
+  return crowd && t("toPerson", { name: detail ? `${client} (${detail})` : client });
+}
+
+function messageElement(message, { subject, people, crowd, next }) {
+  const { client, detail } = people.get(message.from);
+  const short = firstLines(message.body);
+  const whole = short === null || expanded.has(message.id);
+  const toggle = () => {
+    if (!expanded.delete(message.id)) expanded.add(message.id);
+    render();
+  };
+  return h(
+    "article",
+    { class: `msg ${next}`, "data-id": message.id },
+    face(client),
+    h(
+      "div",
+      { class: "body" },
+      h(
+        "div",
+        { class: "by" },
+        h("strong", { title: message.from }, client),
+        detail && h("span", {}, detail),
+        h("span", {}, recipient(message, people, crowd)),
+        timeElement(message.created_at, true),
+      ),
+      subject && h("h3", {}, elements(inline(message.subject))),
+      h("div", { class: "text" }, blocks(format(whole ? message.body : short))),
+      short !== null && h("button", { type: "button", "aria-expanded": String(whole), onclick: toggle }, t(whole ? "showLess" : "showMore")),
+    ),
+  );
+}
+
+function missingElement(key, text, client, last, kind = "") {
+  return keep(`missing ${key}`, [text, client, last, kind], () =>
+    h("div", { class: `msg miss ${last ? "last" : "before"}` }, client ? face(client, kind) : h("span", { class: "face", "aria-hidden": "true" }, "?"), h("p", {}, text)),
+  );
+}
+
+/** Give the identifiers, and who read what. */
+function detailsElement({ id, messages, people }) {
+  const readers = [...new Set(messages.flatMap((m) => m.status.recipients.map((r) => r.agent_id)))];
+  const readings = messages.map((m) => [m.id, m.expects_reply, m.status.recipients]);
+  return keep(`details ${id}`, [readings, people, about([...people, ...readers]), people.map((other) => data.agents[other])], () => {
+    const reading = (message, r) => {
+      const name = textOf(r.agent_id);
+      if (r.reply) return t(r.reply === "answered" ? "personAnswered" : "personNeedsUser", { name });
+      if (!r.read) return t("personUnread", { name });
+      return message.expects_reply ? t("personRead", { name }) : t("personReadOnly", { name });
+    };
+    return h(
+      "details",
+      { class: "more" },
+      h("summary", {}, t("details")),
+      people.map((other) => [h("h3", {}, textOf(other)), facts(...agentFacts(other))]),
+      messages.map((message) => [
+        h("h3", {}, t("readingOf", { name: textOf(message.from), time: when(message.created_at, true) })),
+        h("ul", {}, message.status.recipients.length ? message.status.recipients.map((r) => h("li", {}, reading(message, r))) : h("li", {}, t("nobody"))),
+      ]),
+    );
+  });
+}
+
+const backLink = () =>
+  keep("back", address(place.tab), () => h("a", { class: "back", href: address(place.tab) }, `← ${t("back")}`));
+
+/** Build the title of what is open. It takes the focus, so that a keyboard or a screen reader continues from there. */
+const titleElement = (text) => keep("title", text, () => h("h2", { id: "subject", tabindex: "-1" }, elements(inline(text))));
+
+function conversationContent(conversation) {
+  const { title, topic, messages } = conversation;
+  const state = [topic, progress(conversation, names, data.agents, t, language)].filter(Boolean).join(" · ");
+  const content = [backLink(), titleElement(title)];
+  if (state) content.push(keep("state", [state, topic], () => h("p", { class: `state ${lineColor(topic)}` }, state)));
+  if (!messages) return [...content, keep("loading", null, () => h("p", { class: "about" }, t("loading")))];
+
+  content.push(...conversation.approvals.map((approval) => approvalBox(approval.agent, { reply: approval.reply })));
+  const everyone = [...new Set([...conversation.people, ...messages.flatMap((m) => [m.from, ...(isGroup(m.to) ? [] : [m.to])])])];
+  const people = peopleNames(everyone, names, data.agents);
+  const crowd = new Set(everyone.map((id) => data.agents[id]?.session ?? id)).size > 2;
+  const { missing } = stops(conversation, names, data.agents, t);
+  const ends = [
+    ...conversation.approvals.slice(0, 1).map(() => ({ key: "you", text: t("yourApproval"), client: "?", kind: "you" })),
+    ...missing.map(({ agent, text }) => ({ key: agent ?? "anyone", text, client: agent && clientOf(agent) })),
+  ];
+  let subject = title;
+  const line = keep(`line ${conversation.id}`, topic, () => h("div", { class: lineColor(topic) }));
+  sync(
+    line,
+    messages.map((message, index) => {
+      const changes = subjectChange(subject, message.subject);
+      if (message.subject) subject = message.subject;
+      const next = index < messages.length - 1 ? "" : ends.length ? "before" : "last";
+      const { seen, status, ...written } = message;
+      const context = [changes, next, crowd, people.get(message.from), people.get(message.to), expanded.has(message.id), when(message.created_at, true)];
+      return keep(`message ${message.id}`, [written, context], () => messageElement(message, { subject: changes, people, crowd, next }));
+    }),
+    ends.map(({ key, text, client, kind }, index) => missingElement(key, text, client, index === ends.length - 1, kind)),
+  );
+  content.push(line, detailsElement({ ...conversation, people: everyone }));
+  return content;
+}
+
+function waitContent(id) {
+  const wait = data.awaited.waits.find((other) => other.id === id);
+  if (!wait) return [backLink(), keep("settled", null, () => h("p", { class: "about" }, t("settled")))];
+  const links = wait.conversations.map((c) => ({ href: address(place.tab, `message/${c.id}`), title: plainText(c.title), time: when(c.at) }));
+  return [
+    backLink(),
+    titleElement(wait.question),
+    approvalBox(wait.agent, { wait: wait.id }, wait.gone),
+    links.length > 0 &&
+      keep("its conversations", links, () =>
+        h("div", { class: "its" }, h("h3", {}, t("itsConversations")), links.map(({ href, title, time }) => h("a", { href }, h("span", {}, title), h("small", {}, time)))),
+      ),
+    !wait.gone && keep("wait details", [agentFacts(wait.agent)], () => h("details", { class: "more" }, h("summary", {}, t("details")), facts(...agentFacts(wait.agent)))),
+  ];
+}
+
+function restContent(working) {
+  const text = working.length ? t("sessionsAtWork") : t("nobodyAtWork");
+  return [
+    keep("rest title", text, () => h("h2", {}, text)),
+    keep("choose", null, () => h("p", { class: "state" }, t("choose"))),
+    ...working.map((session) => sessionElement(session, "pane")),
+  ];
+}
+
+const openNumber = () => (place.open?.startsWith("message/") ? Number(place.open.slice(8)) : null);
+
+/** Return the open conversation: whole, or only what the list knows while its messages are on their way. */
+function openConversation() {
+  const number = openNumber();
+  if (data.open?.messages.some((message) => message.id === number)) return data.open;
+  if (shown?.open === place.open) return null;
+  return data.conversations.find((conversation) => conversation.id === number) ?? { id: number, title: t("loading"), topic: "", pending: [], approvals: [], people: [] };
+}
+
+function renderTalk(working) {
+  const number = openNumber();
+  let content;
+  if (!place.open) content = restContent(working);
+  else if (number === null) content = waitContent(Number(place.open.slice(5)));
+  else {
+    const conversation = openConversation();
+    content = conversation ? conversationContent(conversation) : [backLink(), keep("gone", null, () => h("p", { class: "about" }, t("missingConversation")))];
+  }
+  document.body.classList.toggle("reading", place.open !== null);
+  sync($("pane"), content);
+}
+
+// Everything, without moving what the user reads
+
+function render() {
+  if (!data) return;
+  day = new Date().toDateString();
+  names = sessionNames(data.agents, { when: (time) => t("firstSeen", { time: when(time, true) }), unidentified: t("unidentified") });
+  const top = list.getBoundingClientRect().top;
+  // At the top, what is new pushes the rest down; lower, the entries being read stay where they are
+  const anchor = list.scrollTop > 0 && [...list.querySelectorAll("[data-key]")].find((row) => row.getBoundingClientRect().bottom > top);
+  const offset = anchor && anchor.getBoundingClientRect().top;
+
+  const approvals = sessionsAwaiting(decisionsAwaited(data.awaited), data.agents);
+  document.title = `${approvals ? `(${approvals}) ` : ""}agent-bus`;
+  renderTabs();
+  const working = renderSessions();
+  renderList();
+  renderTalk(working);
+  forgetUnused();
+
+  if (anchor) {
+    const same = anchor.isConnected ? anchor : list.querySelector(`[data-key="${CSS.escape(anchor.dataset.key)}"]`);
+    if (same) list.scrollTop += same.getBoundingClientRect().top - offset;
+  }
+}
+
+/** Show a button that goes to what arrived out of sight, until the user gets there. */
+function pill(id, scroller, text, go, reached) {
+  const button = h("button", { type: "button", onclick: go }, text);
+  const check = () => {
+    if (!reached()) return;
+    scroller.removeEventListener("scroll", check);
+    button.remove();
+  };
+  $(id).replaceChildren(button);
+  scroller.addEventListener("scroll", check, { passive: true });
+  check();
+}
+
+const clearPill = (id) => $(id).replaceChildren();
+
+function announce(before) {
+  const latest = (state) => Math.max(0, ...state.conversations.filter((c) => c.unseen).map((c) => c.at));
+  if (latest(data) > latest(before) && list.scrollTop > 0) {
+    pill("above", list, `↑ ${t("newAbove")}`, () => list.scrollTo({ top: 0 }), () => list.scrollTop === 0);
+  }
+  if (!data.open || data.open.id !== before.open?.id) return;
+  const known = new Set(before.open.messages.map((message) => message.id));
+  const fresh = data.open.messages.find((message) => !known.has(message.id));
+  if (!fresh) return;
+  const find = () => talk.querySelector(`[data-id="${fresh.id}"]`);
+  const reached = () => !find() || find().getBoundingClientRect().top < talk.getBoundingClientRect().bottom - 40;
+  pill("below", talk, `↓ ${t("newBelow")}`, () => find()?.scrollIntoView({ block: "start" }), reached);
+}
+
+/** Place the conversation that was just opened: at its first new message when the beginning was already read. */
+function startReading(focus) {
+  clearPill("below");
+  const first = data.open?.messages.findIndex((message) => !message.seen) ?? -1;
+  const target = first > 0 && !data.open.approvals.length && talk.querySelector(`[data-id="${data.open.messages[first].id}"]`);
+  talk.scrollTop = 0;
+  if (target) target.scrollIntoView({ block: "start" });
+  // After the list gave the focus back to the entry that was just selected, see `restore`
+  if (focus) queueMicrotask(() => $("subject")?.focus({ preventScroll: true }));
+}
+
+// What the user has seen
 
 async function reportSeen() {
-  if (document.visibilityState !== "visible" || !data) return;
-  for (const element of inView) if (!element.isConnected) inView.delete(element);
-  const ids = [...new Set([...inView].map((element) => Number(element.dataset.id)))];
-  const fresh = ids.filter((id) => messages.get(id)?.seen === false && !reported.has(id));
-  if (!fresh.length) return;
-  fresh.forEach((id) => reported.add(id));
-  try {
-    await call("/web/seen", { ids: fresh });
-    schedule(0);
-  } catch {
-    fresh.forEach((id) => reported.delete(id));
-  }
+  if (document.visibilityState !== "visible" || !data?.open || openConversation() !== data.open) return;
+  const { id, messages } = data.open;
+  const last = messages.at(-1).id;
+  if (messages.every((message) => message.seen) || reported.get(id) === last) return;
+  reported.set(id, last);
+  if (await attempt(() => call("/web/seen", { view: `conversation:${id}`, last }))) poll();
+  else reported.delete(id);
 }
 
-/** Find a message by its number, or the card of a wait ("wait 12"). */
-const elementOf = (id) => feed.querySelector(typeof id === "string" ? `[data-wait="${CSS.escape(id.slice(5))}"]` : `[data-id="${Number(id)}"]`);
-
-function show(id) {
-  const element = elementOf(id);
-  if (!element) return false;
-  element.closest("details.older")?.setAttribute("open", "");
-  feed.classList.add("smooth");
-  element.scrollIntoView({ block: "center" });
-  feed.classList.remove("smooth");
-  element.classList.add("found");
-  setTimeout(() => element.classList.remove("found"), 2000);
-  return true;
-}
-
-function renderPills() {
-  const pills = [];
-  if (above.size) {
-    const id = Math.min(...above);
-    pills.push(keep("pill above", id, () => h("button", { type: "button", onclick: () => show(id) }, `↑ ${t("newReply")}`)));
-  }
-  if (below.size) {
-    const n = below.size;
-    const down = () => (feed.scrollTop = feed.scrollHeight);
-    pills.push(keep("pill below", n, () => h("button", { type: "button", onclick: down }, `↓ ${t("messages", { n })}`)));
-  }
-  sync($("pills"), pills);
-}
-
-function render(fresh = []) {
-  if (!data) return;
-  used = new Set(["pill above", "pill below"]);
-  names = sessionNames(data.agents, (time) => formats.short.format(new Date(time * 1000)));
-  const follow = view.kind !== "waiting" && (!opened || atEnd());
-  const top = feed.getBoundingClientRect().top;
-  const anchor = [...feed.querySelectorAll("[data-id]")].find((element) => element.getBoundingClientRect().bottom > top);
-  const offset = anchor?.getBoundingClientRect().top;
-  const anchorId = anchor?.dataset.id;
-
-  const heading = { all: t("everything"), waiting: t("waiting"), topic: `# ${view.topic}` }[view.kind];
-  $("title").textContent = heading;
-  const approvals = sessionsAwaiting(decisionsAwaited(data.waiting), data.agents);
-  document.title = `${approvals ? `(${approvals}) ` : ""}${heading} · agent-bus`;
-  $("waiting-shortcut").replaceChildren(
-    t("waiting"),
-    h("span", { class: approvals ? "count user" : "count", "aria-label": t("waitingCount", { n: data.waiting.count }) }, data.waiting.count),
-  );
-  renderSide();
-  sync(feed, feedContent());
-  for (const key of cache.keys()) if (!used.has(key)) cache.delete(key);
-
-  if (follow) feed.scrollTop = feed.scrollHeight;
-  else if (!opened) feed.scrollTop = 0;
-  else if (anchorId) {
-    const element = anchor.isConnected ? anchor : elementOf(anchorId);
-    if (element) feed.scrollTop += element.getBoundingClientRect().top - offset;
-  }
-  if (opened && view.kind !== "waiting") {
-    const { top, bottom } = feed.getBoundingClientRect();
-    for (const id of fresh) {
-      const place = elementOf(id)?.getBoundingClientRect();
-      if (place && place.bottom < top) above.add(id);
-      else if (place && place.top > bottom) below.add(id);
-    }
-  }
-  opened = true;
-  renderPills();
-  if (target !== null && show(target)) target = null;
+async function markTabSeen() {
+  if (await attempt(() => call("/web/seen", { view: viewName(), last: data.last }))) poll();
 }
 
 // Talking to the bus
@@ -476,7 +606,19 @@ async function call(path, body, options = {}) {
   return { content, etag: response.headers.get("ETag") ?? "" };
 }
 
-const viewQuery = () => `view=${encodeURIComponent(view.kind === "topic" ? `topic:${view.topic}` : view.kind)}`;
+/** Run an action that the bus can refuse, and tell whether it worked. */
+async function attempt(action) {
+  try {
+    await action();
+    return true;
+  } catch (error) {
+    if (!(error instanceof Refusal)) throw error;
+    if (error.message === "unreachable") setLost(true);
+    return false;
+  }
+}
+
+const viewName = () => (place.tab.kind === "all" ? "all" : `${place.tab.kind}:${place.tab.value}`);
 
 function schedule(delay) {
   clearTimeout(timer);
@@ -487,23 +629,25 @@ async function poll() {
   clearTimeout(timer);
   request?.abort();
   const current = (request = new AbortController());
+  const asked = place;
   const timeout = setTimeout(() => current.abort(), 10000);
   try {
-    const response = await call(`/web/state?${viewQuery()}`, null, {
-      signal: current.signal,
-      headers: etag ? { "If-None-Match": etag } : {},
-    });
+    const open = openNumber();
+    const query = `view=${encodeURIComponent(viewName())}&limit=${limit}${open === null ? "" : `&open=${open}`}`;
+    const response = await call(`/web/state?${query}`, null, { signal: current.signal, headers: etag ? { "If-None-Match": etag } : {} });
     if (current !== request) return;
     setLost(false);
     if (response) {
       etag = response.etag;
-      await receive(response.content, current);
+      receive(response.content, asked);
+    } else if (day !== new Date().toDateString()) {
+      render(); // "14:05" becomes "yesterday"
     }
   } catch (error) {
     if (!(error instanceof Refusal)) throw error;
     if (current !== request) return;
     if (error.message === "signed_out") return signedOut(data ? "signed_out" : "");
-    if (error.message === "unknown_topic") return void (location.hash = "#all");
+    if (error.message === "unknown_topic") return void (location.hash = address({ kind: "all", value: "" }, place.open));
     setLost(true);
   } finally {
     clearTimeout(timeout);
@@ -511,46 +655,41 @@ async function poll() {
   }
 }
 
-async function receive(next, current) {
-  const fresh = next.messages.filter((m) => !messages.has(m.id)).map((m) => m.id);
-  if (view.kind === "waiting") {
-    messages = new Map(next.messages.map((m) => [m.id, m]));
-  } else {
-    const first = next.messages[0]?.id;
-    const merged = merge(messages, next.messages, next.has_older);
-    if (!messages.size || merged.keys().next().value === first) hasOlder = next.has_older;
-    messages = merged;
-    // The state of a question above the last messages changes when a reply arrives
-    const received = new Set(next.messages.map((m) => m.id));
-    const parents = next.messages.filter((m) => fresh.includes(m.id) && messages.has(m.reply_to) && !received.has(m.reply_to));
-    if (opened && parents.length) {
-      const { content } = await call(`/web/messages?ids=${[...new Set(parents.map((m) => m.reply_to))].join(",")}`);
-      if (current !== request) return;
-      for (const message of content.messages) messages.set(message.id, message);
-    }
-  }
+function receive(next, asked) {
+  const before = data;
+  const moved = !shown || !sameTab(shown.tab, asked.tab);
+  const opened = !shown || shown.open !== asked.open;
   data = next;
+  shown = asked;
   $("app").hidden = false;
   $("sign-in").hidden = true;
-  render(fresh);
+  if (!before && wide.matches && !place.open) {
+    const { current } = approvalEntries(data, place.tab);
+    if (current.length) {
+      // Only what waits for the user opens by itself: opening a conversation marks it as seen
+      history.replaceState(null, "", address(place.tab, current[0].key));
+      place = readAddress(location.hash);
+      etag = ""; // the same answer would not be sent again
+      render();
+      return void queueMicrotask(poll);
+    }
+  }
+  if (moved) list.scrollTop = 0;
+  render();
+  if (moved) {
+    clearPill("above");
+    showTab();
+  }
+  if (opened) startReading(false);
+  if (before && !moved) announce(before);
+  reportSeen();
   notifyApprovals();
 }
 
-async function loadOlder() {
-  const before = messages.keys().next().value;
-  const asked = view;
-  try {
-    const { content: page } = await call(`/web/messages?${viewQuery()}&before=${before}`);
-    if (view !== asked) return;
-    messages = new Map([...page.messages.map((m) => [m.id, m]), ...messages]);
-    hasOlder = page.has_older;
-    const focused = document.activeElement;
-    render();
-    if (!focused?.isConnected) feed.focus({ preventScroll: true });
-  } catch (error) {
-    if (!(error instanceof Refusal)) throw error;
-    setLost(true);
-  }
+function showOlder() {
+  limit += FINISHED;
+  etag = "";
+  poll();
 }
 
 function setLost(lost) {
@@ -581,13 +720,17 @@ function showSignIn(error = "") {
 
 function signedOut(reason) {
   clearTimeout(timer);
+  request?.abort();
   request = null;
   data = null;
+  shown = null;
+  followed = null;
   awaited = null;
   lostSince = null;
-  resetView();
-  for (const kept of [cache, expanded, reported]) kept.clear();
-  for (const id of ["feed", "views", "sessions", "pills"]) $(id).replaceChildren();
+  etag = "";
+  for (const kept of [expanded, reported]) kept.clear();
+  for (const id of ["tabs", "sessions", "rows", "pane", "above", "below"]) $(id).replaceChildren();
+  forgetUnused();
   showSignIn(reason && t(`error_${reason}`));
 }
 
@@ -595,7 +738,7 @@ async function start() {
   if (location.pathname === "/login") {
     const code = location.hash.slice(1);
     history.replaceState(null, "", "/"); // the code must not stay in the address bar
-    view = readView();
+    place = readAddress(location.hash);
     if (code) {
       try {
         await call("/web/login", { code });
@@ -613,16 +756,15 @@ async function start() {
 const wantsNotifications = () => localStorage.getItem("notify") === "on" && "Notification" in window && Notification.permission === "granted";
 
 function notifyApprovals() {
-  const decisions = decisionsAwaited(data.waiting);
+  const decisions = decisionsAwaited(data.awaited);
   const found = newDecisions(awaited, decisions);
   awaited ??= new Set();
   decisions.forEach((decision) => awaited.add(decision.key));
   if (!wantsNotifications() || (document.visibilityState === "visible" && document.hasFocus())) return;
   for (const decision of found) {
-    notify(t("notifyTitle", { name: decision.gone ? decision.agent : nameOf(decision.agent) }), `approval-${decision.key}`, () => {
-      target = decision.target;
-      if (view.kind === "waiting") render();
-      else location.hash = "#waiting";
+    const name = decision.gone ? decision.agent : textOf(decision.agent);
+    notify(t("notifyTitle", { name }), `approval-${decision.key}`, () => {
+      location.hash = address({ kind: "all", value: "" }, decision.target);
     });
   }
 }
@@ -660,55 +802,30 @@ $("notify").addEventListener("click", async () => {
 
 // Moving around
 
-function readView() {
-  const hash = location.hash.slice(1);
-  if (hash === "waiting") return { kind: "waiting" };
-  if (hash.startsWith("topic/")) {
-    try {
-      return { kind: "topic", topic: decodeURIComponent(hash.slice(6)) };
-    } catch {
-      return { kind: "all" };
-    }
-  }
-  return { kind: "all" };
-}
-
-function resetView() {
-  messages = new Map();
-  hasOlder = false;
+/** Show at once what is known of the new place, and ask for the rest. */
+function go() {
+  const before = place;
+  place = readAddress(location.hash);
+  if (place.tab.kind === "session") followed = place.tab.value;
+  if (!data) return;
+  for (const id of ["sessions", "settings"]) $(id).hidePopover();
+  if (!sameTab(before.tab, place.tab)) limit = FINISHED;
   etag = "";
-  opened = false;
-  below.clear();
-  above.clear();
-  inView.clear();
-  watcher.disconnect();
-}
-
-function setMenu(open) {
-  document.body.classList.toggle("menu-open", open);
-  $("menu").setAttribute("aria-expanded", String(open));
-  $("menu").textContent = open ? t("close") : t("menu");
-}
-
-addEventListener("hashchange", () => {
-  if (location.pathname === "/login") return;
-  setMenu(false);
-  view = readView();
-  resetView();
-  feed.replaceChildren(h("p", { class: "empty" }, t("loading")));
-  renderPills();
+  render();
+  if (before.open !== place.open) {
+    if (place.open) startReading(true);
+    else if (!wide.matches) list.querySelector(`[data-key="${CSS.escape(before.open ?? "")}"]`)?.focus();
+  }
+  showTab();
   poll();
-});
-$("menu").addEventListener("click", () => setMenu(!document.body.classList.contains("menu-open")));
-$("views").addEventListener("click", (event) => event.target.closest("a") && setMenu(false));
-addEventListener("keydown", (event) => {
-  if (event.key !== "Escape" || !document.body.classList.contains("menu-open")) return;
-  setMenu(false);
-  $("menu").focus();
-});
+}
+
+addEventListener("hashchange", () => location.pathname !== "/login" && go());
+wide.addEventListener("change", render);
+addEventListener("resize", showTab);
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState !== "visible" || !data) return;
-  noticeSeen();
+  reportSeen();
   poll();
 });
 $("sign-out").addEventListener("click", async () => {
@@ -716,13 +833,18 @@ $("sign-out").addEventListener("click", async () => {
     await call("/web/logout", {});
     signedOut("");
   } catch (error) {
+    if (!(error instanceof Refusal)) throw error;
     if (error.message === "signed_out") signedOut("signed_out");
     else setLost(true);
   }
 });
 
 document.documentElement.lang = language;
+if (place.tab.kind === "session") followed = place.tab.value;
+$("tabs").setAttribute("aria-label", t("topics"));
+list.setAttribute("aria-label", t("conversations"));
+talk.setAttribute("aria-label", t("conversation"));
+$("gear").setAttribute("aria-label", t("settings"));
 $("sign-out").textContent = t("signOut");
-setMenu(false);
 renderNotify();
 start();

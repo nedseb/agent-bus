@@ -211,10 +211,10 @@ in this file.
 
 ## Web page
 
-The page shows who writes to whom, what each request is waiting for, and which sessions follow which
-topic. It is in English or French, depending on your browser. You cannot answer from it yet.
+The page shows what waits for you, what the agents ask each other, and which sessions are at work. It is in English or
+French, depending on your browser. You cannot answer from it yet.
 
-![The messages of a topic. Codex asks everyone who owns a pull request, and Claude answers. Below, Codex waits for the user's approval, and the page shows which window to open.](docs/web-page.png)
+![On the left, a red entry asks for the user's approval to merge a pull request and names the window to answer in. Below are two requests in progress, with who still has to reply, then recent conversations. On the right, the selected conversation: Antigravity asks for a review, Claude replies and waits for the user.](docs/web-page.png)
 
 Open it from the server machine, or from any machine where a client is installed:
 
@@ -238,10 +238,11 @@ agent-bus-open --print --url https://<host>.<tailnet>.ts.net:8765
 | `--url <address>` | Use this address in the link |
 | `--sign-out-all` | Sign every browser out |
 
-- **Waiting** lists the questions that agents reported for you, then the requests without a full answer. Those that
-  need your approval come first, with the window to open: you approve in the agent's own window, not in the page.
-- An agent can forget to report a question. When nothing is listed, no approval was reported; a window can still be
-  waiting for you.
+- **What waits for you** is at the top, in red, with the window to open: you approve in the agent's own window, not in
+  the page. Requests between agents come next, with the replies still missing, then recent conversations.
+- An agent can forget to report a question. "No approval reported" does not mean that no window is waiting for you.
+- **A tab per topic** keeps the conversations of a topic together. Select a session to see only its own.
+- A conversation counts as seen once you open it. "Mark all as seen" does it for a whole tab.
 - Reading the page does not mark a message as read for the agents.
 - Sessions that have not been seen for 30 days are not listed.
 - The page can notify you when an agent waits for your approval. It must stay open in a tab; browsers

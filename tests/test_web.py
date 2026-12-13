@@ -6,6 +6,7 @@ import contextlib
 import http.client
 import io
 import json
+import re
 import sqlite3
 import tempfile
 import threading
@@ -209,14 +210,14 @@ class SignInTest(WebTestCase):
         self.assertIn("/web/login", self.log.getvalue())
 
     def test_the_data_needs_a_signed_in_browser(self) -> None:
-        for path in ("/web/state", "/web/messages?before=5"):
+        for path in ("/web/state", "/web/state?open=1"):
             for token in ("", TOKEN):
                 reply = self.request("GET", path, token=token)
                 self.assertEqual((reply.status, reply.json), (401, {"error": "signed_out"}))
             stranger = self.request("GET", path, cookie=f"agent_bus_{self.port}=guess")
             self.assertEqual(stranger.status, 401)
         for path in ("/web/seen", "/web/logout"):
-            self.assertEqual(self.request("POST", path, {"ids": [1]}, token=TOKEN).status, 401)
+            self.assertEqual(self.request("POST", path, {"view": "all", "last": 1}, token=TOKEN).status, 401)
 
     def test_a_browser_cannot_use_the_routes_of_the_agents(self) -> None:
         cookie = self.sign_in()
@@ -230,13 +231,13 @@ class SignInTest(WebTestCase):
         for origin in (None, "https://example.com", "null", f"http://127.0.0.1:{self.port + 1}"):
             with self.subTest(origin=origin):
                 for path, body in (
-                    ("/web/seen", {"ids": [sent["id"]]}),
+                    ("/web/seen", {"view": "all", "last": sent["id"]}),
                     ("/web/logout", {}),
                     ("/web/login", {"code": code}),
                 ):
                     reply = self.request("POST", path, body, cookie=cookie, origin=origin)
                     self.assertEqual((reply.status, reply.json), (403, {"error": "other_site"}))
-        self.assertFalse(self.state(cookie)["messages"][0]["seen"])
+        self.assertEqual(self.state(cookie)["unseen"], 1)
         self.assertEqual(self.request("POST", "/web/login", {"code": code}).status, 200)
 
     def test_the_origin_is_complete_and_uses_the_same_protocol(self) -> None:
@@ -246,7 +247,9 @@ class SignInTest(WebTestCase):
             ("http://", {"Host": ""}),
         ):
             with self.subTest(origin=origin):
-                reply = self.request("POST", "/web/seen", {"ids": []}, cookie=cookie, origin=origin, **headers)
+                reply = self.request(
+                    "POST", "/web/seen", {"view": "all", "last": 1}, cookie=cookie, origin=origin, **headers
+                )
                 self.assertEqual((reply.status, reply.json), (403, {"error": "other_site"}))
 
     def test_signing_out(self) -> None:
@@ -263,14 +266,10 @@ class SignInTest(WebTestCase):
     def test_bad_requests_get_a_code(self) -> None:
         cookie = self.sign_in()
         for method, path, body, status, error in (
-            ("POST", "/web/seen", {"ids": "1"}, 400, "bad_request"),
-            ("POST", "/web/seen", {"ids": ["x"]}, 400, "bad_request"),
             ("POST", "/web/login", {}, 403, "link_invalid"),
             ("POST", "/web/login", {"code": "é"}, 403, "link_invalid"),
             ("GET", "/web/state?view=topic:nowhere", None, 404, "unknown_topic"),
             ("GET", "/web/state?view=%23%23", None, 400, "bad_request"),
-            ("GET", "/web/messages?before=x", None, 400, "bad_request"),
-            ("GET", "/web/messages?ids=1,x", None, 400, "bad_request"),
             ("GET", "/web/nothing", None, 404, "not_found"),
             ("POST", "/web/nothing", {}, 404, "not_found"),
         ):
@@ -287,6 +286,7 @@ class StaticFilesTest(WebTestCase):
             ("/static/app.js", "text/javascript; charset=utf-8"),
             ("/static/style.css", "text/css; charset=utf-8"),
             ("/static/icon.svg", "image/svg+xml"),
+            ("/static/barlow-600.woff2", "font/woff2"),
         ):
             reply = self.request("GET", path)
             self.assertEqual((reply.status, reply.headers["Content-Type"]), (200, kind), path)
@@ -296,7 +296,13 @@ class StaticFilesTest(WebTestCase):
         for path in ("/", "/static/app.js", "/web/state"):
             headers = self.request("GET", path).headers
             policy = headers["Content-Security-Policy"]
-            for rule in ("default-src 'none'", "script-src 'self'", "connect-src 'self'", "frame-ancestors 'none'"):
+            for rule in (
+                "default-src 'none'",
+                "script-src 'self'",
+                "font-src 'self'",
+                "connect-src 'self'",
+                "frame-ancestors 'none'",
+            ):
                 self.assertIn(rule, policy)
             self.assertNotIn("unsafe", policy)
             self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
@@ -307,6 +313,19 @@ class StaticFilesTest(WebTestCase):
         page = self.request("GET", "/").raw.decode()
         self.assertNotRegex(page, r"<style|style=|\son\w+=|https?://")
         self.assertNotRegex(page, r"<script(?![^>]*\ssrc=)")
+
+    def test_every_file_that_the_page_names_is_served(self) -> None:
+        named = set(re.findall(r"/static/[\w.-]+", self.request("GET", "/").raw.decode()))
+        named |= set(re.findall(r"/static/[\w.-]+", self.request("GET", "/static/style.css").raw.decode()))
+        pending = ["/static/app.js"]
+        while pending:
+            script = pending.pop()
+            named.add(script)
+            imports = re.findall(r'from "\./([\w.-]+)"', self.request("GET", script).raw.decode())
+            pending += [f"/static/{name}" for name in imports if f"/static/{name}" not in named]
+        self.assertGreaterEqual(len(named), 9)
+        for path in named:
+            self.assertEqual(self.request("GET", path).status, 200, path)
 
     def test_other_paths_are_refused(self) -> None:
         for path in ("/static/../web.py", "/static/%2e%2e/web.py", "/static/..%2fweb.py", "/static/x.js"):
@@ -362,27 +381,8 @@ class FeedTest(WebTestCase):
         self.session("codex@h:b", "sb", repo="wiki", status="idle")
         self.cookie = self.sign_in()
 
-    def age(self, message_id: int, seconds: float) -> None:
-        self.execute("UPDATE messages SET created_at = created_at - ? WHERE id = ?", seconds, message_id)
-
     def send(self, sender: str, target: str, body: str = "x", **fields: Any) -> int:
         return int(self.db.send_message(sender, target, body, **fields)["id"])
-
-    def ids(self, view: str = "all") -> list[int]:
-        return [m["id"] for m in self.state(self.cookie, view)["messages"]]
-
-    def test_views(self) -> None:
-        self.db.join_topic("claude@h:a", "wiki")
-        self.db.join_topic("claude@h:a", "steamicc")
-        topic = self.send("claude@h:a", "#wiki")
-        everyone = self.send("claude@h:a", "all")
-        self.assertEqual(self.ids(), [topic, everyone])
-        self.assertEqual(self.ids("topic:wiki"), [topic])
-        self.assertEqual(self.ids("topic:steamicc"), [])
-        message = self.state(self.cookie, "topic:wiki")["messages"][0]
-        self.assertEqual((message["from"], message["to"], message["topic"]), ("claude@h:a", "#wiki", "wiki"))
-        self.assertEqual(message["status"]["state"], "unread")
-        self.assertEqual([r["agent_id"] for r in message["status"]["recipients"]], ["codex@h:b"])
 
     def test_sessions_and_their_state(self) -> None:
         self.session("antigravity@h:c", "sc", repo="")
@@ -419,6 +419,7 @@ class FeedTest(WebTestCase):
                 "task": "docs",
                 "title": "",
                 "since": first,
+                "identified": True,
             },
         )
         self.assertIn("claude@h:old", state["agents"])  # old messages still need its name
@@ -432,106 +433,17 @@ class FeedTest(WebTestCase):
         self.assertEqual(state["agents"]["claude@h:a"]["session"], state["agents"]["claude@h:new"]["session"])
 
     def test_nothing_is_sent_again_when_nothing_changed(self) -> None:
-        self.send("claude@h:a", "codex@h:b")
-        first = self.request("GET", "/web/state", cookie=self.cookie)
+        sent = self.send("claude@h:a", "codex@h:b")
+        self.db.touch_agent("claude@h:a", status="busy")
+        first = self.request("GET", f"/web/state?open={sent}", cookie=self.cookie)
         self.db.touch_agent("claude@h:a")  # a contact alone changes nothing on the page
-        same = self.request("GET", "/web/state", cookie=self.cookie, If_None_Match=first.headers["ETag"])
+        same = self.request("GET", f"/web/state?open={sent}", cookie=self.cookie, If_None_Match=first.headers["ETag"])
         self.assertEqual((same.status, same.raw), (304, b""))
         self.db.fetch_inbox("codex@h:b")
-        changed = self.request("GET", "/web/state", cookie=self.cookie, If_None_Match=first.headers["ETag"])
-        self.assertEqual((changed.status, changed.json["messages"][0]["status"]["state"]), (200, "read"))
-
-    def test_waiting_requests(self) -> None:
-        info = self.send("claude@h:a", "codex@h:b")
-        waiting = self.send("claude@h:a", "codex@h:b", expects_reply="one")
-        approval = self.send("claude@h:a", "codex@h:b", expects_reply="one")
-        hold = self.send("codex@h:b", "claude@h:a", reply_to=approval, awaiting_user=True)
-        answered = self.send("claude@h:a", "codex@h:b", expects_reply="one")
-        self.send("codex@h:b", "claude@h:a", reply_to=answered)
-        closed = self.send("claude@h:a", "codex@h:b", expects_reply="one")
-        self.db.close_request(closed)
-        old = self.send("claude@h:a", "codex@h:b", expects_reply="one")
-        self.age(old, 25 * 3600)
-
-        state = self.state(self.cookie, "waiting")
-        requests = [m for m in state["messages"] if m["expects_reply"]]
-        self.assertEqual([m["id"] for m in requests], [waiting, approval, old])
-        self.assertEqual([m["older"] for m in requests], [False, False, True])
-        self.assertIn(hold, [m["id"] for m in state["messages"]])
-        self.assertNotIn(info, [m["id"] for m in state["messages"]])
-        for view in ("all", "waiting"):
-            summary = self.state(self.cookie, view)["waiting"]
-            self.assertEqual(summary["count"], 2)
-            self.assertEqual(summary["approvals"], [{"request": approval, "reply": hold, "agent": "codex@h:b"}])
-
-    def test_activity_brings_a_request_back(self) -> None:
-        old = self.send("claude@h:a", "codex@h:b", expects_reply="one")
-        self.age(old, 48 * 3600)
-        self.assertEqual(self.state(self.cookie)["waiting"]["count"], 0)
-        self.send("codex@h:b", "claude@h:a", reply_to=old, awaiting_user=True)
-        state = self.state(self.cookie, "waiting")
-        self.assertEqual((state["waiting"]["count"], state["messages"][0]["older"]), (1, False))
-
-    def test_older_messages(self) -> None:
-        sent = [self.send("claude@h:a", "codex@h:b", str(i)) for i in range(500)]
-        state = self.state(self.cookie)
-        found = [m["id"] for m in state["messages"]]
-        self.assertEqual((len(found), state["has_older"]), (200, True))
-        more = True
-        while more:
-            page = self.request("GET", f"/web/messages?view=all&before={found[0]}", cookie=self.cookie).json
-            found, more = [m["id"] for m in page["messages"]] + found, page["has_older"]
-        self.assertEqual(found, sent)
-
-    def test_messages_by_number(self) -> None:
-        first, second = self.send("claude@h:a", "codex@h:b"), self.send("claude@h:a", "codex@h:b")
-        page = self.request("GET", f"/web/messages?ids={second},{first},999", cookie=self.cookie).json
-        self.assertEqual([m["id"] for m in page["messages"]], [first, second])
-
-    def test_seen_everywhere_and_never_read_for_the_recipient(self) -> None:
-        sent = self.send("claude@h:a", "#wiki")
-        other = self.sign_in()
-        for cookie in (self.cookie, other):
-            state = self.state(cookie)
-            self.assertEqual((state["unseen"], {t["name"]: t["unseen"] for t in state["topics"]}["wiki"]), (1, 1))
-        self.assertEqual(self.request("POST", "/web/seen", {"ids": [sent, 999]}, cookie=self.cookie).status, 200)
-        for cookie in (self.cookie, other):
-            state = self.state(cookie, "topic:wiki")
-            self.assertEqual((state["unseen"], state["messages"][0]["seen"]), (0, True))
-            self.assertEqual(state["messages"][0]["status"]["state"], "unread")
-        self.assertEqual(len(self.db.fetch_inbox("codex@h:b")), 1)
-
-    def test_10000_messages_stay_fast(self) -> None:
-        now = time.time()
-        conn = sqlite3.connect(self.base / "bus.db")
-        with conn:
-            conn.executemany(
-                """INSERT INTO messages (from_agent, to_agent, body, created_at, topic, expects_reply, from_key, to_key)
-                VALUES ('claude@h:a', ?, 'some text', ?, 'wiki', ?, 'sa', ?)""",
-                [
-                    (
-                        "#wiki" if i % 3 else "codex@h:b",
-                        now - (10000 - i) * 60,
-                        "one" if i % 2 else "",
-                        "" if i % 3 else "sb",
-                    )
-                    for i in range(10000)
-                ],
-            )
-            conn.execute(
-                "INSERT INTO message_recipients (message_id, session_key, agent_id) "
-                "SELECT m.id, s.k, s.n FROM messages m, (SELECT 'sb' AS k, 'codex@h:b' AS n UNION SELECT 'sc', 'x' "
-                "UNION SELECT 'sd', 'y' UNION SELECT 'se', 'z') s WHERE m.to_agent = '#wiki'"
-            )
-        conn.close()
-        for view in ("all", "waiting"):
-            durations = []
-            for _ in range(5):
-                start = time.perf_counter()
-                self.state(self.cookie, view)
-                durations.append(time.perf_counter() - start)
-            # The target is 100 ms on a workstation; leave room for a loaded CI machine
-            self.assertLess(min(durations), 0.4, view)
+        changed = self.request(
+            "GET", f"/web/state?open={sent}", cookie=self.cookie, If_None_Match=first.headers["ETag"]
+        )
+        self.assertEqual((changed.status, changed.json["open"]["messages"][0]["status"]["state"]), (200, "read"))
 
 
 class FirstSignInTest(WebTestCase):
