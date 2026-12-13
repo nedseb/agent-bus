@@ -20,12 +20,11 @@ from agent_bus.client import AgentBusClient, AgentBusError
 from agent_bus.config import (
     detect_ancestor_scope,
     load_config,
-    resolve_agent_id,
-    session_agent_id,
     short_hostname,
 )
 from agent_bus.db import AgentBusDB
 from agent_bus.hook import run_hook
+from agent_bus.identity import resolve_agent_id, session_agent_id
 from agent_bus.mcp_server import MCPBusServer
 from agent_bus.server import AgentBusHTTPServer
 from agent_bus.wake_daemon import WakeDaemon, build_wake_prompt, queued_message_ids
@@ -39,6 +38,10 @@ from agent_bus.watch import (
 
 class TestAgentBus(unittest.TestCase):
     def setUp(self) -> None:
+        environment = mock.patch.dict(os.environ)
+        environment.start()
+        self.addCleanup(environment.stop)
+        os.environ.pop("CLAUDE_CODE_SESSION_ID", None)  # set when Claude Code runs the tests
         self.tmpdir = tempfile.TemporaryDirectory()
         self.base = Path(self.tmpdir.name)
         self.db_path = self.base / "bus.db"

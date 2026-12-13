@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import tempfile
 import threading
@@ -900,6 +901,10 @@ class MessageTextTest(TopicServerTestCase):
 class TopicToolsTest(TopicServerTestCase):
     def setUp(self) -> None:
         super().setUp()
+        environment = mock.patch.dict(os.environ)
+        environment.start()
+        self.addCleanup(environment.stop)
+        os.environ.pop("CLAUDE_CODE_SESSION_ID", None)  # set when Claude Code runs the tests
         self.a = self.mcp("claude", "scope-a", "claude@h:a")
         self.b = self.mcp("codex", "scope-b", "codex@h:b")
 
@@ -1030,7 +1035,9 @@ class ReviewFindingsTest(TopicServerTestCase):
         response = server.handle_request({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params})
         assert response is not None
         self.assertTrue(response["result"]["isError"])
-        self.assertEqual((server.agent_id, server._refresh_agent_id()), (before, before))
+        listed = server.handle_request({"id": 2, "method": "tools/call", "params": {"name": "bus_list_agents"}})
+        assert listed is not None
+        self.assertIn(f"Your ID: `{before}`", listed["result"]["content"][0]["text"])
 
     def test_taking_the_name_of_a_gone_session_does_not_answer_for_it(self) -> None:
         q = self.send("c", "#wiki", expects_reply="everyone")

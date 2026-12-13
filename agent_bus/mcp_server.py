@@ -8,6 +8,7 @@ import os
 import sys
 import time
 import traceback
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TypeVar
@@ -17,15 +18,19 @@ from .config import (
     detect_ancestor_scope,
     folder_name,
     load_config,
-    resolve_agent_id,
     resolve_copilot_client,
-    save_agent_id,
     short_hostname,
 )
 from .format import approval_hint, hints, missed_line, state_text
+from .identity import Identity, choose_name, identify_caller
 from .version import get_version
 
 PROTOCOL_VERSION = "2024-11-05"
+
+NOT_IDENTIFIED = (
+    "Several sessions share this tool server, and your client does not say which session calls: this call used "
+    "the plain name of your client. Your hooks still deliver the messages sent to your own name."
+)
 
 Default = TypeVar("Default", int, None)
 
@@ -34,15 +39,15 @@ TOOLS: list[dict[str, Any]] = [
         "name": "bus_register",
         "description": (
             "Register or update your identity on the shared multi-machine agent-bus "
-            "(Antigravity, Claude Code, Codex, Copilot and OpenCode). Persists your chosen name locally so "
-            "automatic inbox hooks use the same identity."
+            "(Antigravity, Claude Code, Codex, Copilot and OpenCode). The chosen name belongs to this conversation, "
+            "also after a restart."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "name": {
                     "type": "string",
-                    "description": "Readable agent name (e.g. 'antigravity@desktop:docs' or 'claude@laptop:api'). Optional; defaults to <client>@<hostname>.",
+                    "description": "Readable agent name (e.g. 'antigravity@desktop:docs' or 'claude@laptop:api'). Optional; by default, your name does not change.",
                 },
                 "repo": {
                     "type": "string",
@@ -323,12 +328,17 @@ class MCPBusServer:
         except OSError:
             self.cwd = ""
         self.repo = _detect_repo()
-        self.agent_id = resolve_agent_id(self.client_type, self.cfg, cwd=self.cwd or None, scope_key=self.scope_key)
+        self.caller = self._identify(None)
 
-    def _refresh_agent_id(self) -> str:
-        """Pick up any session-scoped agent_id written by hooks in this process scope."""
-        self.agent_id = resolve_agent_id(self.client_type, self.cfg, cwd=self.cwd or None, scope_key=self.scope_key)
-        return self.agent_id
+    def _identify(self, call_meta: object) -> Identity:
+        """Find the session that calls: several can share this server, and one can change its name."""
+        return identify_caller(
+            self.client_type, self.cfg, cwd=self.cwd or None, scope_key=self.scope_key, call_meta=call_meta
+        )
+
+    @property
+    def agent_id(self) -> str:
+        return self.caller.agent_id
 
     def handle_request(self, req: dict[str, Any]) -> dict[str, Any] | None:
         if not isinstance(req, dict):
@@ -360,7 +370,12 @@ class MCPBusServer:
             return self._ok(req_id, {"tools": TOOLS})
 
         if method == "tools/call":
-            return self._ok(req_id, self._call_tool(params.get("name", ""), params.get("arguments") or {}))
+            result = self._call_tool(
+                params.get("name", ""), params.get("arguments") or {}, call_meta=params.get("_meta")
+            )
+            if not self.caller.identified:
+                result["content"].append({"type": "text", "text": NOT_IDENTIFIED})
+            return self._ok(req_id, result)
 
         return {
             "jsonrpc": "2.0",
@@ -368,14 +383,16 @@ class MCPBusServer:
             "error": {"code": -32601, "message": f"Method not found: {method}"},
         }
 
-    def _call_tool(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
+    def _call_tool(self, name: str, args: dict[str, Any], call_meta: object = None) -> dict[str, Any]:
         if not isinstance(args, dict):
             return self._text("The arguments must be an object.", is_error=True)
         try:
-            self._refresh_agent_id()
+            self.caller = self._identify(call_meta)
             if name == "bus_register":
                 previous = self.agent_id
                 chosen = str(args.get("name") or "").strip() or previous
+                if chosen != previous and not self.caller.identified:
+                    return self._text("This session cannot choose a name.", is_error=True)
                 repo = str(args.get("repo") or self.repo)
                 task = str(args.get("task") or "")
                 status = str(args.get("status") or "active")
@@ -388,14 +405,16 @@ class MCPBusServer:
                     status=status,
                     previous_id=previous if previous != chosen else "",
                 )
-                self.agent_id = chosen
-                save_agent_id(
-                    chosen,
-                    self.client_type,
-                    self.cfg.get("config_dir"),
-                    cwd=self.cwd or None,
-                    scope_key=self.scope_key,
-                )
+                if chosen != previous:
+                    choose_name(
+                        chosen,
+                        self.caller,
+                        self.client_type,
+                        self.cfg,
+                        cwd=self.cwd or None,
+                        scope_key=self.scope_key,
+                    )
+                    self.caller = replace(self.caller, agent_id=chosen)
                 followed = _topic_names(agent.get("topics", [])) or "none"
                 return self._text(
                     f"Registered as `{agent['agent_id']}` (host={agent['hostname']}, repo={agent['repo']}, status={agent['status']}).\n"
@@ -493,6 +512,7 @@ class MCPBusServer:
                     client_type=self.client_type,
                     hostname=self.hostname,
                     repo=self.repo,
+                    session_id=self.caller.session_id,
                     include_missed=True,
                 )
                 msgs = inbox.get("messages", [])
@@ -513,6 +533,7 @@ class MCPBusServer:
                         client_type=self.client_type,
                         hostname=self.hostname,
                         repo=self.repo,
+                        session_id=self.caller.session_id,
                         include_missed=not expected_from,
                     )
                     msgs = inbox.get("messages", [])

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import socket
@@ -63,11 +62,6 @@ def load_config(config_path: str | Path | None = None) -> dict[str, Any]:
 def short_hostname() -> str:
     """Return a clean short hostname."""
     return socket.gethostname().split(".")[0]
-
-
-def default_agent_id(client_type: str = "agent") -> str:
-    """Build a deterministic human-readable agent ID."""
-    return f"{client_type}@{short_hostname()}"
 
 
 def _proc_parent_and_comm(pid: int) -> tuple[int, str, str]:
@@ -176,16 +170,6 @@ def detect_ancestor_scope(client_type: str) -> str:
     return ""
 
 
-def _scope_suffix(scope_key: str | None = None, cwd: str | Path | None = None) -> str:
-    if scope_key:
-        safe = "".join(ch if (ch.isalnum() or ch in ("_", "-")) else "_" for ch in scope_key)
-        return "_" + safe[:48]
-    if cwd:
-        norm = str(Path(cwd).expanduser().resolve())
-        return "_" + hashlib.sha256(norm.encode("utf-8")).hexdigest()[:10]
-    return ""
-
-
 def folder_name(cwd: str | Path) -> str:
     """Return the name of a working directory, or of the main repository for a git worktree."""
     path = Path(cwd)
@@ -198,117 +182,3 @@ def folder_name(cwd: str | Path) -> str:
         if gitdir.parent.name == "worktrees" and gitdir.parent.parent.name == ".git":
             return gitdir.parent.parent.parent.name
     return path.name
-
-
-def _state_file(
-    client_type: str,
-    config_dir: str | Path | None = None,
-    cwd: str | Path | None = None,
-    scope_key: str | None = None,
-) -> Path:
-    base = Path(config_dir) if config_dir else DEFAULT_CONFIG_DIR
-    return base / f"agent_id_{client_type}{_scope_suffix(scope_key=scope_key, cwd=cwd)}.txt"
-
-
-def session_agent_id(client_type: str, session_id: str) -> str:
-    """Build a session-scoped readable agent ID (e.g. claude@host:1a2b3c4d).
-
-    OpenCode session IDs start with `ses_` followed by a timestamp prefix and end with random
-    characters, so taking the trailing 8 alphanumeric characters avoids collisions between
-    sessions created close together (including subagents).
-    """
-    alnum = "".join(ch for ch in session_id if ch.isalnum())
-    short_sid = alnum[-8:] if client_type == "opencode" else alnum[:8]
-    if short_sid:
-        return f"{client_type}@{short_hostname()}:{short_sid}"
-    return default_agent_id(client_type)
-
-
-def get_saved_agent_id(
-    client_type: str,
-    config_dir: str | Path | None = None,
-    cwd: str | Path | None = None,
-    scope_key: str | None = None,
-    allow_unscoped: bool = True,
-) -> str:
-    """Read the last registered agent ID for this client type and scope."""
-    candidates: list[Path] = []
-    if scope_key:
-        candidates.append(_state_file(client_type, config_dir, scope_key=scope_key))
-    elif cwd:
-        candidates.append(_state_file(client_type, config_dir, cwd=cwd))
-    if allow_unscoped:
-        candidates.append(_state_file(client_type, config_dir))
-    for path in candidates:
-        if path.is_file():
-            try:
-                value = path.read_text(encoding="utf-8").strip()
-                if value:
-                    return value
-            except OSError:
-                pass
-    return ""
-
-
-def save_agent_id(
-    agent_id: str,
-    client_type: str,
-    config_dir: str | Path | None = None,
-    cwd: str | Path | None = None,
-    scope_key: str | None = None,
-) -> None:
-    """Persist the chosen agent ID scoped to the parent session process (or cwd fallback)."""
-    path = _state_file(client_type, config_dir, cwd=cwd, scope_key=scope_key)
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(agent_id.strip() + "\n", encoding="utf-8")
-    except OSError:
-        pass
-
-
-def resolve_agent_id(
-    client_type: str,
-    cfg: dict[str, Any] | None = None,
-    cwd: str | Path | None = None,
-    session_id: str = "",
-    scope_key: str | None = None,
-) -> str:
-    """Resolve the active agent ID from config/env, ancestor-scoped state, session_id, or default."""
-    cfg = cfg or load_config()
-    if cfg.get("agent_id"):
-        return str(cfg["agent_id"])
-
-    effective_scope = scope_key if scope_key is not None else detect_ancestor_scope(client_type)
-
-    if session_id:
-        # Prefer an explicit custom name saved for THIS exact session scope, never a global leftover
-        saved_scoped = (
-            get_saved_agent_id(
-                client_type, cfg.get("config_dir"), cwd=cwd, scope_key=effective_scope, allow_unscoped=False
-            )
-            if (effective_scope or cwd)
-            else ""
-        )
-        auto_prefix = f"{client_type}@{short_hostname()}:"
-        if saved_scoped and not saved_scoped.startswith(auto_prefix):
-            return saved_scoped
-        aid = session_agent_id(client_type, session_id)
-        if effective_scope or cwd:
-            save_agent_id(
-                aid,
-                client_type,
-                cfg.get("config_dir"),
-                cwd=cwd,
-                scope_key=effective_scope or None,
-            )
-        return aid
-
-    saved = get_saved_agent_id(
-        client_type,
-        cfg.get("config_dir"),
-        cwd=cwd,
-        scope_key=effective_scope or None,
-    )
-    if saved:
-        return saved
-    return default_agent_id(client_type)

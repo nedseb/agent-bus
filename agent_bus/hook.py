@@ -15,8 +15,9 @@ import sys
 from typing import Any
 
 from .client import AgentBusClient, AgentBusError
-from .config import folder_name, load_config, resolve_agent_id, resolve_copilot_client, short_hostname
+from .config import folder_name, load_config, resolve_copilot_client, short_hostname
 from .format import approval_hint, format_time, message_lines, missed_line
+from .identity import hook_session, resolve_agent_id
 from .titles import read_title
 from .user_waits import seconds_since_user_wrote
 from .wake_daemon import queued_message_ids
@@ -135,9 +136,7 @@ def run_hook(
     cwd = str(payload.get("cwd") or "")
     repo = folder_name(cwd) if cwd else ""
     hostname = short_hostname()
-    session_id = str(
-        payload.get("session_id") or payload.get("sessionId") or payload.get("conversationId") or ""
-    ).strip()
+    session_id, from_subagent = hook_session(resolved_client, payload)
     agent_id = resolve_agent_id(
         resolved_client,
         cfg,
@@ -146,15 +145,30 @@ def run_hook(
         scope_key=scope_key,
     )
 
-    event_name = str(payload.get("hook_event_name") or payload.get("hookEventName") or "")
-    # None when there is no title to tell: the bus keeps the one it knows. An empty one makes it forget.
-    title = (read_title(resolved_client, session_id, payload) or None) if cfg["share_titles"] else ""
-    user_wrote = seconds_since_user_wrote(resolved_client, event_name, payload)
-
     bus = client or AgentBusClient(
         config_path=config_path,
         timeout=min(float(cfg.get("timeout", 3.0)), 1.5),
     )
+
+    if from_subagent:
+        # Only a contact: the main conversation receives the messages, and says when its turn ends
+        with contextlib.suppress(AgentBusError):
+            bus.fetch_inbox_full(
+                agent_id=agent_id,
+                mark_read=False,
+                limit=1,
+                client_type=resolved_client,
+                hostname=hostname,
+                repo=repo,
+                session_id=session_id,
+                cwd=cwd,
+            )
+        return {}
+
+    event_name = str(payload.get("hook_event_name") or payload.get("hookEventName") or "")
+    # None when there is no title to tell: the bus keeps the one it knows. An empty one makes it forget.
+    title = (read_title(resolved_client, session_id, payload) or None) if cfg["share_titles"] else ""
+    user_wrote = seconds_since_user_wrote(resolved_client, event_name, payload)
 
     # Stop / agentStop hook: mark the session as idle (do not inject messages into a stopped turn).
     # Copilot CLI userPromptSubmitted: config-file hook output is dropped by Copilot CLI, so only
