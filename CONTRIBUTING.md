@@ -81,3 +81,9 @@ new commits:
 
 It creates the `vX.Y.Z` tag and the GitHub release with its notes. Nothing is committed back to `main`,
 so there is no version number to edit: the code reads it from the tag.
+
+Two `overrides` in `package.json` keep vulnerable packages out of the development tools:
+
+- `@semantic-release/npm` is replaced by the empty package in `.github/no-npm/`, because nothing is published
+  to npm and the real one installs the whole `npm` command.
+- `tar` is raised to version 8 for OpenSpec. Remove this override once `npm ls tar` shows version 8 without it.

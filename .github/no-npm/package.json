@@ -1,0 +1,7 @@
+{
+  "name": "@semantic-release/npm",
+  "version": "13.2.0",
+  "private": true,
+  "license": "MIT",
+  "description": "Empty replacement: agent-bus is not published to npm, and the real plugin installs the whole npm command with its security alerts."
+}
