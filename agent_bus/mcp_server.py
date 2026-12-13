@@ -296,6 +296,8 @@ def _integer(args: dict[str, Any], name: str, default: Default) -> int | Default
     if value is None or value == "":
         return default
     try:
+        if isinstance(value, bool):
+            raise TypeError
         return int(value)
     except (TypeError, ValueError, OverflowError):
         raise BadArgumentError(f"`{name}` must be an integer, not {value!r:.80}.") from None

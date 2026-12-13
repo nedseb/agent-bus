@@ -60,6 +60,7 @@ class MalformedArgumentsTest(unittest.TestCase):
             ("bus_history", {"limit": float("inf")}, "limit"),
             ("bus_wait_for_message", {"timeout_seconds": "30s"}, "timeout_seconds"),
             ("bus_send_message", {**send, "reply_to": "the last one"}, "reply_to"),
+            ("bus_send_message", {**send, "reply_to": True}, "reply_to"),
         ]
         for tool, arguments, name in cases:
             with self.subTest(tool=tool, arguments=arguments):
