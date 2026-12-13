@@ -861,6 +861,15 @@ class TestAgentBus(unittest.TestCase):
         assert send_res is not None
         self.assertIn(f"from `{id_a}` to `{id_b}`", send_res["result"]["content"][0]["text"])
 
+        # userPromptSubmitted must NOT consume unread messages (Copilot CLI drops its output)
+        prompt_hook = run_hook(
+            {"sessionId": sid_b, "hookEventName": "userPromptSubmitted", "cwd": cur_cwd},
+            client_type="copilot-cli",
+            config_path=str(self.cfg_path),
+            scope_key="pid_cp_2",
+        )
+        self.assertEqual(prompt_hook, {})
+
         # B receives it via native postToolUse -> top-level additionalContext
         hook_b = run_hook(
             {"sessionId": sid_b, "hookEventName": "postToolUse", "cwd": cur_cwd},
@@ -882,7 +891,7 @@ class TestAgentBus(unittest.TestCase):
             {},
         )
 
-        # Direct wake=True wakes B strictly restricted to agent-bus tools (never --allow-all-tools)
+        # Direct wake=True wakes B using --resume=<id> and denying shell/write/read/url
         client = AgentBusClient(config_path=str(self.cfg_path))
         client.send_message(
             from_agent=f"antigravity@{host}",
@@ -908,17 +917,28 @@ class TestAgentBus(unittest.TestCase):
         self.assertEqual(daemon.poll_once(async_exec=False), 1)
         self.assertEqual(len(calls), 1)
         cmd = calls[0]
-        self.assertEqual(cmd[:4], ["copilot", "--resume", sid_b, "-p"])
-        self.assertIn("copilot --resume -p", cmd[4])
+        self.assertEqual(cmd[:3], ["copilot", f"--resume={sid_b}", "-p"])
+        self.assertIn("copilot --resume -p", cmd[3])
         self.assertIn("--allow-tool", cmd)
         self.assertIn("agent-bus", cmd)
-        self.assertIn("--deny-tool", cmd)
+        for denied in ("shell", "write", "read", "url"):
+            idx = [i for i, v in enumerate(cmd) if v == "--deny-tool" and i + 1 < len(cmd) and cmd[i + 1] == denied]
+            self.assertTrue(idx, f"expected --deny-tool {denied} in {cmd}")
         self.assertNotIn("--allow-all-tools", cmd)
         self.assertNotIn("--allow-all", cmd)
 
-        # Next interactive turn gets background wake summary
+        # Next sessionStart gets background wake summary (userPromptSubmitted does not swallow it)
+        self.assertEqual(
+            run_hook(
+                {"sessionId": sid_b, "hookEventName": "userPromptSubmitted", "cwd": cur_cwd},
+                client_type="copilot-cli",
+                config_path=str(self.cfg_path),
+                scope_key="pid_cp_2",
+            ),
+            {},
+        )
         next_hook = run_hook(
-            {"sessionId": sid_b, "hookEventName": "userPromptSubmitted", "cwd": cur_cwd},
+            {"sessionId": sid_b, "hookEventName": "sessionStart", "cwd": cur_cwd},
             client_type="copilot-cli",
             config_path=str(self.cfg_path),
             scope_key="pid_cp_2",
@@ -953,7 +973,7 @@ class TestAgentBus(unittest.TestCase):
         self.assertEqual(proc.returncode, 2)
         self.assertIn("not useful with Copilot CLI", proc.stderr)
         res = run_hook(
-            {"sessionId": sid, "hookEventName": "userPromptSubmitted", "cwd": str(self.base)},
+            {"sessionId": sid, "hookEventName": "sessionStart", "cwd": str(self.base)},
             client_type="copilot-cli",
             config_path=str(self.cfg_path),
         )

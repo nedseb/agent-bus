@@ -89,8 +89,13 @@ def run_hook(
         timeout=min(float(cfg.get("timeout", 3.0)), 1.5),
     )
 
-    # Stop / agentStop hook: simply mark the session as idle (do not inject messages into a stopped turn)
-    if event_name in ("Stop", "agentStop"):
+    # Stop / agentStop hook: mark the session as idle (do not inject messages into a stopped turn).
+    # Copilot CLI userPromptSubmitted: config-file hook output is dropped by Copilot CLI, so only
+    # mark the session as busy without reading or marking messages read; sessionStart and postToolUse
+    # deliver messages via additionalContext.
+    if event_name in ("Stop", "agentStop") or (
+        resolved_client == "copilot-cli" and event_name == "userPromptSubmitted"
+    ):
         try:
             meta: dict[str, Any] = {}
             if session_id:
@@ -99,7 +104,7 @@ def run_hook(
                 meta["cwd"] = cwd
             bus.set_status(
                 agent_id=agent_id,
-                status="idle",
+                status="idle" if event_name in ("Stop", "agentStop") else "busy",
                 client_type=resolved_client,
                 hostname=hostname,
                 repo=repo,
@@ -111,7 +116,7 @@ def run_hook(
 
     status = (
         "busy"
-        if event_name in ("UserPromptSubmit", "PostToolUse", "PreInvocation", "userPromptSubmitted", "postToolUse")
+        if event_name in ("UserPromptSubmit", "PostToolUse", "PreInvocation", "sessionStart", "postToolUse")
         else ""
     )
     in_wake = os.environ.get("AGENT_BUS_IN_WAKE") == "1"
@@ -153,7 +158,7 @@ def run_hook(
             ]
         }
 
-    if resolved_client == "copilot-cli" and event_name in ("userPromptSubmitted", "postToolUse", ""):
+    if resolved_client == "copilot-cli" and event_name in ("sessionStart", "postToolUse", ""):
         return {"additionalContext": notice}
 
     # Claude Code / Codex hook output format (UserPromptSubmit / PostToolUse)

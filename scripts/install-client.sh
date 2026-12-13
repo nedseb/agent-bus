@@ -280,9 +280,9 @@ PY
   echo "[agent-bus] Codex skill installed: $HOME/.codex/skills/bus-watch/SKILL.md"
 fi
 
-# 4. Configure GitHub Copilot CLI (~/.copilot/mcp-config.json + ~/.copilot/hooks/agent-bus.json)
+# 4. Configure GitHub Copilot CLI ($COPILOT_HOME/mcp-config.json + $COPILOT_HOME/hooks/agent-bus.json)
 if [[ -z "$ONLY" || "$ONLY" == "copilot-cli" ]]; then
-  python3 - "$HOME/.copilot" "$BIN_DIR" <<'PY'
+  python3 - "${COPILOT_HOME:-$HOME/.copilot}" "$BIN_DIR" <<'PY'
 import json, sys
 from pathlib import Path
 
@@ -297,7 +297,7 @@ def load_json_or_empty(path: Path) -> dict:
     raw = path.read_text(encoding="utf-8").strip()
     return json.loads(raw) if raw else {}
 
-# 4a. Upsert agent-bus MCP server in ~/.copilot/mcp-config.json
+# 4a. Upsert agent-bus MCP server in $COPILOT_HOME/mcp-config.json
 mcp_path = copilot_dir / "mcp-config.json"
 mcp = load_json_or_empty(mcp_path)
 mcp.setdefault("mcpServers", {})["agent-bus"] = {
@@ -308,12 +308,21 @@ mcp.setdefault("mcpServers", {})["agent-bus"] = {
 }
 mcp_path.write_text(json.dumps(mcp, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
-# 4b. Write dedicated hook file ~/.copilot/hooks/agent-bus.json
+# 4b. Write dedicated hook file $COPILOT_HOME/hooks/agent-bus.json
+# Note: userPromptSubmitted only marks the session busy (its output is dropped by Copilot CLI);
+# sessionStart and postToolUse deliver unread messages via additionalContext.
 hooks_path = hooks_dir / "agent-bus.json"
 hook_bin = bin_dir / "agent-bus-hook"
 hooks_doc = {
     "version": 1,
     "hooks": {
+        "sessionStart": [
+            {
+                "type": "command",
+                "bash": f"{hook_bin} --client copilot-cli --event sessionStart",
+                "timeoutSec": 5,
+            }
+        ],
         "userPromptSubmitted": [
             {
                 "type": "command",
@@ -349,7 +358,7 @@ if [[ "$WITH_WAKE" -eq 1 ]]; then
   mkdir -p "$SYSTEMD_DIR"
   cat > "$SYSTEMD_DIR/agent-bus-wake.service" <<EOF
 [Unit]
-Description=agent-bus wake daemon (wakes idle Claude Code and Codex sessions on wake=true messages)
+Description=agent-bus wake daemon (wakes idle Claude Code, Codex and Copilot CLI sessions on wake=true messages)
 After=network-online.target
 
 [Service]

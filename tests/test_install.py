@@ -134,13 +134,14 @@ class InstallTest(unittest.TestCase):
         self.assertFalse((self.home / "other").exists())
 
     def test_install_configures_copilot_cli_and_preserves_existing_mcp(self) -> None:
-        copilot_dir = self.home / ".copilot"
+        copilot_dir = self.home / "custom-copilot-home"
         copilot_dir.mkdir()
         mcp_path = copilot_dir / "mcp-config.json"
         mcp_path.write_text(json.dumps({"mcpServers": {"other": {"command": "echo"}}}))
 
-        res = self.install("--port", "1")
+        res = self.install("--port", "1", COPILOT_HOME=str(copilot_dir))
         self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertFalse((self.home / ".copilot").exists())
 
         mcp = json.loads(mcp_path.read_text())
         self.assertIn("other", mcp["mcpServers"])
@@ -150,6 +151,7 @@ class InstallTest(unittest.TestCase):
         self.assertTrue(hooks_path.is_file())
         hooks = json.loads(hooks_path.read_text())
         self.assertEqual(hooks["version"], 1)
+        self.assertIn("sessionStart", hooks["hooks"])
         self.assertIn("userPromptSubmitted", hooks["hooks"])
         self.assertEqual(hooks["hooks"]["postToolUse"][0]["matcher"], ".*")
         self.assertEqual(hooks["hooks"]["agentStop"][0]["timeoutSec"], 5)
