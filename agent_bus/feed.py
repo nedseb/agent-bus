@@ -14,6 +14,7 @@ from typing import Any
 from . import conversations, topics, user_waits
 from .conversations import Conversation
 from .requests import RECENT_SECONDS, message_status
+from .user import USER
 
 FINISHED = 50  # conversations where nothing is expected, until the user asks for more
 LISTED_SECONDS = 30 * 86400.0  # sessions never sign off: those not seen for longer are not listed
@@ -31,12 +32,19 @@ def mark_existing_seen(conn: sqlite3.Connection, now: float) -> None:
 
 
 def mark_seen(conn: sqlite3.Connection, view: View, last: int, now: float) -> None:
-    """Count every message of a view as seen, up to the last one that the page received."""
+    """Count every message of a view as seen, up to the last one that the page received.
+
+    An agent that wrote to the user then knows that they read it.
+    """
     _, _, aliases = _sessions(conn, now)
     shown = conversations.in_view(conn, conversations.every(conn, now), *view, aliases)
+    new = [m for c in shown for m in c.messages if not m["seen"] and m["id"] <= last]
     conn.executemany(
-        "INSERT OR IGNORE INTO user_seen (message_id, seen_at) VALUES (?, ?)",
-        [(m["id"], now) for c in shown for m in c.messages if not m["seen"] and m["id"] <= last],
+        "INSERT OR IGNORE INTO user_seen (message_id, seen_at) VALUES (?, ?)", [(m["id"], now) for m in new]
+    )
+    conn.executemany(
+        "INSERT OR IGNORE INTO message_reads (message_id, agent_id, read_at, session_key) VALUES (?, ?, ?, ?)",
+        [(m["id"], USER, now, USER) for m in new if m["to_agent"] == USER],
     )
 
 
@@ -137,6 +145,8 @@ def _session(conn: sqlite3.Connection, key: str, names: list[Row], last: dict[st
         "state": state,
         "topics": topics.member_topics(conn, key),
         "last": last,
+        "reachable": now - seen <= topics.ACTIVE_SECONDS,  # by a message to a group
+        "wake": topics.wake_kind(names[-1], now),
         # A session at work, or its watcher, calls all the time: this would change without anything to show
         "last_seen": seen // 60 * 60 if state in ("idle", "offline") else None,
     }
@@ -173,6 +183,26 @@ def _context(
     }
 
 
+def _messages_to_user(found: Iterable[Conversation]) -> list[dict[str, Any]]:
+    """Return the questions that the user has not answered, and the other messages that they have not seen."""
+    messages = []
+    for conversation in found:
+        questions = [q["message"] for q in conversation.questions()]
+        approvals = [a["reply"] for a in conversation.approvals()]  # already said to wait for the user
+        messages += [
+            {
+                "message": m["id"],
+                "agent": m["from_agent"],
+                "at": m["created_at"],
+                "conversation": conversation.id,
+                "question": m["id"] in questions,
+            }
+            for m in conversation.messages
+            if m["to_agent"] == USER and m["id"] not in approvals and (m["id"] in questions or not m["seen"])
+        ]
+    return messages
+
+
 def state(conn: sqlite3.Connection, view: View, opened: int | None, limit: int) -> dict[str, Any]:
     """Return everything the page shows: the conversations of a view, and the messages of the `opened` one.
 
@@ -182,7 +212,7 @@ def state(conn: sqlite3.Connection, view: View, opened: int | None, limit: int) 
     agents, sessions, aliases = _sessions(conn, now)
     found = conversations.every(conn, now)
     waits = [wait | _context(conn, found, wait["session"], aliases) for wait in user_waits.shown(conn, now)]
-    waiting = [c for c in found if c.approvals()]
+    waiting = [c for c in found if c.awaited_since() is not None]
 
     def marks(topic: str | None) -> dict[str, Any]:
         """Return the marks of the tab of a topic, or of the one that shows everything."""
@@ -197,7 +227,7 @@ def state(conn: sqlite3.Connection, view: View, opened: int | None, limit: int) 
         conversations.in_view(conn, found, *view, aliases), key=lambda c: (c.at, c.id), reverse=True
     ):
         groups[conversation.group(now)].append(conversation)
-    groups["approval"].sort(key=lambda c: c.approvals()[0]["at"])
+    groups["approval"].sort(key=lambda c: c.awaited_since() or 0.0)
     more = len(groups["recent"]) > limit
     # An old request without an answer is always sent, even when its conversation went on without it
     groups["recent"] = [c for i, c in enumerate(groups["recent"]) if i < limit or c.abandoned]
@@ -214,6 +244,7 @@ def state(conn: sqlite3.Connection, view: View, opened: int | None, limit: int) 
         "awaited": {
             "approvals": [a | {"conversation": c.id} for c in waiting for a in c.approvals()],
             "waits": waits,
+            "messages": _messages_to_user(found),
         },
         "conversations": [conversations.summary(conn, c, now) for group in groups.values() for c in group],
         "more": more,

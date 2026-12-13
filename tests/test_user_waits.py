@@ -59,7 +59,7 @@ class WaitTestCase(test_web.WebTestCase):
 
 class ReportTest(WaitTestCase):
     def test_a_session_has_one_wait(self) -> None:
-        self.assertEqual(self.waiting(), {"approvals": [], "waits": []})
+        self.assertEqual(self.waiting(), {"approvals": [], "waits": [], "messages": []})
         self.report()
         wait = self.waiting()["waits"][0]
         self.assertEqual((wait["agent"], wait["question"], wait["older"]), (self.agent, "May I merge?", False))
@@ -225,7 +225,7 @@ class EndTest(WaitTestCase):
         self.bus.send_message(self.agent, "claude@h:b", "I ask", reply_to=request, awaiting_user=True)
         self.assertEqual(len(self.waiting()["approvals"]), 1)
         self.hook("codex", "UserPromptSubmit", prompt="yes")
-        self.assertEqual(self.waiting(), {"approvals": [], "waits": []})
+        self.assertEqual(self.waiting(), {"approvals": [], "waits": [], "messages": []})
         message = self.state(self.cookie, f"all&open={request}")["open"]["messages"][0]
         self.assertEqual((message["status"]["state"], message["status"]["read"]), ("waiting", 1))
         self.assertNotIn('"awaiting_user": true', json.dumps(self.state(self.cookie, f"all&open={request}")))
@@ -255,7 +255,7 @@ class HideTest(WaitTestCase):
         self.assertEqual(self.hide(wait=wait), 200)
         self.assertEqual(self.questions(), ["Which name?"])  # the one that replaced it was not seen
         self.assertEqual(self.hide(wait=self.waiting()["waits"][0]["id"]), 200)
-        self.assertEqual(self.waiting(), {"approvals": [], "waits": []})
+        self.assertEqual(self.waiting(), {"approvals": [], "waits": [], "messages": []})
         self.assertEqual(self.bus.fetch_inbox(self.agent), [])
 
     def test_an_approval(self) -> None:

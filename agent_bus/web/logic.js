@@ -1,5 +1,7 @@
 // What the page decides, without touching the document: tested by tests/web/logic.test.mjs.
 
+export const USER = "user"; // their name on the bus
+
 const CLIENTS = {
   claude: "Claude",
   codex: "Codex",
@@ -116,6 +118,7 @@ export function progress({ pending }, names, agents, t, language) {
   if (!request) return "";
   const { total, answered, missing } = request;
   if (total === 0) return t("nobody");
+  if (request.to === USER) return t("waitingForYou");
   const name = listPeople(missing, names, agents, language);
   if (request.expects_reply === "everyone") {
     return name ? t("repliesMissing", { answered, total, name }) : t("replies", { answered, total });
@@ -133,6 +136,10 @@ export function stops({ pending }, names, agents, t) {
     if (!request.missing.length) continue;
     if (request.expects_reply !== "everyone" && isGroup(request.to)) {
       missing.set("anyone", { agent: null, text: t("replyExpected") });
+      continue;
+    }
+    if (request.to === USER) {
+      missing.set(USER, { agent: USER, text: t("replyExpectedFromYou") });
       continue;
     }
     const people = peopleNames(request.missing, names, agents);
@@ -180,18 +187,22 @@ export function firstLines(text) {
 
 /**
  * Return what waits for the user in a tab: { current, older }, oldest first. An entry is a conversation with a reply
- * that waits for them, or the question that a session reported alone.
+ * that waits for them, or with a `question` to them, or the question that a session reported alone.
  */
 export function approvalEntries({ conversations, awaited }, tab) {
   const entries = conversations
     .filter((conversation) => conversation.group === "approval")
-    .map(({ id, title, topic, approvals }) => {
-      return { key: `message/${id}`, title, topic, agents: approvals.map((a) => a.agent), gone: false, at: approvals[0].at };
+    .map(({ id, title, topic, approvals, questions }) => {
+      // An approval is given elsewhere: say it first
+      const question = !approvals.length;
+      const agents = (question ? questions : approvals).map((found) => found.agent);
+      const at = Math.min(...[...approvals, ...questions].map((found) => found.at));
+      return { key: `message/${id}`, title, topic, agents, gone: false, question, at };
     });
   const belongs = (wait) =>
     tab.kind === "all" || (tab.kind === "topic" ? wait.topics.includes(tab.value) : wait.session === tab.value);
   const waits = awaited.waits.filter(belongs).map(({ id, question, agent, gone, older, created_at: at }) => {
-    return { key: `wait/${id}`, title: question, topic: "", agents: [agent], gone, at, older };
+    return { key: `wait/${id}`, title: question, topic: "", agents: [agent], gone, question: false, at, older };
   });
   const oldestFirst = (list) => list.sort((a, b) => a.at - b.at);
   return {
@@ -200,8 +211,11 @@ export function approvalEntries({ conversations, awaited }, tab) {
   };
 }
 
-/** Return the decisions that the user must take now, said in a reply or reported alone. `target` is what to show. */
-export function decisionsAwaited({ approvals, waits }) {
+/**
+ * Return what the user must do now: take a decision, said in a reply or reported alone, or answer a question. `target`
+ * is what to show.
+ */
+export function decisionsAwaited({ approvals, waits, messages }) {
   return [
     ...approvals.map(({ conversation, reply, agent }) => {
       return { key: `reply ${reply}`, agent, gone: false, session: undefined, target: `message/${conversation}` };
@@ -209,8 +223,20 @@ export function decisionsAwaited({ approvals, waits }) {
     ...waits.filter((wait) => !wait.older).map(({ id, agent, gone, session }) => {
       return { key: `wait ${id}`, agent, gone, session, target: `wait/${id}` };
     }),
+    ...messagesToUser(messages.filter((message) => message.question)),
   ];
 }
+
+const messagesToUser = (messages) =>
+  messages.map(({ message, agent, conversation }) => {
+    return { key: `message ${message}`, agent, gone: false, session: undefined, written: true, target: `message/${conversation}` };
+  });
+
+/** Return what is worth a notification: what the user must do, and what was written to them. */
+export const worthNotice = (awaited) => [
+  ...decisionsAwaited(awaited),
+  ...messagesToUser(awaited.messages.filter((message) => !message.question)),
+];
 
 /** Count the sessions that wait for the user: one of them can do it in two ways. */
 export const sessionsAwaiting = (decisions, agents) =>
@@ -221,7 +247,68 @@ export function newDecisions(known, decisions) {
   return known === null ? [] : decisions.filter((decision) => !known.has(decision.key));
 }
 
-// Addresses: #all, #topic/wiki, #session/…, then what is open in this tab: /message/12 or /wait/3
+// Writing
+
+/** Return the name under which a session now works, or null if the bus no longer knows it. */
+function currentId(id, { agents, sessions }) {
+  if (!agents[id]) return null;
+  return sessions.find((session) => agents[session.id].session === agents[id].session)?.id ?? id;
+}
+
+/** Return the sessions that a message to a group reaches. */
+export const reached = (group, { sessions }) =>
+  sessions.filter((session) => session.reachable && (group === "all" || session.topics.includes(group.slice(1))));
+
+/** Return the recipient of a new message that fits a tab, or "": writing to everyone must be a choice. */
+export function recipientOf(tab, data) {
+  if (tab.kind === "topic") return data.topics.some((topic) => topic.name === tab.value) ? `#${tab.value}` : "";
+  return data.sessions.find((session) => data.agents[session.id].session === tab.value)?.id ?? "";
+}
+
+/**
+ * Return to whom the user can reply in a conversation: { choices, proposed }. The last agent that wrote is proposed, or
+ * the group when nobody has answered yet.
+ */
+export function replyChoices({ messages }, data) {
+  const choices = new Set();
+  let proposed = "";
+  for (const { from, to } of messages) {
+    for (const id of [to, from]) {
+      const choice = id === USER ? null : isGroup(id) ? id : currentId(id, data);
+      if (choice) choices.add(choice);
+    }
+    const writer = from === USER ? null : currentId(from, data);
+    if (writer) proposed = writer;
+  }
+  return { choices: [...choices], proposed: proposed || ([...choices][0] ?? "") };
+}
+
+/** Return { message, answers }: which message a reply to someone follows, and whether it answers their question. */
+export function replyTarget({ messages, questions }, to, { agents }) {
+  const wrote = (id) => !isGroup(to) && sessionOf(id, agents) === sessionOf(to, agents);
+  const question = questions.filter(({ agent }) => wrote(agent)).at(-1);
+  const last = messages.filter(({ from }) => wrote(from)).at(-1) ?? messages.at(-1);
+  return { message: question?.message ?? last.id, answers: question !== undefined };
+}
+
+/**
+ * Say when a message will be read, and what `wake` would do, if it can do something: { text, wake, background }. In the
+ * background, the open window of a session does not show the exchange.
+ */
+export function delivery(to, data, t) {
+  const inBackground = (session) => ["claude", "copilot-cli"].includes(data.agents[session.id].client);
+  if (isGroup(to)) {
+    const found = reached(to, data);
+    const idle = found.filter((session) => session.wake === "group");
+    const text = found.length ? t("received", { n: found.length }) : t("receivedByNobody");
+    return { text, wake: idle.length ? t("wakeGroup", { n: idle.length }) : "", background: idle.some(inBackground) };
+  }
+  const session = data.sessions.find(({ id }) => id === to);
+  const key = { working: "readWorking", watching: "readWatching" }[session?.state] ?? (session?.reachable ? "readIdle" : "readOffline");
+  return { text: t(key), wake: session?.wake ? t("wakeSession") : "", background: Boolean(session?.wake) && inBackground(session) };
+}
+
+// Addresses: #all, #topic/wiki, #session/…, then what is open in this tab: /message/12, /wait/3 or /new
 
 const ALL = { kind: "all", value: "" };
 
@@ -240,5 +327,5 @@ export function readAddress(hash) {
     }
   }
   const open = parts.slice(tab === ALL ? 1 : 2).join("/");
-  return { tab, open: /^(message|wait)\/\d+$/.test(open) ? open : null };
+  return { tab, open: /^((message|wait)\/\d+|new)$/.test(open) ? open : null };
 }

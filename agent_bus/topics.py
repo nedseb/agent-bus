@@ -18,6 +18,7 @@ LISTED_SECONDS = 30 * 86400.0  # a topic without active member stays listed this
 MAX_NAME_LENGTH = 40
 WATCHING_TTL_SECONDS = 15  # watcher polls every ~2s
 WAKEABLE_CLIENTS = ("claude", "codex", "copilot-cli")
+WAKEABLE_DIRECTLY = ("copilot-vscode",)  # by the VS Code extension, which leaves out messages to groups
 
 
 class UnknownTopic(ValueError):
@@ -262,16 +263,22 @@ def snapshot_recipients(conn: sqlite3.Connection, message_id: int, target: str, 
     return len(found)
 
 
+def wake_kind(agent: sqlite3.Row, now: float) -> str:
+    """Tell which messages can wake a session now: those to a 'group' and to it, only 'direct' ones, or none."""
+    if agent["status"] != "idle" or now - float(agent["last_seen"]) > ACTIVE_SECONDS:
+        return ""
+    if is_watching(load_metadata(agent["metadata"]), now):
+        return ""
+    if agent["client_type"] in WAKEABLE_CLIENTS:
+        return "group"
+    return "direct" if agent["client_type"] in WAKEABLE_DIRECTLY else ""
+
+
 def wakeable(conn: sqlite3.Connection, message_target: str, sender_key: str, now: float) -> list[str]:
     """Return the recipients of a group message that the wake daemon can wake now: idle, without a watcher."""
     names = set(recipients(conn, message_target, sender_key, now).values())
-    found = []
-    for row in conn.execute("SELECT agent_id, client_type, metadata FROM agents WHERE status = 'idle'").fetchall():
-        if row["agent_id"] not in names or row["client_type"] not in WAKEABLE_CLIENTS:
-            continue
-        if not is_watching(load_metadata(row["metadata"]), now):
-            found.append(str(row["agent_id"]))
-    return sorted(found)
+    rows = conn.execute("SELECT * FROM agents WHERE status = 'idle' ORDER BY agent_id").fetchall()
+    return [str(row["agent_id"]) for row in rows if row["agent_id"] in names and wake_kind(row, now) == "group"]
 
 
 def message_topic(conn: sqlite3.Connection, explicit: str, reply_to: int | None, sender_key: str, target: str) -> str:

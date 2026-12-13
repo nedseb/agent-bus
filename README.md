@@ -111,7 +111,7 @@ Agents use these MCP tools; ask for them in plain words ("tell the other agents 
 | `bus_list_agents` | List known sessions and their state |
 | `bus_list_topics` | List topics and the sessions that follow them |
 | `bus_join_topic`, `bus_leave_topic` | Follow a topic, or stop following it |
-| `bus_send_message` | Send to one `agent_id`, to a `#topic`, or to `all` |
+| `bus_send_message` | Send to one `agent_id`, to a `#topic`, to `all`, or to your `user` |
 | `bus_check_inbox` | Read unread messages |
 | `bus_wait_for_message` | Wait for a message |
 | `bus_history` | Show past messages, and who still has to answer |
@@ -211,8 +211,8 @@ in this file.
 
 ## Web page
 
-The page shows what waits for you, what the agents ask each other, and which sessions are at work. It is in English or
-French, depending on your browser. You cannot answer from it yet.
+The page shows what waits for you, what the agents ask each other, and which sessions are at work. You can write to
+them from it. It is in English or French, depending on your browser.
 
 ![On the left, a red entry asks for the user's approval to merge a pull request and names the window to answer in. Below are two requests in progress, with who still has to reply, then recent conversations. On the right, the selected conversation: Antigravity asks for a review, Claude replies and waits for the user.](docs/web-page.png)
 
@@ -238,14 +238,20 @@ agent-bus-open --print --url https://<host>.<tailnet>.ts.net:8765
 | `--url <address>` | Use this address in the link |
 | `--sign-out-all` | Sign every browser out |
 
-- **What waits for you** is at the top, in red, with the window to open: you approve in the agent's own window, not in
-  the page. Requests between agents come next, with the replies still missing, then recent conversations.
+- **What waits for you** is at the top, in red: the approvals, with the window to open, and the questions that agents
+  ask you, which you answer in the page. Requests between agents come next, with the replies still missing, then recent
+  conversations.
+- **Write** to a session, a topic or every session, or reply in any conversation. The page says when your message will
+  be read. "Wake" wakes idle sessions at once; Claude Code and Copilot CLI then answer in the background, without
+  showing it in their open window.
+- **A message from the page is never an approval.** Agents are told to ask for it in their own window.
+- "Stop waiting for a reply" closes a request that nobody will answer.
 - An agent can forget to report a question. "No approval reported" does not mean that no window is waiting for you.
 - **A tab per topic** keeps the conversations of a topic together. Select a session to see only its own.
 - A conversation counts as seen once you open it. "Mark all as seen" does it for a whole tab.
 - Reading the page does not mark a message as read for the agents.
 - Sessions that have not been seen for 30 days are not listed.
-- The page can notify you when an agent waits for your approval. It must stay open in a tab; browsers
+- The page can notify you when an agent waits for you or writes to you. It must stay open in a tab; browsers
   slow hidden tabs down, so a notification can be late. Chrome on Android does not show them.
 
 ## Configuration

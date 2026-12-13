@@ -12,6 +12,7 @@ from typing import Any
 
 from .requests import RECENT_SECONDS, Request, is_waiting, message_status, recent_requests
 from .titles import one_line
+from .user import USER
 
 MAX_ABANDONED = 200
 MAX_TITLE = 200
@@ -51,8 +52,20 @@ class Conversation:
         ]
         return sorted(found, key=lambda approval: approval["at"])
 
+    def questions(self) -> list[dict[str, Any]]:
+        """Return the requests of agents that the user has not answered, oldest first."""
+        return [
+            {"message": row["id"], "agent": row["from_agent"], "at": row["created_at"]}
+            for row, _ in self.waiting
+            if row["to_agent"] == USER
+        ]
+
+    def awaited_since(self) -> float | None:
+        """Return since when something waits for the user here, if anything does."""
+        return min((found["at"] for found in self.approvals() + self.questions()), default=None)
+
     def group(self, now: float) -> str:
-        if self.approvals():
+        if self.awaited_since() is not None:
             return "approval"
         if self.waiting:
             return "running"
@@ -106,10 +119,11 @@ def every(conn: sqlite3.Connection, now: float) -> list[Conversation]:
         followed.setdefault(row["session_key"], []).append(row["topic"])
     for conversation in found:
         first = conversation.messages[0]
-        of_sender = followed.get(first["from_key"], [])
+        # The user follows no topic: their messages go where the other works
+        of_session = followed.get(first["to_key" if first["from_key"] == USER else "from_key"], [])
         conversation.topic = first["topic"]
-        if not first["topic"] and first["to_agent"] != "all" and len(of_sender) == 1:
-            conversation.topic = of_sender[0]
+        if not first["topic"] and first["to_agent"] != "all" and len(of_session) == 1:
+            conversation.topic = of_session[0]
     for request in recent_requests(conn, now):
         of_message[request[0]["id"]].waiting.append(request)
     for message_id in _abandoned_requests(conn, now):
@@ -185,8 +199,18 @@ def summary(conn: sqlite3.Connection, conversation: Conversation, now: float) ->
         "unseen": conversation.unseen,
         "group": conversation.group(now),
         "approvals": conversation.approvals(),
+        "questions": conversation.questions(),
         "pending": [_pending(request) for request in conversation.waiting],
     }
+
+
+def close(conn: sqlite3.Connection, conversation: int, now: float) -> None:
+    """Stop waiting for the replies that are missing in a conversation."""
+    for found in in_view(conn, every(conn, now), "conversation", str(conversation), {}):
+        for message in found.messages:
+            row = conn.execute("SELECT * FROM messages WHERE id = ?", (message["id"],)).fetchone()
+            if row["expects_reply"] and is_waiting(message_status(conn, row)):
+                conn.execute("UPDATE messages SET closed_at = ? WHERE id = ?", (now, row["id"]))
 
 
 def _is_group(target: str) -> bool:

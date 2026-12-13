@@ -16,7 +16,7 @@ from .config import load_config
 from .db import AgentBusDB
 from .titles import TITLE_HEADER
 from .topics import UnknownTopic
-from .user import is_user, refuse_reserved
+from .user import refuse_reserved
 from .user_waits import USER_WROTE_HEADER, parse_seconds
 from .web import Response, WebPage
 
@@ -371,9 +371,6 @@ class AgentBusHandler(BaseHTTPRequestHandler):
                     HTTPStatus.BAD_REQUEST,
                     {"error": "from_agent, to_agent, and body are required"},
                 )
-                return
-            if is_user(to_agent):
-                self._send_refusal(ValueError("The bus cannot reach the user yet. Ask the user in your own window."))
                 return
             subject = str(body.get("subject", "")).strip()
             reply_to = body.get("reply_to")
