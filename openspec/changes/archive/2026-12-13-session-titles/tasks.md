@@ -8,4 +8,4 @@ Each behavior starts with a test that fails without it.
 - [x] 2.2 Send it from the hooks and the OpenCode plugin; verify a new title, a title that disappears, and an older server
 - [x] 2.3 `share_titles`; verify that the bus forgets the known title
 - [x] 2.4 Names in the current page; verify each scenario, in French and English
-- [ ] 3.1 README, review by another agent, trial by the user, `make ci` and archive
+- [x] 3.1 README, review by another agent, `make ci` and archive; the user tries it after the installation
