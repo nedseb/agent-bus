@@ -37,27 +37,42 @@ export function linkify(text) {
 
 const count = (text, character) => text.split(character).length - 1;
 
+const TITLE_LENGTH = 40;
+
 export const clientName = (client) => CLIENTS[client] ?? client;
 
-/** Return the readable name of every known identifier. */
-export function sessionNames(agents) {
-  const short = (id, agent) => (id.includes(":") ? id.slice(id.indexOf(":") + 1) : agent.machine || id);
+/** Cut a long title after a word, or inside it when it has no space. */
+function shortTitle(title) {
+  const characters = [...title];
+  if (characters.length <= TITLE_LENGTH) return title;
+  const start = characters.slice(0, TITLE_LENGTH - 1).join("");
+  const wordsEnd = characters[TITLE_LENGTH - 1] === " " ? start.length : start.lastIndexOf(" ");
+  return `${wordsEnd > 0 ? start.slice(0, wordsEnd) : start}…`;
+}
+
+/**
+ * Return the readable name of every known identifier: the task of the session, or the title of its conversation, or
+ * its folder and when the bus first saw it. `when` writes this time.
+ */
+export function sessionNames(agents, when) {
   const names = new Map();
-  const sessions = new Map(); // readable name -> sessions that would have it
   for (const [id, agent] of Object.entries(agents)) {
-    const name = `${clientName(agent.client)} · ${agent.task || short(id, agent)}`;
-    names.set(id, name);
-    sessions.set(name, (sessions.get(name) ?? new Set()).add(agent.session));
+    const place = agent.folder || agent.machine;
+    const parts = agent.task ? [agent.task] : agent.title ? [shortTitle(agent.title), place] : [place, when(agent.since)];
+    names.set(id, [clientName(agent.client), ...parts].filter(Boolean).join(" · "));
   }
-  for (const [id, name] of names) {
-    if (sessions.get(name).size < 2) continue;
+  // Names that several sessions share
+  const shared = () => {
+    const sessions = new Map();
+    for (const [id, name] of names) sessions.set(name, (sessions.get(name) ?? new Set()).add(agents[id].session));
+    return [...names].filter(([, name]) => sessions.get(name).size > 1);
+  };
+  for (const [id, name] of shared()) {
     const agent = agents[id];
-    names.set(id, `${name} (${agent.task ? short(id, agent) : agent.machine})`);
+    if (agent.task || agent.title) names.set(id, `${name} (${when(agent.since)})`);
   }
-  // Same task, short identifier and client on two machines: the full identifier remains
-  const taken = new Map();
-  for (const [id, name] of names) taken.set(name, (taken.get(name) ?? new Set()).add(agents[id].session));
-  for (const [id, name] of names) if (taken.get(name).size > 1) names.set(id, id);
+  // An identifier can be the name of another session: repeat until each has its own
+  for (let left = shared(); left.length; left = shared()) for (const [id] of left) names.set(id, id);
   return names;
 }
 

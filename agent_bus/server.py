@@ -10,10 +10,11 @@ import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from .config import load_config
 from .db import AgentBusDB
+from .titles import TITLE_HEADER
 from .topics import UnknownTopic
 from .user import is_user, refuse_reserved
 from .web import Response, WebPage
@@ -58,6 +59,11 @@ class AgentBusHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(response.body)))
         self.end_headers()
         self.wfile.write(response.body)
+
+    def _title(self) -> str | None:
+        """Return the title that the hook of a session sent, or None."""
+        title = self.headers.get(TITLE_HEADER)
+        return None if title is None else unquote(title)
 
     def _is_agent(self, identities: dict[str, Any]) -> bool:
         """Refuse a request made under the name reserved for the user."""
@@ -182,6 +188,7 @@ class AgentBusHandler(BaseHTTPRequestHandler):
                     repo,
                     metadata_update=meta_update or None,
                     status=status,
+                    title=self._title(),
                 )
             messages = self.server.db.fetch_inbox(agent_id, mark_read=mark_read, limit=limit)
             consume_meta = (
@@ -305,6 +312,7 @@ class AgentBusHandler(BaseHTTPRequestHandler):
                 repo=str(body.get("repo", "")),
                 metadata_update=meta,
                 status=status,
+                title=self._title(),
             )
             self._send_json(HTTPStatus.OK, {"agent_id": agent_id, "status": status})
             return

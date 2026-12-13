@@ -10,6 +10,7 @@ import urllib.request
 from typing import Any
 
 from .config import load_config
+from .titles import TITLE_HEADER
 
 
 class AgentBusError(RuntimeError):
@@ -35,6 +36,11 @@ def _refusal(detail: str) -> AgentBusError | None:
     if isinstance(data.get("topics"), list):
         return UnknownTopicError(str(data["error"]), [str(t) for t in data["topics"]])
     return AgentBusError(str(data["error"]))
+
+
+def _title_header(title: str | None) -> dict[str, str]:
+    """Send a title in a header, because servers and proxies write addresses in their logs."""
+    return {} if title is None else {TITLE_HEADER: urllib.parse.quote(title)}
 
 
 class AgentBusClient:
@@ -66,6 +72,7 @@ class AgentBusClient:
         path: str,
         params: dict[str, Any] | None = None,
         body: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         full_url = f"{self.url}{path}"
         if params:
@@ -73,7 +80,7 @@ class AgentBusClient:
             if filtered:
                 full_url += "?" + urllib.parse.urlencode(filtered)
 
-        headers = {"Accept": "application/json"}
+        headers = {**(headers or {}), "Accept": "application/json"}
         if self.token:
             headers["Authorization"] = f"Bearer {self.token}"
 
@@ -214,10 +221,12 @@ class AgentBusClient:
         watching: bool = False,
         include_missed: bool = False,
         consume_meta: bool | None = None,
+        title: str | None = None,
     ) -> dict[str, Any]:
         """Return the whole response: `messages`, `wake_notes`, and `missed` after a long absence.
 
         The server reports `missed` only once: set `include_missed` only if you show it.
+        An empty `title` makes the server forget the title of the conversation.
         """
         params: dict[str, Any] = {
             "agent_id": agent_id,
@@ -236,7 +245,7 @@ class AgentBusClient:
         }
         if consume_meta is not None:
             params["consume_meta"] = "1" if consume_meta else "0"
-        return self._request("GET", "/api/inbox", params=params)
+        return self._request("GET", "/api/inbox", params=params, headers=_title_header(title))
 
     def fetch_inbox_with_notes(
         self,
@@ -307,6 +316,7 @@ class AgentBusClient:
         hostname: str = "",
         repo: str = "",
         metadata: dict[str, Any] | None = None,
+        title: str | None = None,
     ) -> dict[str, Any]:
         return self._request(
             "POST",
@@ -319,6 +329,7 @@ class AgentBusClient:
                 "repo": repo,
                 "metadata": metadata or {},
             },
+            headers=_title_header(title),
         )
 
     def fetch_wake_pending(

@@ -13,6 +13,7 @@ from typing import Any
 
 from . import topics
 from .requests import EXPECTS, message_status, record_author
+from .titles import clean_title
 from .topics import is_watching, load_metadata
 
 ONLINE_TTL_SECONDS = 900  # 15 minutes
@@ -165,6 +166,12 @@ class AgentBusDB:
                     PRIMARY KEY (session_key, topic)
                 );
 
+                -- Titles of conversations, for the web page only
+                CREATE TABLE IF NOT EXISTS session_titles (
+                    session_key TEXT PRIMARY KEY,
+                    title TEXT NOT NULL
+                );
+
                 -- Browsers signed in to the web page: only a hash of their secret is kept
                 CREATE TABLE IF NOT EXISTS web_sessions (
                     secret_hash TEXT PRIMARY KEY,
@@ -247,12 +254,16 @@ class AgentBusDB:
             previous = None
             if previous_id and previous_id != agent_id:
                 previous = conn.execute("SELECT * FROM agents WHERE agent_id = ?", (previous_id,)).fetchone()
-                if (
-                    before is not None
-                    and now - float(before["last_seen"]) <= topics.ACTIVE_SECONDS
-                    and before["session_key"] != (previous["session_key"] if previous else previous_id)
+                if before is not None and before["session_key"] != (
+                    previous["session_key"] if previous else previous_id
                 ):
-                    raise ValueError(f"The name `{agent_id}` is used by another active session. Choose another name.")
+                    if now - float(before["last_seen"]) <= topics.ACTIVE_SECONDS:
+                        raise ValueError(
+                            f"The name `{agent_id}` is used by another active session. Choose another name."
+                        )
+                    # What the bus knew under this name describes another session
+                    conn.execute("DELETE FROM agents WHERE agent_id = ?", (agent_id,))
+                    before = None
             topics.note_absence(conn, agent_id if previous is None else previous_id, now)
             previous_session = _session_id(previous["metadata"]) if previous else ""
             if previous_session:
@@ -315,8 +326,12 @@ class AgentBusDB:
         repo: str = "",
         metadata_update: dict[str, Any] | None = None,
         status: str = "",
+        title: str | None = None,
     ) -> None:
-        """Update last_seen (and optionally status/metadata) or auto-register on first contact."""
+        """Update last_seen (and optionally status/metadata/title) or auto-register on first contact.
+
+        An empty `title` makes the bus forget the title of the session.
+        """
         now = time.time()
         with self._lock, self._connect() as conn:
             topics.note_absence(conn, agent_id, now)
@@ -373,6 +388,14 @@ class AgentBusDB:
                     ),
                 )
             self._sync_session(conn, agent_id, row, repo, now)
+            if title is not None:
+                key = topics.agent_key(conn, agent_id)
+                if title := clean_title(title):
+                    conn.execute(
+                        "INSERT OR REPLACE INTO session_titles (session_key, title) VALUES (?, ?)", (key, title)
+                    )
+                else:
+                    conn.execute("DELETE FROM session_titles WHERE session_key = ?", (key,))
 
     def list_agents(self, online_only: bool = False) -> list[dict[str, Any]]:
         now = time.time()

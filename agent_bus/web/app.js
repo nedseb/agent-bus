@@ -119,6 +119,8 @@ const agentFacts = (id) => {
     [t("machine"), agent.machine],
     [t("folder"), agent.folder],
     [t("task"), agent.task],
+    [t("title"), agent.title],
+    [t("since"), agent.since && formats.short.format(new Date(agent.since * 1000))],
     [t("identifier"), id],
   ];
 };
@@ -368,7 +370,7 @@ function renderPills() {
 function render(fresh = []) {
   if (!data) return;
   used = new Set(["pill above", "pill below"]);
-  names = sessionNames(data.agents);
+  names = sessionNames(data.agents, (time) => formats.short.format(new Date(time * 1000)));
   const follow = view.kind !== "waiting" && (!opened || atEnd());
   const top = feed.getBoundingClientRect().top;
   const anchor = [...feed.querySelectorAll("[data-id]")].find((element) => element.getBoundingClientRect().bottom > top);
