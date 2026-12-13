@@ -16,6 +16,27 @@ class AgentBusError(RuntimeError):
     """Raised when communicating with the central agent-bus server fails."""
 
 
+class UnknownTopicError(AgentBusError):
+    """Raised when a topic does not exist; `topics` lists those that do."""
+
+    def __init__(self, message: str, topics: list[str]) -> None:
+        super().__init__(message)
+        self.topics = topics
+
+
+def _refusal(detail: str) -> AgentBusError | None:
+    """Build the error for a request the server refused, from its JSON body."""
+    try:
+        data = json.loads(detail)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(data, dict) or not data.get("error"):
+        return None
+    if isinstance(data.get("topics"), list):
+        return UnknownTopicError(str(data["error"]), [str(t) for t in data["topics"]])
+    return AgentBusError(str(data["error"]))
+
+
 class AgentBusClient:
     """HTTP client talking to the central agent-bus server with Bearer auth."""
 
@@ -74,6 +95,9 @@ class AgentBusClient:
                 pass
             finally:
                 exc.close()
+            refusal = _refusal(detail) if exc.code in (400, 409) else None
+            if refusal is not None:
+                raise refusal from exc
             raise AgentBusError(f"HTTP {exc.code} from {path}: {detail}") from exc
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             raise AgentBusError(f"Connection error to {self.url}{path}: {exc}") from exc
@@ -92,6 +116,7 @@ class AgentBusClient:
         task: str = "",
         status: str = "active",
         metadata: dict[str, Any] | None = None,
+        previous_id: str = "",
     ) -> dict[str, Any]:
         res = self._request(
             "POST",
@@ -104,9 +129,22 @@ class AgentBusClient:
                 "task": task,
                 "status": status,
                 "metadata": metadata or {},
+                "previous_id": previous_id,
             },
         )
         return res.get("agent", res)
+
+    def list_topics(self) -> list[dict[str, Any]]:
+        return self._request("GET", "/api/topics").get("topics", [])
+
+    def join_topic(self, agent_id: str, topic: str, create: bool = False) -> list[str]:
+        """Follow a topic and return those now followed; raise UnknownTopicError unless it exists or `create`."""
+        body = {"agent_id": agent_id, "topic": topic, "create": create}
+        return self._request("POST", "/api/topics/join", body=body).get("topics", [])
+
+    def leave_topic(self, agent_id: str, topic: str) -> list[str]:
+        body = {"agent_id": agent_id, "topic": topic}
+        return self._request("POST", "/api/topics/leave", body=body).get("topics", [])
 
     def list_agents(self, online_only: bool = False) -> list[dict[str, Any]]:
         res = self._request(
@@ -127,6 +165,9 @@ class AgentBusClient:
         client_type: str = "unknown",
         hostname: str = "",
         repo: str = "",
+        topic: str = "",
+        expects_reply: str = "",
+        awaiting_user: bool = False,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "from_agent": from_agent,
@@ -137,6 +178,9 @@ class AgentBusClient:
             "client_type": client_type,
             "hostname": hostname,
             "repo": repo,
+            "topic": topic,
+            "expects_reply": expects_reply,
+            "awaiting_user": awaiting_user,
         }
         if reply_to is not None:
             payload["reply_to"] = reply_to
@@ -146,6 +190,46 @@ class AgentBusClient:
             msg = dict(msg)
             msg["warning"] = res["warning"]
         return msg
+
+    def fetch_inbox_full(
+        self,
+        agent_id: str,
+        mark_read: bool = True,
+        limit: int = 50,
+        client_type: str = "unknown",
+        hostname: str = "",
+        repo: str = "",
+        session_id: str = "",
+        cwd: str = "",
+        touch: bool = True,
+        status: str = "",
+        include_wake_notes: bool = False,
+        watching: bool = False,
+        include_missed: bool = False,
+    ) -> dict[str, Any]:
+        """Return the whole response: `messages`, `wake_notes`, and `missed` after a long absence.
+
+        The server reports `missed` only once: set `include_missed` only if you show it.
+        """
+        return self._request(
+            "GET",
+            "/api/inbox",
+            params={
+                "agent_id": agent_id,
+                "mark_read": "1" if mark_read else "0",
+                "limit": str(limit),
+                "client_type": client_type,
+                "hostname": hostname,
+                "repo": repo,
+                "session_id": session_id,
+                "cwd": cwd,
+                "touch": "1" if touch else "0",
+                "status": status,
+                "include_wake_notes": "1" if include_wake_notes else "0",
+                "watching": "1" if watching else "0",
+                "include_missed": "1" if include_missed else "0",
+            },
+        )
 
     def fetch_inbox_with_notes(
         self,
@@ -162,23 +246,19 @@ class AgentBusClient:
         include_wake_notes: bool = False,
         watching: bool = False,
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-        res = self._request(
-            "GET",
-            "/api/inbox",
-            params={
-                "agent_id": agent_id,
-                "mark_read": "1" if mark_read else "0",
-                "limit": str(limit),
-                "client_type": client_type,
-                "hostname": hostname,
-                "repo": repo,
-                "session_id": session_id,
-                "cwd": cwd,
-                "touch": "1" if touch else "0",
-                "status": status,
-                "include_wake_notes": "1" if include_wake_notes else "0",
-                "watching": "1" if watching else "0",
-            },
+        res = self.fetch_inbox_full(
+            agent_id=agent_id,
+            mark_read=mark_read,
+            limit=limit,
+            client_type=client_type,
+            hostname=hostname,
+            repo=repo,
+            session_id=session_id,
+            cwd=cwd,
+            touch=touch,
+            status=status,
+            include_wake_notes=include_wake_notes,
+            watching=watching,
         )
         return res.get("messages", []), res.get("wake_notes", [])
 
@@ -313,10 +393,11 @@ class AgentBusClient:
         self,
         agent_id: str | None = None,
         limit: int = 30,
+        topic: str = "",
     ) -> list[dict[str, Any]]:
         res = self._request(
             "GET",
             "/api/messages",
-            params={"agent_id": agent_id or "", "limit": str(limit)},
+            params={"agent_id": agent_id or "", "limit": str(limit), "topic": topic},
         )
         return res.get("messages", [])

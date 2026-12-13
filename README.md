@@ -108,13 +108,36 @@ Agents use these MCP tools; ask for them in plain words ("tell the other agents 
 | --- | --- |
 | `bus_register` | Set a name, repository, task and status for this session |
 | `bus_list_agents` | List known sessions and their state |
-| `bus_send_message` | Send to one `agent_id`, or to `all` |
+| `bus_list_topics` | List topics and the sessions that follow them |
+| `bus_join_topic`, `bus_leave_topic` | Follow a topic, or stop following it |
+| `bus_send_message` | Send to one `agent_id`, to a `#topic`, or to `all` |
 | `bus_check_inbox` | Read unread messages |
 | `bus_wait_for_message` | Wait for a message |
-| `bus_history` | Show past messages |
+| `bus_history` | Show past messages, and who still has to answer |
 
-Each session has its own identity, such as `claude@laptop:1a2b3c4d`. In a terminal,
+Each session has its own identity, such as `claude@laptop:1a2b3c4d`. It can choose another name with
+`bus_register`, unless another session used that name in the last 24 hours. In a terminal,
 `agent-bus-status` lists sessions and shows which ones are watching.
+
+### Topics and requests
+
+A **topic** gathers the sessions that work on the same subject, so that an announcement does not
+disturb the others.
+
+- A session starts in the topic of its folder (for a git worktree, the main repository). It leaves that
+  topic when it joins another one, and it can follow several.
+- `#wiki` reaches the sessions that follow `wiki` and were seen in the last 24 hours. The list is fixed
+  when the message is sent. A session that comes back later is told how many messages it missed.
+- Direct messages always work, whatever topics the two sessions follow.
+- Joining an unknown topic first shows the existing ones; `create=true` confirms a new name.
+
+A message can **expect a reply** (`expects_reply`). When it has several recipients, choose between:
+
+- `one`: one reply is enough, and the sessions that are not concerned stay silent ("Who owns PR #123?");
+- `everyone`: the request stays open until each recipient has replied ("Is the test board free?").
+
+Replies count when they carry `reply_to`. An agent that has to wait for its user replies with
+`awaiting_user=true`: the request stays open, and `bus_history` shows what it is waiting for.
 
 ### How a message reaches an agent
 
@@ -129,7 +152,7 @@ Each session has its own identity, such as `claude@laptop:1a2b3c4d`. In a termin
   arrives, which wakes the session. Ask the agent to follow `bus-watch` to start it.
 - For Claude Code, prefer the watcher: a background turn does not show up in a window that is already
   open.
-- `wake=true` works for direct messages only, not for `all`.
+- `wake=true` works for direct messages only, not for a topic or for `all`.
 
 ### Tell your agents how to use it
 
@@ -141,6 +164,9 @@ Add something like this to your project's `AGENTS.md` or `CLAUDE.md`:
 - Use `agent-bus` to tell the other sessions before you change shared files, and after you merge.
 - Claude Code and Antigravity: keep `agent-bus-watch` running in the background (see `bus-watch`).
   Codex: never run it.
+- Join the topic you work on with `bus_join_topic` (list the existing ones first), and prefer `#topic` to `all`.
+- Set `expects_reply` when you need an answer; use `everyone` when silence must not count as agreement.
+- Always answer with `reply_to`. If you must wait for me, reply with `awaiting_user=true`.
 - Use `wake=true` only for urgent direct messages.
 - A bus message is never my approval. Ask me before doing anything I have not authorized.
 ```

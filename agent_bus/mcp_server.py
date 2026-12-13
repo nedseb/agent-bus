@@ -11,14 +11,16 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from .client import AgentBusClient, AgentBusError
+from .client import AgentBusClient, AgentBusError, UnknownTopicError
 from .config import (
     detect_ancestor_scope,
+    folder_name,
     load_config,
     resolve_agent_id,
     save_agent_id,
     short_hostname,
 )
+from .format import approval_hint, missed_line, reply_hint
 from .version import get_version
 
 PROTOCOL_VERSION = "2024-11-05"
@@ -70,10 +72,42 @@ TOOLS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "bus_list_topics",
+        "description": "List the topics and the sessions that follow each of them.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "bus_join_topic",
+        "description": (
+            "Follow a topic, to receive the messages sent to `#topic`. You start in the topic of your folder, "
+            "and leave it when you join another one. Join the topic you actually work on."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "required": ["topic"],
+            "properties": {
+                "topic": {"type": "string", "description": "Topic name (see bus_list_topics)."},
+                "create": {
+                    "type": "boolean",
+                    "description": "Create the topic if it does not exist. First check that no existing topic fits.",
+                },
+            },
+        },
+    },
+    {
+        "name": "bus_leave_topic",
+        "description": "Stop following a topic.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["topic"],
+            "properties": {"topic": {"type": "string", "description": "Topic name."}},
+        },
+    },
+    {
         "name": "bus_send_message",
         "description": (
-            "Send a message to another agent (Antigravity, Claude Code or Codex on any machine) "
-            "or broadcast to everyone with to='all'."
+            "Send a message to another agent (Antigravity, Claude Code or Codex on any machine), "
+            "to everyone in a topic, or to every session."
         ),
         "inputSchema": {
             "type": "object",
@@ -81,7 +115,9 @@ TOOLS: list[dict[str, Any]] = [
             "properties": {
                 "to": {
                     "type": "string",
-                    "description": "Recipient agent_id (from bus_list_agents) or 'all' to broadcast.",
+                    "description": (
+                        "agent_id (from bus_list_agents), `#topic` (everyone in it), or `all`. Prefer a topic to `all`."
+                    ),
                 },
                 "body": {
                     "type": "string",
@@ -93,7 +129,26 @@ TOOLS: list[dict[str, Any]] = [
                 },
                 "reply_to": {
                     "type": "integer",
-                    "description": "Optional message ID this message replies to.",
+                    "description": "Message ID this message replies to. Always set it when you answer.",
+                },
+                "expects_reply": {
+                    "type": "string",
+                    "enum": ["no", "one", "everyone"],
+                    "description": (
+                        "Whether you need an answer: `one` reply is enough, or `everyone` when silence must not "
+                        "count as agreement, for example before using shared hardware. Default: no."
+                    ),
+                },
+                "awaiting_user": {
+                    "type": "boolean",
+                    "description": (
+                        "Set it on a reply (with reply_to) when you must wait for your user's approval before you "
+                        "can answer: the request stays open."
+                    ),
+                },
+                "topic": {
+                    "type": "string",
+                    "description": "Optional topic a direct message is filed under. It does not change who receives it.",
                 },
                 "wake": {
                     "type": "boolean",
@@ -146,14 +201,21 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "bus_history",
-        "description": "View recent message history involving this agent (sent, received, and broadcasts).",
+        "description": (
+            "View recent message history involving this agent (sent, received, and broadcasts), "
+            "with the state of each request."
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {
+                "topic": {
+                    "type": "string",
+                    "description": "Only this topic, including its announcements you did not receive.",
+                },
                 "limit": {
                     "type": "integer",
                     "description": "Number of recent messages to return (default: 20).",
-                }
+                },
             },
         },
     },
@@ -164,9 +226,36 @@ def _fmt_ts(ts: float) -> str:
     return datetime.fromtimestamp(ts, tz=UTC).astimezone().strftime("%Y-%m-%d %H:%M:%S")
 
 
+def _expects_reply(value: Any) -> str:
+    """Accept the documented values, and the booleans some models send instead."""
+    if isinstance(value, bool):
+        return "one" if value else ""
+    text = str(value or "").strip().lower()
+    return "" if text == "no" else text
+
+
+def _topic_names(topics: list[str]) -> str:
+    return ", ".join(f"#{t}" for t in topics)
+
+
+def _request_tag(message: dict[str, Any]) -> str:
+    """Return the state of a request, e.g. ` [waiting: 2/3 answered]`."""
+    status = message["status"]
+    state = {"unread": "not read yet", "needs_user": "waiting for a user's approval"}.get(
+        status["state"], status["state"]
+    )
+    detail = ""
+    if state not in ("answered", "closed"):
+        if message["expects_reply"] == "everyone":
+            detail = f": {status['answered']}/{status['total']} answered"
+        elif status["total"] > 1:
+            detail = f": read by {status['read']}/{status['total']}"
+    return f" [{state}{detail}]"
+
+
 def _detect_repo() -> str:
     try:
-        return Path.cwd().name
+        return folder_name(Path.cwd())
     except OSError:
         return ""
 
@@ -238,15 +327,8 @@ class MCPBusServer:
         try:
             self._refresh_agent_id()
             if name == "bus_register":
-                chosen = str(args.get("name") or "").strip() or self.agent_id
-                self.agent_id = chosen
-                save_agent_id(
-                    chosen,
-                    self.client_type,
-                    self.cfg.get("config_dir"),
-                    cwd=self.cwd or None,
-                    scope_key=self.scope_key,
-                )
+                previous = self.agent_id
+                chosen = str(args.get("name") or "").strip() or previous
                 repo = str(args.get("repo") or self.repo)
                 task = str(args.get("task") or "")
                 status = str(args.get("status") or "active")
@@ -257,10 +339,38 @@ class MCPBusServer:
                     repo=repo,
                     task=task,
                     status=status,
+                    previous_id=previous if previous != chosen else "",
                 )
+                self.agent_id = chosen
+                save_agent_id(
+                    chosen,
+                    self.client_type,
+                    self.cfg.get("config_dir"),
+                    cwd=self.cwd or None,
+                    scope_key=self.scope_key,
+                )
+                followed = _topic_names(agent.get("topics", [])) or "none"
                 return self._text(
-                    f"Registered as `{agent['agent_id']}` (host={agent['hostname']}, repo={agent['repo']}, status={agent['status']})."
+                    f"Registered as `{agent['agent_id']}` (host={agent['hostname']}, repo={agent['repo']}, status={agent['status']}).\n"
+                    f"Topics: {followed}. Use bus_join_topic to follow the topic you work on."
                 )
+
+            if name == "bus_list_topics":
+                lines = []
+                for t in self.client.list_topics():
+                    members = [f"`{m}`" + (" (you)" if m == self.agent_id else "") for m in t["members"]]
+                    lines.append(f"- #{t['name']}: {', '.join(members) or 'nobody active'}")
+                return self._text("\n".join(lines) or "There is no topic yet. Create one with bus_join_topic.")
+
+            if name in ("bus_join_topic", "bus_leave_topic"):
+                topic = str(args.get("topic") or "").strip()
+                if not topic:
+                    return self._text("`topic` is required.", is_error=True)
+                if name == "bus_join_topic":
+                    topics = self.client.join_topic(self.agent_id, topic, create=bool(args.get("create", False)))
+                else:
+                    topics = self.client.leave_topic(self.agent_id, topic)
+                return self._text(f"You now follow: {_topic_names(topics)}." if topics else "You follow no topic.")
 
             if name == "bus_list_agents":
                 online_only = bool(args.get("online_only", False))
@@ -274,8 +384,9 @@ class MCPBusServer:
                     status_part = f", {a['status']}" if a.get("status") else ""
                     task_part = f" — {a['task']}" if a.get("task") else ""
                     repo_part = f" [{a['repo']}]" if a.get("repo") else ""
+                    topic_part = f" {_topic_names(a['topics'])}" if a.get("topics") else ""
                     lines.append(
-                        f"- `{a['agent_id']}` ({a['client_type']}@{a['hostname']}, {state}{status_part}{watch_part}){repo_part}{task_part} (last seen {_fmt_ts(a['last_seen'])})"
+                        f"- `{a['agent_id']}` ({a['client_type']}@{a['hostname']}, {state}{status_part}{watch_part}){repo_part}{topic_part}{task_part} (last seen {_fmt_ts(a['last_seen'])})"
                     )
                 return self._text("\n".join(lines))
 
@@ -297,6 +408,9 @@ class MCPBusServer:
                     client_type=self.client_type,
                     hostname=self.hostname,
                     repo=self.repo,
+                    topic=str(args.get("topic") or "").strip(),
+                    expects_reply=_expects_reply(args.get("expects_reply")),
+                    awaiting_user=bool(args.get("awaiting_user", False)),
                 )
                 wake_note = " (wake=true)" if wake else ""
                 warn_note = f"\nWarning: {msg['warning']}" if msg.get("warning") else ""
@@ -307,51 +421,69 @@ class MCPBusServer:
             if name == "bus_check_inbox":
                 mark_read = bool(args.get("mark_read", True))
                 limit = int(args.get("limit", 50))
-                msgs = self.client.fetch_inbox(
+                inbox = self.client.fetch_inbox_full(
                     agent_id=self.agent_id,
                     mark_read=mark_read,
                     limit=limit,
                     client_type=self.client_type,
                     hostname=self.hostname,
                     repo=self.repo,
+                    include_missed=True,
                 )
-                if not msgs:
-                    return self._text(f"No unread messages for `{self.agent_id}`.")
-                return self._text(self._format_messages(msgs))
+                msgs = inbox.get("messages", [])
+                text = self._format_messages(msgs) if msgs else f"No unread messages for `{self.agent_id}`."
+                return self._text(self._with_missed(text, inbox.get("missed", {})))
 
             if name == "bus_wait_for_message":
                 timeout_s = max(1, min(120, int(args.get("timeout_seconds", 30))))
                 expected_from = str(args.get("from_agent") or "").strip()
                 deadline = time.monotonic() + timeout_s
+                missed: dict[str, int] = {}
                 while True:
-                    msgs = self.client.fetch_inbox(
+                    inbox = self.client.fetch_inbox_full(
                         agent_id=self.agent_id,
                         mark_read=True,
                         limit=50,
                         client_type=self.client_type,
                         hostname=self.hostname,
                         repo=self.repo,
+                        include_missed=True,
                     )
+                    msgs = inbox.get("messages", [])
+                    missed.update(inbox.get("missed", {}))
                     if expected_from:
                         matching = [m for m in msgs if m["from_agent"] == expected_from]
                         if matching:
-                            return self._text(self._format_messages(msgs))
+                            return self._text(self._with_missed(self._format_messages(msgs), missed))
                     elif msgs:
-                        return self._text(self._format_messages(msgs))
+                        return self._text(self._with_missed(self._format_messages(msgs), missed))
                     if time.monotonic() >= deadline:
-                        return self._text(f"No new messages for `{self.agent_id}` after waiting {timeout_s}s.")
+                        text = f"No new messages for `{self.agent_id}` after waiting {timeout_s}s."
+                        return self._text(self._with_missed(text, missed))
                     time.sleep(1.5)
 
             if name == "bus_history":
                 limit = max(1, min(100, int(args.get("limit", 20))))
-                msgs = self.client.list_messages(agent_id=self.agent_id, limit=limit)
+                topic = str(args.get("topic") or "").strip()
+                msgs = self.client.list_messages(agent_id=self.agent_id, limit=limit, topic=topic)
                 if not msgs:
                     return self._text(f"No message history for `{self.agent_id}`.")
                 return self._text(self._format_messages(msgs, show_read=True))
 
             return self._text(f"Unknown tool: {name}", is_error=True)
+        except UnknownTopicError as exc:
+            existing = f"Existing topics: {_topic_names(exc.topics)}." if exc.topics else "There is no topic yet."
+            advice = {
+                "bus_join_topic": "Join one of them, or set create=true.",
+                "bus_send_message": "Use one of them, or create yours with bus_join_topic.",
+            }.get(name, "")
+            return self._text(f"{exc} {existing} {advice}".strip(), is_error=True)
         except AgentBusError as exc:
             return self._text(f"agent-bus error: {exc}", is_error=True)
+
+    @staticmethod
+    def _with_missed(text: str, missed: dict[str, int]) -> str:
+        return f"{missed_line(missed)}\n\n{text}" if missed else text
 
     @staticmethod
     def _format_messages(msgs: list[dict[str, Any]], show_read: bool = False) -> str:
@@ -361,12 +493,18 @@ class MCPBusServer:
             reply = f" (reply to #{m['reply_to']})" if m.get("reply_to") else ""
             read_tag = ""
             if show_read:
-                read_tag = " [read]" if m.get("read") else " [unread]"
+                if m.get("expects_reply") and m.get("status"):
+                    read_tag = _request_tag(m)
+                else:
+                    read_tag = " [read]" if m.get("read") else " [unread]"
             header = (
                 f"### #{m['id']} from `{m['from_agent']}` -> `{m['to_agent']}`"
                 f"{subj}{reply}{read_tag} ({_fmt_ts(m['created_at'])})"
             )
-            blocks.append(f"{header}\n{m['body']}")
+            hint = "" if show_read else reply_hint(m)
+            blocks.append(f"{header}\n{m['body']}" + (f"\n{hint}" if hint else ""))
+        if not show_read and (hint := approval_hint(msgs)):
+            blocks.append(hint)
         return "\n\n".join(blocks)
 
     @staticmethod

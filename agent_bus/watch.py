@@ -10,26 +10,19 @@ from __future__ import annotations
 import argparse
 import sys
 import time
-from datetime import UTC, datetime
 from typing import Any
 
 from .client import AgentBusClient, AgentBusError
 from .config import load_config, resolve_agent_id, short_hostname
-
-
-def _fmt_ts(ts: float) -> str:
-    return datetime.fromtimestamp(ts, tz=UTC).astimezone().strftime("%H:%M:%S")
+from .format import approval_hint, message_lines, missed_line
 
 
 def format_messages(agent_id: str, messages: list[dict[str, Any]]) -> str:
     lines = [f"[agent-bus] {len(messages)} message(s) received for `{agent_id}`:", ""]
     for m in messages:
-        subj = f" — {m['subject']}" if m.get("subject") else ""
-        wake_tag = " [WAKE]" if m.get("wake") else ""
-        target = " (broadcast)" if m.get("to_agent") == "all" else ""
-        lines.append(f"- #{m['id']} from `{m['from_agent']}`{target}{subj}{wake_tag} [{_fmt_ts(m['created_at'])}]:")
-        for body_line in str(m.get("body", "")).splitlines():
-            lines.append(f"  {body_line}")
+        lines.extend(message_lines(m, tags=" [WAKE]" if m.get("wake") else ""))
+    if hint := approval_hint(messages):
+        lines.extend(["", hint])
     return "\n".join(lines)
 
 
@@ -40,7 +33,13 @@ def watch_once(
     timeout_seconds: float | None = None,
     config_path: str | None = None,
     client: AgentBusClient | None = None,
+    missed: dict[str, int] | None = None,
 ) -> list[dict[str, Any]]:
+    """Wait for messages and return them.
+
+    `missed` receives the counts reported after a long absence. The server reports them only once, so
+    the watcher then stops at once, even without a message.
+    """
     cfg = load_config(config_path)
     resolved_id = agent_id or resolve_agent_id(client_type, cfg)
     hostname = short_hostname()
@@ -49,7 +48,7 @@ def watch_once(
 
     while True:
         try:
-            msgs = bus.fetch_inbox(
+            inbox = bus.fetch_inbox_full(
                 agent_id=resolved_id,
                 mark_read=True,
                 limit=20,
@@ -57,9 +56,13 @@ def watch_once(
                 hostname=hostname,
                 touch=True,
                 watching=True,
+                include_missed=missed is not None,
             )
-            if msgs:
-                return msgs
+            messages: list[dict[str, Any]] = inbox.get("messages", [])
+            if missed is not None:
+                missed.update(inbox.get("missed", {}))
+            if messages or missed:
+                return messages
         except AgentBusError as exc:
             sys.stderr.write(f"[agent-bus-watch] transient error: {exc}\n")
 
@@ -106,16 +109,20 @@ def main() -> None:
 
     cfg = load_config(args.config)
     resolved_id = args.agent_id or resolve_agent_id(inferred_client, cfg)
+    missed: dict[str, int] = {}
     msgs = watch_once(
         client_type=inferred_client,
         agent_id=resolved_id,
         poll_interval=args.interval,
         timeout_seconds=args.timeout if args.timeout > 0 else None,
         config_path=args.config,
+        missed=missed,
     )
+    if missed:
+        print(missed_line(missed))
     if msgs:
         print(format_messages(resolved_id, msgs))
-    else:
+    elif not missed:
         print(f"[agent-bus-watch] no message for `{resolved_id}` before the timeout.")
 
 

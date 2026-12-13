@@ -14,6 +14,7 @@ from urllib.parse import parse_qs, urlparse
 
 from .config import load_config
 from .db import AgentBusDB
+from .topics import UnknownTopic
 
 MAX_BODY_BYTES = 1_048_576  # 1 MiB
 
@@ -45,6 +46,13 @@ class AgentBusHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
+
+    def _send_refusal(self, exc: ValueError) -> None:
+        """Tell the client why its request was refused."""
+        if isinstance(exc, UnknownTopic):
+            self._send_json(HTTPStatus.CONFLICT, {"error": str(exc), "topics": exc.topics})
+        else:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
 
     def _check_auth(self) -> bool:
         expected = self.server.token
@@ -107,6 +115,10 @@ class AgentBusHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.OK, {"agents": agents})
             return
 
+        if path == "/api/topics":
+            self._send_json(HTTPStatus.OK, {"topics": self.server.db.list_topics()})
+            return
+
         if path == "/api/inbox":
             agent_id = qs.get("agent_id", [""])[0].strip()
             if not agent_id:
@@ -143,10 +155,13 @@ class AgentBusHandler(BaseHTTPRequestHandler):
             messages = self.server.db.fetch_inbox(agent_id, mark_read=mark_read, limit=limit)
             include_notes = qs.get("include_wake_notes", ["0"])[0] in ("1", "true", "yes")
             wake_notes = self.server.db.fetch_wake_notes(agent_id, mark_delivered=mark_read) if include_notes else []
-            self._send_json(
-                HTTPStatus.OK,
-                {"agent_id": agent_id, "messages": messages, "wake_notes": wake_notes},
-            )
+            inbox: dict[str, Any] = {"agent_id": agent_id, "messages": messages, "wake_notes": wake_notes}
+            # Only for clients that show it: the others would lose the notice
+            if qs.get("include_missed", ["0"])[0] in ("1", "true", "yes") and (
+                missed := self.server.db.take_missed(agent_id, keep=not mark_read)
+            ):
+                inbox["missed"] = missed
+            self._send_json(HTTPStatus.OK, inbox)
             return
 
         if path == "/api/wake/pending":
@@ -183,7 +198,13 @@ class AgentBusHandler(BaseHTTPRequestHandler):
                 limit = max(1, min(200, int(qs.get("limit", ["30"])[0])))
             except ValueError:
                 limit = 30
-            messages = self.server.db.list_messages(agent_id=filter_id, limit=limit)
+            try:
+                messages = self.server.db.list_messages(
+                    agent_id=filter_id, limit=limit, topic=qs.get("topic", [""])[0].strip()
+                )
+            except ValueError as exc:
+                self._send_refusal(exc)
+                return
             self._send_json(HTTPStatus.OK, {"messages": messages})
             return
 
@@ -204,15 +225,20 @@ class AgentBusHandler(BaseHTTPRequestHandler):
             if not agent_id:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": "agent_id is required"})
                 return
-            agent = self.server.db.register_agent(
-                agent_id=agent_id,
-                client_type=str(body.get("client_type", "unknown")),
-                hostname=str(body.get("hostname", "")),
-                repo=str(body.get("repo", "")),
-                task=str(body.get("task", "")),
-                status=str(body.get("status", "active")),
-                metadata=body.get("metadata") if isinstance(body.get("metadata"), dict) else None,
-            )
+            try:
+                agent = self.server.db.register_agent(
+                    agent_id=agent_id,
+                    client_type=str(body.get("client_type", "unknown")),
+                    hostname=str(body.get("hostname", "")),
+                    repo=str(body.get("repo", "")),
+                    task=str(body.get("task", "")),
+                    status=str(body.get("status", "active")),
+                    metadata=body.get("metadata") if isinstance(body.get("metadata"), dict) else None,
+                    previous_id=str(body.get("previous_id") or "").strip(),
+                )
+            except ValueError as exc:
+                self._send_refusal(exc)
+                return
             self._send_json(HTTPStatus.OK, {"agent": agent})
             return
 
@@ -235,6 +261,24 @@ class AgentBusHandler(BaseHTTPRequestHandler):
                 status=status,
             )
             self._send_json(HTTPStatus.OK, {"agent_id": agent_id, "status": status})
+            return
+
+        if path in ("/api/topics/join", "/api/topics/leave"):
+            agent_id = str(body.get("agent_id", "")).strip()
+            topic = str(body.get("topic", "")).strip()
+            if not agent_id or not topic:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "agent_id and topic are required"})
+                return
+            self.server.db.touch_agent(agent_id)
+            try:
+                if path == "/api/topics/join":
+                    followed = self.server.db.join_topic(agent_id, topic, create=bool(body.get("create", False)))
+                else:
+                    followed = self.server.db.leave_topic(agent_id, topic)
+            except ValueError as exc:
+                self._send_refusal(exc)
+                return
+            self._send_json(HTTPStatus.OK, {"topics": followed})
             return
 
         if path == "/api/messages":
@@ -261,7 +305,7 @@ class AgentBusHandler(BaseHTTPRequestHandler):
                 hostname=str(body.get("hostname", "")),
                 repo=str(body.get("repo", "")),
             )
-            warning = self.server.db.check_recipient_warning(to_agent)
+            warning = self.server.db.check_recipient_warning(to_agent, from_agent=from_agent)
             try:
                 msg = self.server.db.send_message(
                     from_agent=from_agent,
@@ -270,9 +314,12 @@ class AgentBusHandler(BaseHTTPRequestHandler):
                     subject=subject,
                     reply_to=reply_to,
                     wake=wake,
+                    topic=str(body.get("topic") or "").strip(),
+                    expects_reply=str(body.get("expects_reply") or "").strip(),
+                    awaiting_user=bool(body.get("awaiting_user", False)),
                 )
             except ValueError as exc:
-                self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                self._send_refusal(exc)
                 return
             resp_payload: dict[str, Any] = {"message": msg}
             if warning:
