@@ -385,8 +385,8 @@ class SessionsTest(ConversationTestCase):
         for repo in ("other", ""):
             self.session("codex@h", "codex@h", repo=repo)
             self.assertIn("codex@h", self.sessions(), repo)
-        for agent_id in ("opencode@h", "opencode@h:c"):  # no folder says nothing
-            self.session(agent_id, repo="")
+        self.session("opencode@h", repo="")  # no folder says nothing
+        self.session("opencode@h:c", "sc", repo="")
         self.assertIn("opencode@h", self.sessions())
 
 
