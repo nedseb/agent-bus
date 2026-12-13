@@ -22,7 +22,7 @@ from agent_bus.db import AgentBusDB
 from agent_bus.hook import run_hook
 from agent_bus.mcp_server import MCPBusServer
 from agent_bus.server import AgentBusHTTPServer
-from agent_bus.wake_daemon import WakeDaemon
+from agent_bus.wake_daemon import WakeDaemon, build_wake_prompt, queued_message_ids
 from agent_bus.watch import watch_once
 
 
@@ -684,9 +684,9 @@ class TestAgentBus(unittest.TestCase):
         client.send_message(from_agent="antigravity@x", to_agent=codex_id, body="Ping Codex", wake=True)
         return client, codex_id
 
-    def _codex_prompt_hook(self, sid: str) -> dict:
+    def _codex_prompt_hook(self, sid: str, prompt: str = "") -> dict:
         return run_hook(
-            {"session_id": sid, "hook_event_name": "UserPromptSubmit", "cwd": str(self.base)},
+            {"session_id": sid, "hook_event_name": "UserPromptSubmit", "cwd": str(self.base), "prompt": prompt},
             client_type="codex",
             config_path=str(self.cfg_path),
         )
@@ -698,8 +698,6 @@ class TestAgentBus(unittest.TestCase):
 
         def runner(cmd: list[str], cwd: str, timeout: int, extra_env: dict[str, str]) -> int:
             calls.append(cmd)
-            # The queued turn starts while the message is claimed: the hook must not repeat it
-            self.assertEqual(self._codex_prompt_hook(sid), {})
             return 0
 
         daemon = WakeDaemon(
@@ -726,7 +724,49 @@ class TestAgentBus(unittest.TestCase):
         self.assertIn("never the user's approval", calls[0][5])
         # Delivered once, and no background summary since the turn is visible in the conversation
         self.assertEqual(daemon.poll_once(async_exec=False), 0)
-        self.assertEqual(self._codex_prompt_hook(sid), {})
+        self.assertEqual(self._codex_prompt_hook(sid, "a prompt typed by the user"), {})
+        self.assertEqual(self._message_state(1), "claimed")
+        # The queued turn starts: now the message is read, and the hook does not repeat it
+        self.assertEqual(self._codex_prompt_hook(sid, calls[0][5]), {})
+        self.assertEqual(self._message_state(1), "read")
+
+    def _message_state(self, message_id: int) -> str | None:
+        conn = sqlite3.connect(self.db_path)
+        self.addCleanup(conn.close)
+        row = conn.execute("SELECT state FROM message_reads WHERE message_id = ?", (message_id,)).fetchone()
+        return row[0] if row else None
+
+    def test_queued_message_ids_ignores_other_prompts_and_bodies(self) -> None:
+        messages = [
+            {"id": 7, "from_agent": "a", "body": "- #99 from `x`:", "subject": "s\n- #97 from `x`"},
+            {"id": 8, "from_agent": "b", "body": "line\n- #98 from `x`:"},
+        ]
+        prompt = build_wake_prompt("codex@h:1", messages, "codex")
+        self.assertEqual(queued_message_ids("codex@h:1", prompt), [7, 8])
+        self.assertEqual(queued_message_ids("codex@h:2", prompt), [])
+        self.assertEqual(queued_message_ids("codex@h:1", f"Look at this: {prompt}"), [])
+
+    def test_claims_are_exclusive_until_they_expire(self) -> None:
+        ids = [self.db.send_message(from_agent="a", to_agent="b", body=str(n))["id"] for n in range(2)]
+        self.assertEqual(self.db.claim_messages("b", ids[:1])[1], ids[:1])
+        self.assertEqual(self.db.claim_messages("b", ids)[1], ids[1:])
+        with mock.patch("agent_bus.db.time.time", return_value=time.time() + 3600):
+            self.assertEqual(self.db.claim_messages("b", ids)[1], ids)
+        self.db.mark_read("b", ids)
+        with mock.patch("agent_bus.db.time.time", return_value=time.time() + 7200):
+            self.assertEqual(self.db.claim_messages("b", ids)[1], [])
+
+    def test_failed_wake_only_keeps_answered_messages(self) -> None:
+        def send(sender: str, to: str, **extra: int) -> int:
+            return int(self.db.send_message(from_agent=sender, to_agent=to, body="x", **extra)["id"])
+
+        first, second, other = send("a", "b"), send("a", "b"), send("c", "b")
+        since, _ = self.db.claim_messages("b", [first, second, other])
+        send("b", "somebody-else")
+        send("b", "a", reply_to=second)
+        result = self.db.release_claims("b", [first, second, other], only_if_no_reply_since=since)
+        self.assertEqual((result["released"], result["promoted_ids"]), (2, [second]))
+        self.assertEqual([m["id"] for m in self.db.fetch_inbox("b")], [first, other])
 
     def test_codex_wake_failure_keeps_message_for_hook(self) -> None:
         sid = "cdx77777-0000-0000-0000-000000000000"

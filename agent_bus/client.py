@@ -255,7 +255,9 @@ class AgentBusClient:
         )
         return res.get("pending", [])
 
-    def claim_messages(self, agent_id: str, message_ids: list[int], ttl_seconds: float = 180.0) -> float:
+    def claim_messages(
+        self, agent_id: str, message_ids: list[int], ttl_seconds: float = 180.0
+    ) -> tuple[float, list[int]]:
         res = self._request(
             "POST",
             "/api/messages/claim",
@@ -265,7 +267,8 @@ class AgentBusClient:
                 "ttl_seconds": ttl_seconds,
             },
         )
-        return float(res.get("claimed_at", 0.0))
+        # Servers up to 1.1 do not say which messages were claimed
+        return float(res.get("claimed_at", 0.0)), list(res.get("claimed_ids", message_ids))
 
     def release_claims(
         self,

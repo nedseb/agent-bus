@@ -361,25 +361,30 @@ class AgentBusDB:
         agent_id: str,
         message_ids: list[int],
         ttl_seconds: float = 180.0,
-    ) -> float:
-        """Mark messages as temporarily 'claimed' by wake daemon; returns claimed_at timestamp."""
+    ) -> tuple[float, list[int]]:
+        """Reserve messages for one wake daemon; returns the claim time and the ids actually reserved.
+
+        A message that is already read, or reserved by a claim that has not expired, is left out.
+        """
         now = time.time()
         expires = now + max(1.0, ttl_seconds)
-        if not message_ids:
-            return now
+        claimed: list[int] = []
         with self._lock, self._connect() as conn:
-            conn.executemany(
-                """
-                INSERT INTO message_reads (message_id, agent_id, read_at, state, expires_at)
-                VALUES (?, ?, ?, 'claimed', ?)
-                ON CONFLICT(message_id, agent_id) DO UPDATE SET
-                    read_at = excluded.read_at,
-                    state = CASE WHEN message_reads.state = 'read' THEN 'read' ELSE 'claimed' END,
-                    expires_at = CASE WHEN message_reads.state = 'read' THEN NULL ELSE excluded.expires_at END
-                """,
-                [(int(mid), agent_id, now, expires) for mid in message_ids],
-            )
-        return now
+            for mid in message_ids:
+                cur = conn.execute(
+                    """
+                    INSERT INTO message_reads (message_id, agent_id, read_at, state, expires_at)
+                    VALUES (?, ?, ?, 'claimed', ?)
+                    ON CONFLICT(message_id, agent_id) DO UPDATE SET
+                        read_at = excluded.read_at,
+                        expires_at = excluded.expires_at
+                    WHERE message_reads.state = 'claimed' AND message_reads.expires_at <= excluded.read_at
+                    """,
+                    (int(mid), agent_id, now, expires),
+                )
+                if cur.rowcount > 0:
+                    claimed.append(int(mid))
+        return now, claimed
 
     def release_claims(
         self,
@@ -387,35 +392,41 @@ class AgentBusDB:
         message_ids: list[int],
         only_if_no_reply_since: float | None = None,
     ) -> dict[str, Any]:
-        """Release claimed messages back to unread, unless the agent already sent a reply."""
-        if not message_ids:
-            return {"released": 0, "promoted_to_read": 0}
+        """Release claimed messages back to unread, except those the agent has already answered.
+
+        An answer is a message that replies to this one (`reply_to`), or, without `reply_to`, a message
+        to the same sender.
+        """
+        answered: list[int] = []
         now = time.time()
         with self._lock, self._connect() as conn:
             if only_if_no_reply_since is not None:
-                reply = conn.execute(
-                    "SELECT id FROM messages WHERE from_agent = ? AND created_at >= ? LIMIT 1",
-                    (agent_id, only_if_no_reply_since),
-                ).fetchone()
-                if reply is not None:
-                    conn.executemany(
+                for mid in message_ids:
+                    row = conn.execute(
                         """
-                        INSERT INTO message_reads (message_id, agent_id, read_at, state, expires_at)
-                        VALUES (?, ?, ?, 'read', NULL)
-                        ON CONFLICT(message_id, agent_id) DO UPDATE SET
-                            read_at = excluded.read_at,
-                            state = 'read',
-                            expires_at = NULL
+                        SELECT 1 FROM messages m
+                        JOIN messages r ON r.from_agent = ? AND r.created_at >= ?
+                            AND (r.reply_to = m.id OR (r.reply_to IS NULL AND r.to_agent = m.from_agent))
+                        WHERE m.id = ? LIMIT 1
                         """,
-                        [(int(mid), agent_id, now) for mid in message_ids],
-                    )
-                    return {"released": 0, "promoted_to_read": len(message_ids)}
-
-            cur = conn.executemany(
-                "DELETE FROM message_reads WHERE message_id = ? AND agent_id = ? AND state = 'claimed'",
-                [(int(mid), agent_id) for mid in message_ids],
-            )
-            return {"released": cur.rowcount, "promoted_to_read": 0}
+                        (agent_id, only_if_no_reply_since, int(mid)),
+                    ).fetchone()
+                    if row is not None:
+                        answered.append(int(mid))
+                conn.executemany(
+                    """
+                    UPDATE message_reads SET read_at = ?, state = 'read', expires_at = NULL
+                    WHERE message_id = ? AND agent_id = ?
+                    """,
+                    [(now, mid, agent_id) for mid in answered],
+                )
+            released = 0
+            for mid in message_ids:
+                released += conn.execute(
+                    "DELETE FROM message_reads WHERE message_id = ? AND agent_id = ? AND state = 'claimed'",
+                    (int(mid), agent_id),
+                ).rowcount
+        return {"released": released, "promoted_to_read": len(answered), "promoted_ids": answered}
 
     def mark_read(self, agent_id: str, message_ids: list[int]) -> int:
         if not message_ids:
