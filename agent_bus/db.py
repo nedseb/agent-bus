@@ -772,6 +772,22 @@ class AgentBusDB:
             self._write_reads(conn, agent_id, [int(mid) for mid in message_ids], now)
         return len(message_ids)
 
+    def mark_reserved_read(self, agent_id: str, message_ids: list[int]) -> int:
+        """Mark as read the messages that a wake-up reserved for this session, under any of its names."""
+        now = time.time()
+        with self._lock, self._connect() as conn:
+            key = topics.agent_key(conn, agent_id)
+            return sum(
+                conn.execute(
+                    """
+                    UPDATE message_reads SET state = 'read', read_at = ?, expires_at = NULL
+                    WHERE message_id = ? AND session_key = ? AND state = 'claimed'
+                    """,
+                    (now, mid, key),
+                ).rowcount
+                for mid in message_ids
+            )
+
     @staticmethod
     def _write_reads(conn: sqlite3.Connection, agent_id: str, message_ids: list[int], now: float) -> None:
         key = topics.agent_key(conn, agent_id)

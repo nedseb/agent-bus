@@ -19,7 +19,7 @@ from typing import Any
 from .client import AgentBusClient, AgentBusError, NameTakenError
 from .config import folder_name, load_config, resolve_copilot_client, short_hostname
 from .format import approval_hint, format_time, message_lines, missed_line
-from .identity import forget_name, has_chosen_name, hook_session, names_of_session, resolve_agent_id
+from .identity import forget_name, has_chosen_name, hook_session, resolve_agent_id
 from .titles import read_title
 from .user_waits import seconds_since_user_wrote
 from .wake_daemon import queued_message_ids
@@ -228,8 +228,7 @@ def run_hook(
     try:
         queued: list[int] = []
         if resolved_client == "codex" and event_name == "UserPromptSubmit":
-            names = names_of_session(resolved_client, session_id, agent_id)
-            queued = queued_message_ids(names, str(payload.get("prompt") or ""))
+            queued = queued_message_ids(str(payload.get("prompt") or ""))
         inbox = contact(
             bus.fetch_inbox_full,
             mark_read=not is_copilot_budgeted,
@@ -250,8 +249,7 @@ def run_hook(
             # After the contact: the bus then knows that this name is one of the session. The other messages
             # are already marked as read, so a failure here must not hide them
             with contextlib.suppress(AgentBusError):
-                bus.ack_messages(agent_id, queued)
-            inbox["messages"] = [m for m in inbox.get("messages", []) if m["id"] not in queued]
+                bus.ack_messages(agent_id, queued, reserved_only=True)
     except AgentBusError:
         return {}
 

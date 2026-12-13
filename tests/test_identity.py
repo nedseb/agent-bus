@@ -221,7 +221,12 @@ class AutomaticNameTest(IdentityTestCase):
     def test_a_wake_up_queued_under_another_name_of_the_session_is_acknowledged(self) -> None:
         old = f"codex@{short_hostname()}:01a27120"
         automatic = session_agent_id("codex", self.FIRST)
-        for queued_for, chosen in ((old, ""), (old, "reviewer"), (automatic, "reviewer")):
+        for queued_for, chosen in (
+            (old, ""),
+            (old, "reviewer"),
+            ("reviewer", "other"),
+            (automatic, "other"),
+        ):
             with self.subTest(queued_for=queued_for, chosen=chosen):
                 self.db.touch_agent(queued_for, "codex", metadata_update={"session_id": self.FIRST}, repo="folder")
                 self.db.join_topic(queued_for, "shared", create=True)
@@ -232,8 +237,18 @@ class AutomaticNameTest(IdentityTestCase):
                     self.call(self.server("codex"), "bus_register", {"sessionId": self.FIRST}, name=chosen)
                 prompt = build_wake_prompt(queued_for, sent, "codex")
                 self.hook("codex", self.FIRST, event="UserPromptSubmit", prompt=prompt)
-                self.assertEqual(self.db.release_claims(queued_for, ids)["released"], 2)  # the claims expire
+                self.assertEqual(self.db.release_claims(queued_for, ids)["released"], 0)  # none is left
                 self.assertEqual(self.db.fetch_inbox(chosen or automatic, mark_read=False), [])
+
+    def test_a_wake_up_copied_into_a_conversation_with_the_same_old_name(self) -> None:
+        old = f"codex@{short_hostname()}:01a27120"
+        self.db.touch_agent(old, "codex", metadata_update={"session_id": self.FIRST})
+        sent = self.db.send_message("someone@x", old, "for the first")
+        self.db.claim_messages(old, [sent["id"]], ttl_seconds=3600)
+        prompt = build_wake_prompt(old, [sent], "codex")
+        self.hook("codex", self.SECOND, event="UserPromptSubmit", prompt=prompt)
+        self.assertEqual(self.db.release_claims(old, [sent["id"]])["released"], 1)
+        self.assertIn("for the first", json.dumps(self.hook("codex", self.FIRST)))
 
     def test_a_failed_acknowledgement_loses_no_message(self) -> None:
         self.hook("codex", self.FIRST)

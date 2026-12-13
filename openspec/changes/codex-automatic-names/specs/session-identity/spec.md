@@ -17,8 +17,12 @@ sent to its old name MUST still reach it.
 
 ### Requirement: A queued wake-up survives a change of name
 When Codex starts a wake-up queued under an earlier name of its session, the messages of this wake-up SHALL be marked as
-read, and MUST NOT wake the session again. An acknowledgement that fails MUST NOT hide other messages.
+read, and MUST NOT wake the session again. Those of another session MUST stay unread. An acknowledgement that fails MUST NOT hide other messages.
 
 #### Scenario: Name chosen while a wake-up is queued
 - **WHEN** a wake-up is queued for a Codex session, which chooses another name before this turn starts
 - **THEN** the message is marked as read when the turn starts
+
+#### Scenario: Prompt of a wake-up copied into another conversation
+- **WHEN** the user copies the prompt of a wake-up of A into B, which had the same automatic name
+- **THEN** the message still waits for A

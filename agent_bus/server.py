@@ -462,7 +462,8 @@ class AgentBusHandler(BaseHTTPRequestHandler):
                     {"error": "agent_id and message_ids[] are required"},
                 )
                 return
-            count = self.server.db.mark_read(agent_id, [int(i) for i in ids])
+            mark = self.server.db.mark_reserved_read if body.get("reserved_only") else self.server.db.mark_read
+            count = mark(agent_id, [int(i) for i in ids])
             self._send_json(HTTPStatus.OK, {"acked": count})
             return
 
