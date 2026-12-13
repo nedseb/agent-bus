@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from . import topics
-from .requests import EXPECTS, message_status
+from .requests import EXPECTS, message_status, record_author
 from .topics import is_watching, load_metadata
 
 ONLINE_TTL_SECONDS = 900  # 15 minutes
@@ -521,6 +521,7 @@ class AgentBusDB:
             msg_id = cur.lastrowid or 0
             if is_group:
                 topics.snapshot_recipients(conn, msg_id, target, sender_key, now)
+            record_author(conn, msg_id)
             if wake_idle:
                 conn.executemany(
                     "UPDATE message_recipients SET wake = 1 WHERE message_id = ? AND agent_id = ?",
