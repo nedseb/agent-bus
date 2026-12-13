@@ -135,7 +135,18 @@ class CallerTest(IdentityTestCase):
         assert reply is not None
         self.assertNotIn("does not say which session", json.dumps(reply))
 
-    def test_copilot_in_vscode_follows_the_last_hook(self) -> None:
+    def test_each_chat_of_copilot_in_vscode_has_its_server(self) -> None:
+        with mock.patch.dict(os.environ, {"COPILOT_AGENT_SESSION_ID": A}):
+            server = self.server("copilot-vscode")
+            self.hook("copilot-vscode", A)
+            self.hook("copilot-vscode", B)  # another chat of the same window works at the same time
+            self.assertEqual(self.name_of(server), session_agent_id("copilot-vscode", A))
+            self.call(server, "bus_register", name="reviewer")
+            self.hook("copilot-vscode", B)
+            self.assertEqual(self.name_of(server), "reviewer")
+        self.assertIn(session_agent_id("copilot-vscode", B), self.agents())
+
+    def test_copilot_in_vscode_without_identifier_follows_the_last_hook(self) -> None:
         self.hook("copilot-vscode", A)
         self.hook("copilot-vscode", B)
         self.hook("copilot-vscode", A)
@@ -161,13 +172,14 @@ class EnvironmentTest(IdentityTestCase):
                     self.assertEqual(self.name_of(self.server(client)), f"{client}@{short_hostname()}")
 
     def test_a_conversation_changed_in_the_same_window(self) -> None:
-        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": A}):
-            server = self.server("claude")
-            self.hook("claude", A)
-            self.hook("claude", B)  # after /clear, the environment of the server stays
-            self.assertEqual(self.name_of(server), session_agent_id("claude", B))
-            self.hook("claude", A)
-            self.assertEqual(self.name_of(server), session_agent_id("claude", A))
+        for client, variable in (("claude", "CLAUDE_CODE_SESSION_ID"), ("copilot-cli", "COPILOT_AGENT_SESSION_ID")):
+            with self.subTest(client=client), mock.patch.dict(os.environ, {variable: A}):
+                server = self.server(client)
+                self.hook(client, A)
+                self.hook(client, B)  # after /clear, the environment of the server stays
+                self.assertEqual(self.name_of(server), session_agent_id(client, B))
+                self.hook(client, A)
+                self.assertEqual(self.name_of(server), session_agent_id(client, A))
 
     def test_without_a_known_process_the_environment_comes_first(self) -> None:
         cfg = load_config(self.config)

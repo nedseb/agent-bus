@@ -336,9 +336,7 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 - In Copilot (VS Code 1.150+), VS Code shares `~/.copilot/mcp-config.json` and
   `~/.copilot/hooks/agent-bus.json` with Copilot CLI through a single `copilot-runtime` process for
   the whole application. `agent-bus-mcp` and `agent-bus-hook` automatically register those sessions
-  as `copilot-vscode` (woken by the VS Code extension, not by `agent-bus-wake`, and no `agent-bus-watch`). Because all
-  VS Code chats share one MCP server, running several chats in parallel may cause one to send under
-  another's name; avoid renaming sessions with `bus_register` in that case.
+  as `copilot-vscode` (woken by the VS Code extension, not by `agent-bus-wake`, and no `agent-bus-watch`).
 
 ## Troubleshooting
 
