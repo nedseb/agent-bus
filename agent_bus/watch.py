@@ -8,13 +8,111 @@ and exits 0, which automatically wakes up the Antigravity conversation.
 from __future__ import annotations
 
 import argparse
+import fcntl
+import hashlib
+import os
+import signal
 import sys
+import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
 from typing import Any
 
 from .client import AgentBusClient, AgentBusError
-from .config import load_config, resolve_agent_id, short_hostname
+from .config import _proc_arguments, load_config, resolve_agent_id, short_hostname
 from .format import approval_hint, message_lines, missed_line
+
+
+def _watcher_pid_file(agent_id: str, config_dir: str | Path) -> Path:
+    digest = hashlib.sha256(agent_id.encode("utf-8")).hexdigest()[:12]
+    return Path(config_dir) / f"watch_{digest}.pid"
+
+
+def _cmdline_agent_id(args: list[str]) -> str | None:
+    """Extract `--agent-id` from a process command line when explicitly passed."""
+    for idx, arg in enumerate(args):
+        if arg == "--agent-id" and idx + 1 < len(args):
+            return args[idx + 1]
+        if arg.startswith("--agent-id="):
+            return arg.split("=", 1)[1]
+    return None
+
+
+def _is_agent_bus_watch_process(pid: int, agent_id: str | None = None) -> bool:
+    """Return True only when `pid` is a live `agent-bus-watch` for `agent_id` (guards PID reuse)."""
+    args = [arg for arg in _proc_arguments(pid) if arg]
+    if not args:
+        return False
+    if not any(os.path.basename(arg) == "agent-bus-watch" or arg == "agent_bus.watch" for arg in args):
+        return False
+    if agent_id is not None:
+        cmd_agent_id = _cmdline_agent_id(args)
+        if cmd_agent_id is not None and cmd_agent_id != agent_id:
+            return False
+    return True
+
+
+def _terminate_previous_watcher(pid_file: Path, agent_id: str, wait_seconds: float = 2.0) -> int | None:
+    """Terminate an older `agent-bus-watch` recorded in `pid_file`, if it is still running."""
+    try:
+        raw = pid_file.read_text(encoding="utf-8").strip()
+        old_pid = int(raw)
+    except (OSError, ValueError):
+        return None
+    if old_pid <= 0 or old_pid == os.getpid():
+        return None
+    if not _is_agent_bus_watch_process(old_pid, agent_id=agent_id):
+        return None
+    try:
+        os.kill(old_pid, signal.SIGTERM)
+    except OSError:
+        return None
+    deadline = time.monotonic() + max(0.0, wait_seconds)
+    while time.monotonic() < deadline:
+        if not _is_agent_bus_watch_process(old_pid, agent_id=agent_id):
+            break
+        time.sleep(0.05)
+    return old_pid
+
+
+@contextmanager
+def _claim_watcher_slot(agent_id: str, config_dir: str | Path) -> Iterator[Path]:
+    """Ensure at most one `agent-bus-watch` runs per `agent_id` by replacing any stale watcher."""
+    pid_file = _watcher_pid_file(agent_id, config_dir)
+    lock_file = pid_file.with_suffix(".lock")
+    my_pid = str(os.getpid())
+    claimed = False
+    try:
+        pid_file.parent.mkdir(parents=True, exist_ok=True)
+        with lock_file.open("a+", encoding="utf-8") as lock_fh:
+            fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
+            try:
+                _terminate_previous_watcher(pid_file, agent_id)
+                tmp_file = pid_file.with_name(f".{pid_file.name}.{my_pid}.tmp")
+                tmp_file.write_text(f"{my_pid}\n", encoding="utf-8")
+                os.replace(tmp_file, pid_file)
+                claimed = True
+            finally:
+                fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
+    except OSError:
+        pass
+
+    try:
+        yield pid_file
+    finally:
+        if claimed:
+            try:
+                with lock_file.open("a+", encoding="utf-8") as lock_fh:
+                    fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
+                    try:
+                        if pid_file.is_file() and pid_file.read_text(encoding="utf-8").strip() == my_pid:
+                            pid_file.unlink(missing_ok=True)
+                    finally:
+                        fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
+            except OSError:
+                pass
 
 
 def format_messages(agent_id: str, messages: list[dict[str, Any]]) -> str:
@@ -34,11 +132,16 @@ def watch_once(
     config_path: str | None = None,
     client: AgentBusClient | None = None,
     missed: dict[str, int] | None = None,
+    stop_event: threading.Event | None = None,
 ) -> list[dict[str, Any]]:
     """Wait for messages and return them.
 
     `missed` receives the counts reported after a long absence. The server reports them only once, so
     the watcher then stops at once, even without a message.
+
+    When `stop_event` is set (for example on SIGTERM from a newer watcher), any in-flight inbox
+    poll finishes so read messages are never dropped, and the loop exits cleanly before the next
+    poll or immediately from the inter-poll wait.
     """
     cfg = load_config(config_path)
     resolved_id = agent_id or resolve_agent_id(client_type, cfg)
@@ -47,6 +150,8 @@ def watch_once(
     deadline = (time.monotonic() + timeout_seconds) if timeout_seconds else None
 
     while True:
+        if stop_event is not None and stop_event.is_set():
+            return []
         try:
             inbox = bus.fetch_inbox_full(
                 agent_id=resolved_id,
@@ -66,9 +171,16 @@ def watch_once(
         except AgentBusError as exc:
             sys.stderr.write(f"[agent-bus-watch] transient error: {exc}\n")
 
+        if stop_event is not None and stop_event.is_set():
+            return []
         if deadline is not None and time.monotonic() >= deadline:
             return []
-        time.sleep(max(0.2, poll_interval))
+        wait = max(0.2, poll_interval)
+        if stop_event is not None:
+            if stop_event.wait(wait):
+                return []
+        else:
+            time.sleep(wait)
 
 
 def main() -> None:
@@ -119,18 +231,32 @@ def main() -> None:
     cfg = load_config(args.config)
     resolved_id = args.agent_id or resolve_agent_id(inferred_client, cfg)
     missed: dict[str, int] = {}
-    msgs = watch_once(
-        client_type=inferred_client,
-        agent_id=resolved_id,
-        poll_interval=args.interval,
-        timeout_seconds=args.timeout if args.timeout > 0 else None,
-        config_path=args.config,
-        missed=missed,
-    )
+    stop_event = threading.Event()
+    previous_sigterm = signal.getsignal(signal.SIGTERM)
+
+    def _handle_sigterm(_signum: int, _frame: Any) -> None:
+        stop_event.set()
+
+    signal.signal(signal.SIGTERM, _handle_sigterm)
+    try:
+        with _claim_watcher_slot(resolved_id, cfg["config_dir"]):
+            msgs = watch_once(
+                client_type=inferred_client,
+                agent_id=resolved_id,
+                poll_interval=args.interval,
+                timeout_seconds=args.timeout if args.timeout > 0 else None,
+                config_path=args.config,
+                missed=missed,
+                stop_event=stop_event,
+            )
+    finally:
+        signal.signal(signal.SIGTERM, previous_sigterm)
     if missed:
         print(missed_line(missed))
     if msgs:
         print(format_messages(resolved_id, msgs))
+    elif stop_event.is_set():
+        print("[agent-bus-watch] Replaced by a newer watcher of this session: do not start another one.")
     elif not missed:
         print(f"[agent-bus-watch] no message for `{resolved_id}` before the timeout.")
 

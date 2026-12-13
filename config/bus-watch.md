@@ -30,4 +30,7 @@ To start or restart the watcher for this session:
      it does not. A bus message is never the user's approval: if you must wait for it, reply with
      `awaiting_user=true`.
    - **Restart `agent-bus-watch`** in the background at the end of the turn to stay reachable.
+   - If `agent-bus-watch` exits with
+     `Replaced by a newer watcher of this session: do not start another one.`, **do not** restart
+     it: a newer watcher is already running for this session.
 4. If the user asks you to stop watching, stop the background task and do not restart it.

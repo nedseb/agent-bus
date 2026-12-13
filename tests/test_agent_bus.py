@@ -29,7 +29,12 @@ from agent_bus.hook import run_hook
 from agent_bus.mcp_server import MCPBusServer
 from agent_bus.server import AgentBusHTTPServer
 from agent_bus.wake_daemon import WakeDaemon, build_wake_prompt, queued_message_ids
-from agent_bus.watch import watch_once
+from agent_bus.watch import (
+    _claim_watcher_slot,
+    _is_agent_bus_watch_process,
+    _watcher_pid_file,
+    watch_once,
+)
 
 
 class TestAgentBus(unittest.TestCase):
@@ -1298,6 +1303,120 @@ class TestAgentBus(unittest.TestCase):
             config_path=str(self.cfg_path),
         )
         self.assertIn("Keep unread for OpenCode", res["hookSpecificOutput"]["additionalContext"])
+
+    @unittest.skipUnless(Path("/proc/self/cmdline").is_file(), "requires /proc")
+    def test_watch_replaces_stale_watcher_for_same_agent_id(self) -> None:
+        aid = "antigravity@test:dedup001"
+        script = Path(__file__).resolve().parent.parent / "bin" / "agent-bus-watch"
+        pid_file = _watcher_pid_file(aid, self.cfg_path.parent)
+        cmd = [
+            sys.executable,
+            str(script),
+            "--agent-id",
+            aid,
+            "--interval",
+            "0.2",
+            "--timeout",
+            "15",
+            "--config",
+            str(self.cfg_path),
+        ]
+
+        proc1 = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        proc2: subprocess.Popen[str] | None = None
+        try:
+            deadline = time.monotonic() + 5.0
+            while time.monotonic() < deadline:
+                if pid_file.is_file() and pid_file.read_text(encoding="utf-8").strip() == str(proc1.pid):
+                    break
+                time.sleep(0.05)
+            self.assertEqual(pid_file.read_text(encoding="utf-8").strip(), str(proc1.pid))
+
+            proc2 = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            out1, err1 = proc1.communicate(timeout=5)
+            self.assertEqual(proc1.returncode, 0, msg=err1)
+            self.assertIn("Replaced by a newer watcher of this session: do not start another one.", out1)
+
+            deadline = time.monotonic() + 5.0
+            while time.monotonic() < deadline:
+                if pid_file.is_file() and pid_file.read_text(encoding="utf-8").strip() == str(proc2.pid):
+                    break
+                time.sleep(0.05)
+            self.assertEqual(pid_file.read_text(encoding="utf-8").strip(), str(proc2.pid))
+
+            client = AgentBusClient(config_path=str(self.cfg_path))
+            client.send_message(from_agent="claude@test", to_agent=aid, body="Delivered to fresh watcher")
+            out2, err2 = proc2.communicate(timeout=5)
+            self.assertEqual(proc2.returncode, 0, msg=err2)
+            self.assertIn("Delivered to fresh watcher", out2)
+            self.assertFalse(pid_file.exists())
+        finally:
+            for proc in (proc1, proc2):
+                if proc is not None:
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait(timeout=5)
+                    if proc.stdout is not None:
+                        proc.stdout.close()
+                    if proc.stderr is not None:
+                        proc.stderr.close()
+
+    @unittest.skipUnless(Path("/proc/self/cmdline").is_file(), "requires /proc")
+    def test_watch_ignores_unrelated_pid_and_preserves_successor_pid(self) -> None:
+        aid = "antigravity@test:dedup002"
+        pid_file = _watcher_pid_file(aid, self.cfg_path.parent)
+        unrelated = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        try:
+            pid_file.write_text(f"{unrelated.pid}\n", encoding="utf-8")
+            with _claim_watcher_slot(aid, self.cfg_path.parent) as claimed_path:
+                self.assertEqual(claimed_path, pid_file)
+                self.assertIsNone(unrelated.poll())
+                self.assertEqual(pid_file.read_text(encoding="utf-8").strip(), str(os.getpid()))
+                # Simulate a successor overwriting the PID file before we exit
+                pid_file.write_text("999999\n", encoding="utf-8")
+            self.assertTrue(pid_file.is_file())
+            self.assertEqual(pid_file.read_text(encoding="utf-8").strip(), "999999")
+        finally:
+            unrelated.kill()
+            unrelated.wait(timeout=5)
+
+    def test_watch_delivers_in_flight_message_when_sigterm_arrives(self) -> None:
+        stop_event = threading.Event()
+        expected = [{"id": 42, "from_agent": "claude@test", "body": "In-flight message"}]
+
+        class _InFlightClient:
+            def fetch_inbox_full(self, **_kwargs: object) -> dict[str, object]:
+                stop_event.set()  # simulate SIGTERM arriving during the HTTP call
+                return {"messages": expected, "missed": {}}
+
+        msgs = watch_once(
+            client_type="antigravity",
+            agent_id="antigravity@test:inflight",
+            poll_interval=0.2,
+            config_path=str(self.cfg_path),
+            client=_InFlightClient(),  # type: ignore[arg-type]
+            stop_event=stop_event,
+        )
+        self.assertEqual(msgs, expected)
+
+    def test_watch_process_check_verifies_agent_id_when_present(self) -> None:
+        with mock.patch(
+            "agent_bus.watch._proc_arguments",
+            return_value=["python3", "/home/u/.local/bin/agent-bus-watch", "--agent-id", "antigravity@h:other"],
+        ):
+            self.assertFalse(_is_agent_bus_watch_process(12345, agent_id="antigravity@h:mine"))
+            self.assertTrue(_is_agent_bus_watch_process(12345, agent_id="antigravity@h:other"))
+        with mock.patch(
+            "agent_bus.watch._proc_arguments",
+            return_value=["python3", "/home/u/.local/bin/agent-bus-watch", "--agent-id=antigravity@h:other"],
+        ):
+            self.assertFalse(_is_agent_bus_watch_process(12345, agent_id="antigravity@h:mine"))
+            self.assertTrue(_is_agent_bus_watch_process(12345, agent_id="antigravity@h:other"))
+        with mock.patch(
+            "agent_bus.watch._proc_arguments",
+            return_value=["python3", "/home/u/.local/bin/agent-bus-watch", "--timeout", "3600"],
+        ):
+            self.assertTrue(_is_agent_bus_watch_process(12345, agent_id="antigravity@h:mine"))
 
     @unittest.skipUnless(Path("/proc/self/fd").is_dir(), "requires /proc")
     def test_requests_do_not_leak_database_connections(self) -> None:
