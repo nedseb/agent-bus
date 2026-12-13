@@ -193,6 +193,58 @@ class InstallTest(unittest.TestCase):
         self.assertFalse((vscode_dir / "agent-bus-hooks.json").exists())
         self.assertFalse((vscode_dir / "settings.json").exists())
 
+    def test_install_configures_opencode_plugin_and_preserves_jsonc(self) -> None:
+        (self.home / ".claude").rmdir()
+        # Mask any system /usr/bin/copilot with a copilot-shim so only opencode is detected
+        stubs = Path(self.env["PATH"].split(":")[0])
+        shim_dir = stubs / "copilot-shim"
+        shim_dir.mkdir()
+        shim_bin = shim_dir / "copilot"
+        shim_bin.write_text("#!/bin/sh\nexit 0\n")
+        shim_bin.chmod(0o755)
+        (stubs / "copilot").symlink_to(shim_bin)
+
+        # Simulate default OpenCode install at ~/.opencode/bin/opencode
+        oc_bin_dir = self.home / ".opencode/bin"
+        oc_bin_dir.mkdir(parents=True)
+        oc_bin = oc_bin_dir / "opencode"
+        oc_bin.write_text("#!/bin/sh\nexit 0\n")
+        oc_bin.chmod(0o755)
+
+        oc_cfg_dir = self.home / "custom-opencode-cfg"
+        oc_cfg_dir.mkdir()
+        cfg_path = oc_cfg_dir / "opencode.json"
+        cfg_path.write_text(json.dumps({"mcp": {"other": {"type": "local", "command": ["echo"]}}}))
+
+        res = self.install("--port", "1", OPENCODE_CONFIG_DIR=str(oc_cfg_dir))
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("opencode", res.stdout)
+        # OpenCode has no cold wake-up yet, so agent-bus-wake must not be enabled for OpenCode alone
+        self.assertFalse((self.home / ".config/systemd/user/agent-bus-wake.service").exists())
+
+        cfg = json.loads(cfg_path.read_text())
+        self.assertIn("other", cfg["mcp"])
+        self.assertEqual(cfg["mcp"]["agent-bus"]["type"], "local")
+        self.assertEqual(cfg["mcp"]["agent-bus"]["command"][-2:], ["--client", "opencode"])
+
+        plugin_path = oc_cfg_dir / "plugins/agent-bus.js"
+        self.assertTrue(plugin_path.is_file())
+        plugin_text = plugin_path.read_text()
+        self.assertIn("agent-bus-hook", plugin_text)
+        self.assertIn('id: "agent-bus"', plugin_text)
+        self.assertIn('tool.hook("execute.after"', plugin_text)
+
+        # JSONC file with comments must NEVER be overwritten
+        jsonc_dir = self.home / "jsonc-opencode-cfg"
+        jsonc_dir.mkdir()
+        raw_jsonc = '{\n  // user comment\n  "mcp": {}\n}\n'
+        (jsonc_dir / "opencode.json").write_text(raw_jsonc)
+        res_jsonc = self.install(OPENCODE_CONFIG_DIR=str(jsonc_dir))
+        self.assertEqual(res_jsonc.returncode, 0, res_jsonc.stderr)
+        self.assertEqual((jsonc_dir / "opencode.json").read_text(), raw_jsonc)
+        self.assertIn("agent-bus-mcp", res_jsonc.stdout + res_jsonc.stderr)
+        self.assertTrue((jsonc_dir / "plugins/agent-bus.js").is_file())
+
 
 if __name__ == "__main__":
     unittest.main()

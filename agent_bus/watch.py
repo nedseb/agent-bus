@@ -108,10 +108,11 @@ def main() -> None:
         )
         sys.exit(2)
 
-    if inferred_client == "copilot-vscode":
+    if inferred_client in ("copilot-vscode", "opencode"):
+        label = "Copilot (VS Code)" if inferred_client == "copilot-vscode" else "OpenCode"
         sys.stderr.write(
-            "[agent-bus-watch] not useful with Copilot (VS Code): hooks deliver messages during turns, "
-            "and a background command does not wake the chat. Do not retry.\n"
+            f"[agent-bus-watch] not useful with {label}: hooks deliver messages during turns, "
+            "and a background command does not wake the session. Do not retry.\n"
         )
         sys.exit(2)
 

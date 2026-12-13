@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Configure Antigravity, Claude Code, Codex, Copilot CLI, and/or Copilot in VS Code on a machine to use agent-bus (MCP + hooks).
+# Configure Antigravity, Claude Code, Codex, Copilot (CLI / VS Code), and/or OpenCode on a machine to use agent-bus (MCP + hooks).
 # Usage:
-#   ./scripts/install-client.sh --url https://<host>.<tailnet>.ts.net:8765 [--token <TOKEN>] [--only antigravity|claude|codex|copilot-cli|copilot-vscode] [--with-wake]
+#   ./scripts/install-client.sh --url https://<host>.<tailnet>.ts.net:8765 [--token <TOKEN>] [--only antigravity|claude|codex|copilot-cli|copilot-vscode|opencode] [--with-wake]
 
 URL=""
 TOKEN=""
@@ -354,7 +354,55 @@ print(f"[agent-bus] Copilot (CLI / VS Code) configured: {mcp_path} and {hooks_pa
 PY
 fi
 
-# 5. Optional: install systemd --user wake daemon for idle Claude Code, Codex and Copilot CLI sessions
+# 5. Configure OpenCode ($OPENCODE_CONFIG_DIR/opencode.json + plugins/agent-bus.js)
+if [[ -z "$ONLY" || "$ONLY" == "opencode" ]]; then
+  OPENCODE_DIR="${OPENCODE_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/opencode}"
+  mkdir -p "$OPENCODE_DIR/plugins"
+  cp "$REPO_DIR/config/opencode-plugin.js" "$OPENCODE_DIR/plugins/agent-bus.js"
+  python3 - "$OPENCODE_DIR" "$BIN_DIR" <<'PY'
+import json, sys
+from pathlib import Path
+
+oc_dir = Path(sys.argv[1])
+bin_dir = Path(sys.argv[2])
+cfg_path = oc_dir / "opencode.json"
+mcp_entry = {
+    "type": "local",
+    "command": [str(bin_dir / "agent-bus-mcp"), "--client", "opencode"],
+}
+
+if cfg_path.is_file():
+    raw = cfg_path.read_text(encoding="utf-8").strip()
+    if raw:
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError:
+            print(f"[agent-bus] WARNING: {cfg_path} is not strict JSON (e.g. JSONC with comments); left untouched.")
+            print('  Add under "mcp": ' + json.dumps({"agent-bus": mcp_entry}, ensure_ascii=False))
+            print(f"[agent-bus] OpenCode plugin installed: {oc_dir / 'plugins/agent-bus.js'}")
+            sys.exit(0)
+        if not isinstance(data, dict):
+            print(f"[agent-bus] WARNING: {cfg_path} is not a JSON object; left untouched.")
+            print('  Add under "mcp": ' + json.dumps({"agent-bus": mcp_entry}, ensure_ascii=False))
+            sys.exit(0)
+    else:
+        data = {}
+else:
+    data = {}
+
+mcp = data.setdefault("mcp", {})
+if isinstance(mcp, dict):
+    mcp["agent-bus"] = mcp_entry
+    cfg_path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+else:
+    print(f"[agent-bus] WARNING: 'mcp' in {cfg_path} is not a JSON object; left untouched.")
+    print('  Set under "mcp": ' + json.dumps({"agent-bus": mcp_entry}, ensure_ascii=False))
+
+print(f"[agent-bus] OpenCode configured: {cfg_path} and {oc_dir / 'plugins/agent-bus.js'}")
+PY
+fi
+
+# 6. Optional: install systemd --user wake daemon for idle Claude Code, Codex and Copilot CLI sessions
 if [[ "$WITH_WAKE" -eq 1 ]]; then
   SYSTEMD_DIR="$HOME/.config/systemd/user"
   mkdir -p "$SYSTEMD_DIR"

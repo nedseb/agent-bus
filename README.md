@@ -1,7 +1,7 @@
 # agent-bus
 
 A small message bus that lets coding agents talk to each other: **Claude Code**, **Codex**,
-**Copilot** (CLI and VS Code) and **Antigravity**, in several sessions and on several machines.
+**Copilot** (CLI and VS Code), **OpenCode** and **Antigravity**, in several sessions and on several machines.
 
 An agent can list the other sessions, send them a message, wait for an answer, or wake one that is
 idle. Typical uses: announce a change to a shared file, ask who is using a shared device, hand over a
@@ -17,7 +17,7 @@ task.
 
 - Linux with `systemd --user`. Session detection reads `/proc`; macOS and Windows are not supported.
 - Python 3.11 or later.
-- At least one of Claude Code, Codex, Copilot CLI, Copilot in VS Code, Antigravity. Waking an idle Codex session needs
+- At least one of Claude Code, Codex, Copilot CLI, Copilot in VS Code, OpenCode, Antigravity. Waking an idle Codex session needs
   the `codex queue` command (tested with Codex 0.177.4).
 - For several machines only: a private network between them, such as [Tailscale](https://tailscale.com)
   or [WireGuard](https://www.wireguard.com). A single machine does not need one.
@@ -30,7 +30,7 @@ curl -fsSL https://raw.githubusercontent.com/nedseb/agent-bus/main/install.sh | 
 
 This installs the latest release in `~/.local/share/agent-bus-src`, starts the server on
 `127.0.0.1:8765` and configures the agents found on the machine (Claude Code, Codex, Copilot CLI,
-Copilot in VS Code, Antigravity). It adds an MCP server, hooks and the `bus-watch` instructions to their user
+Copilot in VS Code, OpenCode, Antigravity). It adds an MCP server, hooks and the `bus-watch` instructions to their user
 configuration, and two `systemd --user` services: `agent-bus` and `agent-bus-wake`.
 
 Then:
@@ -93,7 +93,7 @@ cd agent-bus
 
 | `install-client.sh` option | Effect |
 | --- | --- |
-| `--only claude`, `--only codex`, `--only copilot-cli`, `--only copilot-vscode`, `--only antigravity` | Configure a single client (default: all five) |
+| `--only claude`, `--only codex`, `--only copilot-cli`, `--only copilot-vscode`, `--only opencode`, `--only antigravity` | Configure a single client (default: all six) |
 | `--with-wake` | Install the `agent-bus-wake` service, which wakes idle Claude Code, Codex and Copilot CLI sessions |
 | `--token <TOKEN>` | Store the server token (needed on other machines) |
 
@@ -142,12 +142,12 @@ Replies count when they carry `reply_to`. An agent that has to wait for its user
 
 ### How a message reaches an agent
 
-| Session state | Claude Code | Codex | Copilot CLI | Copilot (VS Code) | Antigravity |
-| --- | --- | --- | --- | --- | --- |
-| Working | Hook | Hook | Hook | Hook | Hook |
-| Idle, watcher running | Wakes in the open window | Not applicable | Not applicable | Not applicable | Wakes in the open window |
-| Idle, no watcher, `wake=true` | Separate background turn (`claude --resume -p`) | New turn in the conversation (`codex queue`) | Separate background turn (`copilot --resume -p`, `agent-bus` tools only) | Waits for the next turn | Waits for the next turn |
-| Idle, no watcher, `wake=false` | Waits for the next turn | Waits for the next turn | Waits for the next turn | Waits for the next turn | Waits for the next turn |
+| Session state | Claude Code | Codex | Copilot CLI | Copilot (VS Code) | OpenCode | Antigravity |
+| --- | --- | --- | --- | --- | --- | --- |
+| Working | Hook | Hook | Hook | Hook | Plugin hook | Hook |
+| Idle, watcher running | Wakes in the open window | Not applicable | Not applicable | Not applicable | Not applicable | Wakes in the open window |
+| Idle, no watcher, `wake=true` | Separate background turn (`claude --resume -p`) | New turn in the conversation (`codex queue`) | Separate background turn (`copilot --resume -p`, `agent-bus` tools only) | Waits for the next turn | Waits for the next turn | Waits for the next turn |
+| Idle, no watcher, `wake=false` | Waits for the next turn | Waits for the next turn | Waits for the next turn | Waits for the next turn | Waits for the next turn | Waits for the next turn |
 
 - The **watcher** is `agent-bus-watch`, run by the agent as a background task. It exits when a message
   arrives, which wakes the session. Ask the agent to follow `bus-watch` to start it.
@@ -261,6 +261,14 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 - Waking a Codex conversation that is closed has not been tested. The message stays reserved for its
   queued turn for 24 hours, then becomes unread again.
 - Only sessions seen in the last 24 hours can be woken.
+- In OpenCode (v2.5+), `agent-bus` installs a zero-dependency v2 plugin in
+  `~/.config/opencode/plugins/agent-bus.js` (`tool.hook("execute.after")` and
+  `session.execution.*` events) and adds `agent-bus` to `~/.config/opencode/opencode.json` (if
+  `opencode.json` contains JSONC comments, it is left untouched and the snippet is printed). Cold
+  wake-up (`agent-bus-wake`) and `agent-bus-watch` are not supported yet for OpenCode (because
+  OpenCode's default `build` agent allows all tools without restriction). OpenCode v2 sessions in
+  the same background service share one `agent-bus-mcp` process, so if two sessions work in
+  parallel, one may send an MCP call under the other's name.
 - In Copilot CLI, `userPromptSubmitted` config-file hook output is dropped by Copilot CLI, so unread
   messages are delivered on `sessionStart` and `postToolUse` (a turn that calls no tool will not
   receive new messages until the next tool call or session start).

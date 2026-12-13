@@ -91,13 +91,14 @@ configure_clients() {
   elif command -v code >/dev/null || [[ -d "${VSCODE_USER_DIR:-$HOME/.config/Code/User}" ]]; then
     found+=(copilot-vscode)
   fi
+  if command -v opencode >/dev/null || [[ -x "$HOME/.opencode/bin/opencode" ]]; then found+=(opencode); fi
   if command -v agy >/dev/null || compgen -G "$HOME/.gemini/antigravity*" >/dev/null; then found+=(antigravity); fi
-  ((${#found[@]})) || die "no supported agent found (Claude Code, Codex, Copilot CLI, Copilot VS Code or Antigravity)."
+  ((${#found[@]})) || die "no supported agent found (Claude Code, Codex, Copilot CLI, Copilot VS Code, OpenCode or Antigravity)."
 
   for client in "${found[@]}"; do
-    # The wake service handles Claude Code, Codex and Copilot CLI (not Antigravity or Copilot VS Code).
+    # The wake service handles Claude Code, Codex and Copilot CLI (not Antigravity, Copilot VS Code or OpenCode).
     wake=()
-    if [[ "$client" != antigravity && "$client" != copilot-vscode ]]; then
+    if [[ "$client" != antigravity && "$client" != copilot-vscode && "$client" != opencode ]]; then
       wake=(--with-wake)
       has_wake=1
     fi
