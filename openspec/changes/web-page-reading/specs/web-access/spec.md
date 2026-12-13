@@ -36,7 +36,7 @@ The bus MUST NOT put the shared token in a page, a cookie, an address or a log. 
 access to the routes of the agents, nor the shared token to the actions of the user.
 
 #### Scenario: Token used on the page's actions
-- **WHEN** a client with the shared token and no sign-in tries to send a message as the user
+- **WHEN** a client with the shared token and no sign-in uses a route of the page
 - **THEN** the bus refuses
 
 #### Scenario: Reading the server's log
@@ -56,8 +56,8 @@ The bus SHALL refuse any action whose request does not come from the page at the
 readable by scripts, and MUST be restricted to encrypted connections when the page is reached through HTTPS.
 
 #### Scenario: Request from another site
-- **WHEN** another site open in the same browser tries to send a question
-- **THEN** the bus refuses and sends nothing
+- **WHEN** another site open in the same browser tries to mark messages as seen or to sign the browser out
+- **THEN** the bus refuses and changes nothing
 
 ### Requirement: Messages cannot act on the page
 The page SHALL show every text received from an agent as plain text. Only `http` and `https` addresses become links,
