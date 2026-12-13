@@ -5,21 +5,40 @@ from __future__ import annotations
 import sqlite3
 from typing import Any
 
-from .topics import agent_key
-
 EXPECTS = ("", "one", "everyone")  # nobody has to reply, one reply is enough, every recipient must reply
 
 
-def _recipient_status(conn: sqlite3.Connection, message_id: int, session_key: str, agent_id: str) -> dict[str, Any]:
-    params = {"message": message_id, "key": session_key, "agent": agent_id}
-    # A session may have read or answered under another of its names
-    names = "(SELECT agent_id FROM agents WHERE session_key = :key UNION SELECT :agent)"
+def _recipient_status(
+    conn: sqlite3.Connection, message: sqlite3.Row, session_key: str, agent_id: str, direct: bool
+) -> dict[str, Any]:
+    params = {
+        "message": message["id"],
+        "key": session_key,
+        "agent": agent_id,
+        "direct": direct,
+        "asker": message["from_agent"],
+        "asker_key": message["from_key"],
+    }
+    # Keys identify sessions, whatever their names. A direct message is for whoever holds the name.
     last_reply = conn.execute(
-        f"SELECT awaiting_user FROM messages WHERE reply_to = :message AND from_agent IN {names} ORDER BY id DESC LIMIT 1",
+        """
+        SELECT r.awaiting_user FROM messages r
+        WHERE r.reply_to = :message AND r.id > :message
+          AND (r.from_key = :key OR (:direct AND r.from_agent = :agent))
+          AND (  -- the reply must reach the session that asked
+              r.to_agent = :asker
+              OR (:asker_key != '' AND r.to_key = :asker_key)
+              OR EXISTS (SELECT 1 FROM message_recipients t WHERE t.message_id = r.id AND t.session_key = :asker_key)
+          )
+        ORDER BY r.id DESC LIMIT 1
+        """,
         params,
     ).fetchone()
     read = conn.execute(
-        f"SELECT 1 FROM message_reads WHERE message_id = :message AND state = 'read' AND agent_id IN {names} LIMIT 1",
+        """
+        SELECT 1 FROM message_reads
+        WHERE message_id = :message AND state = 'read' AND (:direct OR session_key = :key) LIMIT 1
+        """,
         params,
     ).fetchone()
     reply = "" if last_reply is None else "needs_user" if last_reply["awaiting_user"] else "answered"
@@ -33,15 +52,16 @@ def message_status(conn: sqlite3.Connection, message: sqlite3.Row) -> dict[str, 
     closed for a request.
     """
     target = message["to_agent"]
-    if target == "all" or target.startswith("#"):
+    direct = target != "all" and not target.startswith("#")
+    if direct:
+        sessions = [(message["to_key"], target)]
+    else:
         rows = conn.execute(
             "SELECT session_key, agent_id FROM message_recipients WHERE message_id = ? ORDER BY agent_id",
             (message["id"],),
         ).fetchall()
         sessions = [(r["session_key"], r["agent_id"]) for r in rows]
-    else:
-        sessions = [(agent_key(conn, target), target)]
-    recipients = [_recipient_status(conn, message["id"], key, name) for key, name in sessions]
+    recipients = [_recipient_status(conn, message, key, name, direct) for key, name in sessions]
     total = len(recipients)
     read = sum(r["read"] for r in recipients)
     answered = sum(r["reply"] == "answered" for r in recipients)

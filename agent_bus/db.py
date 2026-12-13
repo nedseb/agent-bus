@@ -22,6 +22,17 @@ def _session_id(raw_metadata: str | None) -> str:
     return str(load_metadata(raw_metadata).get("session_id") or "")
 
 
+# Already read, or reserved by a wake-up in progress, by the session `:key` using the name `:agent`.
+# A direct message has a single reader. A topic message is tracked per session only, because a name may
+# have belonged to another session that received it too.
+_TAKEN = """EXISTS (
+    SELECT 1 FROM message_reads o
+    WHERE o.message_id = m.id
+      AND (o.session_key = :key OR m.to_key != '' OR (o.agent_id = :agent AND m.to_agent = 'all'))
+      AND (o.state = 'read' OR o.expires_at > :now)
+)"""
+
+
 def _normalize_target(to_agent: str) -> str:
     """Return an agent_id, 'all', or '#topic' with the canonical topic name."""
     target = to_agent.strip()
@@ -86,7 +97,9 @@ class AgentBusDB:
                     topic TEXT NOT NULL DEFAULT '',
                     expects_reply TEXT NOT NULL DEFAULT '',  -- '' | one | everyone
                     awaiting_user INTEGER NOT NULL DEFAULT 0,
-                    closed_at REAL
+                    closed_at REAL,
+                    from_key TEXT NOT NULL DEFAULT '',       -- session of the sender
+                    to_key TEXT NOT NULL DEFAULT ''          -- session of the recipient, for a direct message
                 );
 
                 CREATE INDEX IF NOT EXISTS idx_messages_to_created
@@ -98,6 +111,7 @@ class AgentBusDB:
                     read_at REAL NOT NULL,
                     state TEXT NOT NULL DEFAULT 'read',
                     expires_at REAL,
+                    session_key TEXT NOT NULL DEFAULT '',
                     PRIMARY KEY (message_id, agent_id),
                     FOREIGN KEY (message_id) REFERENCES messages(id) ON DELETE CASCADE
                 );
@@ -134,6 +148,14 @@ class AgentBusDB:
                     FOREIGN KEY (message_id) REFERENCES messages(id) ON DELETE CASCADE
                 );
 
+                -- Topic messages sent during a long absence, until the session is told about them
+                CREATE TABLE IF NOT EXISTS missed_notices (
+                    session_key TEXT NOT NULL,
+                    topic TEXT NOT NULL,
+                    missed INTEGER NOT NULL,
+                    PRIMARY KEY (session_key, topic)
+                );
+
                 CREATE INDEX IF NOT EXISTS idx_recipients_session
                     ON message_recipients(session_key, message_id);
                 """
@@ -152,6 +174,8 @@ class AgentBusDB:
                 ("expects_reply", "TEXT NOT NULL DEFAULT ''"),
                 ("awaiting_user", "INTEGER NOT NULL DEFAULT 0"),
                 ("closed_at", "REAL"),
+                ("from_key", "TEXT NOT NULL DEFAULT ''"),
+                ("to_key", "TEXT NOT NULL DEFAULT ''"),
             ):
                 if column not in msg_cols:
                     conn.execute(f"ALTER TABLE messages ADD COLUMN {column} {definition}")
@@ -163,6 +187,19 @@ class AgentBusDB:
                     "UPDATE agents SET session_key = ? WHERE agent_id = ?",
                     (_session_id(row["metadata"]) or row["agent_id"], row["agent_id"]),
                 )
+            if "session_key" not in read_cols:
+                conn.execute("ALTER TABLE message_reads ADD COLUMN session_key TEXT NOT NULL DEFAULT ''")
+                conn.execute(
+                    """
+                    UPDATE message_reads SET session_key = COALESCE(
+                        (SELECT session_key FROM agents a WHERE a.agent_id = message_reads.agent_id), agent_id
+                    )
+                    """
+                )
+            if "to_key" not in msg_cols:
+                # By name only: old messages must not reappear in sessions that were renamed long ago
+                conn.execute("UPDATE messages SET to_key = to_agent WHERE to_agent != 'all'")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_messages_to_key ON messages(to_key)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_agents_session_key ON agents(session_key)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_messages_reply_to ON messages(reply_to)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_messages_topic ON messages(topic, created_at)")
@@ -178,13 +215,23 @@ class AgentBusDB:
         metadata: dict[str, Any] | None = None,
         previous_id: str = "",
     ) -> dict[str, Any]:
-        """Register or update an agent. `previous_id` is the name this session used until now."""
+        """Register or update an agent. `previous_id` is the name this session used until now.
+
+        Raise ValueError if the new name belongs to another session that was active in the last day.
+        """
         now = time.time()
         with self._lock, self._connect() as conn:
             before = conn.execute("SELECT * FROM agents WHERE agent_id = ?", (agent_id,)).fetchone()
             previous = None
             if previous_id and previous_id != agent_id:
                 previous = conn.execute("SELECT * FROM agents WHERE agent_id = ?", (previous_id,)).fetchone()
+                if (
+                    before is not None
+                    and now - float(before["last_seen"]) <= topics.ACTIVE_SECONDS
+                    and before["session_key"] != (previous["session_key"] if previous else previous_id)
+                ):
+                    raise ValueError(f"The name `{agent_id}` is used by another active session. Choose another name.")
+            topics.note_absence(conn, agent_id if previous is None else previous_id, now)
             previous_session = _session_id(previous["metadata"]) if previous else ""
             if previous_session:
                 known = metadata or (load_metadata(before["metadata"]) if before else {})
@@ -230,6 +277,8 @@ class AgentBusDB:
         key = _session_id(row["metadata"]) or agent_id
         if before is None:
             conn.execute("UPDATE agents SET session_key = ? WHERE agent_id = ?", (key, agent_id))
+            # Messages sent to this name before its first contact
+            conn.execute("UPDATE messages SET to_key = ? WHERE to_key = ?", (key, agent_id))
         else:
             known = bool(_session_id(before["metadata"]))
             topics.change_key(conn, agent_id, before["session_key"], key, known_session=known)
@@ -248,6 +297,7 @@ class AgentBusDB:
         """Update last_seen (and optionally status/metadata) or auto-register on first contact."""
         now = time.time()
         with self._lock, self._connect() as conn:
+            topics.note_absence(conn, agent_id, now)
             row = conn.execute("SELECT * FROM agents WHERE agent_id = ?", (agent_id,)).fetchone()
             if row is None:
                 meta_json = json.dumps(metadata_update or {}, ensure_ascii=False)
@@ -428,8 +478,8 @@ class AgentBusDB:
                 """
                 INSERT INTO messages (
                     from_agent, to_agent, subject, body, reply_to, wake, created_at,
-                    topic, expects_reply, awaiting_user
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    topic, expects_reply, awaiting_user, from_key, to_key
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     from_agent,
@@ -442,6 +492,8 @@ class AgentBusDB:
                     filed_under,
                     expects_reply,
                     int(awaiting_user),
+                    sender_key,
+                    "" if is_group else topics.agent_key(conn, target),
                 ),
             )
             msg_id = cur.lastrowid or 0
@@ -522,34 +574,21 @@ class AgentBusDB:
                     continue
                 aid = arow["agent_id"]
                 key = arow["session_key"]
+                if names.get(key, aid) != aid:
+                    continue  # this session now uses another name
                 msg_rows = conn.execute(
-                    """
-                    SELECT m.*
-                    FROM messages m
-                    LEFT JOIN message_reads r
-                        ON r.message_id = m.id AND r.agent_id = ?
-                    WHERE (
-                          r.message_id IS NULL
-                          OR (r.state = 'claimed' AND r.expires_at IS NOT NULL AND r.expires_at <= ?)
-                      )
-                      AND m.created_at <= ?
+                    f"""
+                    SELECT m.* FROM messages m
+                    WHERE NOT {_TAKEN}
+                      AND m.created_at <= :idle_cutoff
                       AND (
-                          (m.wake = 1 AND m.to_agent = ?)
-                          OR (
-                              ? AND m.id IN (
-                                  SELECT message_id FROM message_recipients WHERE session_key = ? AND wake = 1
-                              )
-                              AND NOT EXISTS (
-                                  SELECT 1 FROM message_reads o JOIN agents a ON a.agent_id = o.agent_id
-                                  WHERE o.message_id = m.id AND a.session_key = ? AND o.agent_id != ?
-                                    AND (o.state = 'read' OR o.expires_at > ?)
-                              )
-                          )
+                          (m.wake = 1 AND (m.to_agent = :agent OR m.to_key = :key))
+                          OR m.id IN (SELECT message_id FROM message_recipients WHERE session_key = :key AND wake = 1)
                       )
                     ORDER BY m.id ASC
                     LIMIT 20
                     """,
-                    (aid, now, idle_cutoff, aid, names.get(key) == aid, key, key, aid, now),
+                    {"agent": aid, "key": key, "now": now, "idle_cutoff": idle_cutoff},
                 ).fetchall()
                 if msg_rows:
                     results.append(
@@ -574,17 +613,19 @@ class AgentBusDB:
         expires = now + max(1.0, ttl_seconds)
         claimed: list[int] = []
         with self._lock, self._connect() as conn:
+            key = topics.agent_key(conn, agent_id)
             for mid in message_ids:
                 cur = conn.execute(
                     """
-                    INSERT INTO message_reads (message_id, agent_id, read_at, state, expires_at)
-                    VALUES (?, ?, ?, 'claimed', ?)
+                    INSERT INTO message_reads (message_id, agent_id, read_at, state, expires_at, session_key)
+                    VALUES (?, ?, ?, 'claimed', ?, ?)
                     ON CONFLICT(message_id, agent_id) DO UPDATE SET
                         read_at = excluded.read_at,
+                        session_key = excluded.session_key,
                         expires_at = excluded.expires_at
                     WHERE message_reads.state = 'claimed' AND message_reads.expires_at <= excluded.read_at
                     """,
-                    (int(mid), agent_id, now, expires),
+                    (int(mid), agent_id, now, expires, key),
                 )
                 if cur.rowcount > 0:
                     claimed.append(int(mid))
@@ -637,18 +678,24 @@ class AgentBusDB:
             return 0
         now = time.time()
         with self._lock, self._connect() as conn:
-            conn.executemany(
-                """
-                INSERT INTO message_reads (message_id, agent_id, read_at, state, expires_at)
-                VALUES (?, ?, ?, 'read', NULL)
-                ON CONFLICT(message_id, agent_id) DO UPDATE SET
-                    read_at = excluded.read_at,
-                    state = 'read',
-                    expires_at = NULL
-                """,
-                [(int(mid), agent_id, now) for mid in message_ids],
-            )
+            self._write_reads(conn, agent_id, [int(mid) for mid in message_ids], now)
         return len(message_ids)
+
+    @staticmethod
+    def _write_reads(conn: sqlite3.Connection, agent_id: str, message_ids: list[int], now: float) -> None:
+        key = topics.agent_key(conn, agent_id)
+        conn.executemany(
+            """
+            INSERT INTO message_reads (message_id, agent_id, read_at, state, expires_at, session_key)
+            VALUES (?, ?, ?, 'read', NULL, ?)
+            ON CONFLICT(message_id, agent_id) DO UPDATE SET
+                read_at = excluded.read_at,
+                session_key = excluded.session_key,
+                state = 'read',
+                expires_at = NULL
+            """,
+            [(mid, agent_id, now, key) for mid in message_ids],
+        )
 
     def record_wake_note(
         self,
@@ -710,55 +757,36 @@ class AgentBusDB:
         with self._lock, self._connect() as conn:
             arow = conn.execute("SELECT registered_at FROM agents WHERE agent_id = ?", (agent_id,)).fetchone()
             registered_at = float(arow["registered_at"]) if arow else 0.0
-            key = topics.agent_key(conn, agent_id)
             rows = conn.execute(
-                """
-                SELECT m.*
-                FROM messages m
-                LEFT JOIN message_reads r
-                    ON r.message_id = m.id AND r.agent_id = ?
-                WHERE (
-                      r.message_id IS NULL
-                      OR (r.state = 'claimed' AND r.expires_at IS NOT NULL AND r.expires_at <= ?)
-                  )
+                f"""
+                SELECT m.* FROM messages m
+                WHERE NOT {_TAKEN}
                   AND (
-                      m.to_agent = ?
-                      OR (m.to_agent = 'all' AND m.from_agent != ? AND m.created_at >= ?)
-                      OR (
-                          m.to_agent LIKE '#%'
-                          AND m.id IN (SELECT message_id FROM message_recipients WHERE session_key = ?)
-                          AND NOT EXISTS (  -- already read, or reserved, under another name of this session
-                              SELECT 1 FROM message_reads o JOIN agents a ON a.agent_id = o.agent_id
-                              WHERE o.message_id = m.id AND a.session_key = ? AND o.agent_id != ?
-                                AND (o.state = 'read' OR o.expires_at > ?)
-                          )
-                      )
+                      m.to_agent = :agent
+                      OR m.to_key = :key
+                      OR (m.to_agent = 'all' AND m.from_agent != :agent AND m.created_at >= :registered_at)
+                      OR m.id IN (SELECT message_id FROM message_recipients WHERE session_key = :key)
                   )
                 ORDER BY m.id ASC
-                LIMIT ?
+                LIMIT :limit
                 """,
-                (agent_id, now, agent_id, agent_id, registered_at, key, key, agent_id, now, limit),
+                {
+                    "agent": agent_id,
+                    "key": topics.agent_key(conn, agent_id),
+                    "now": now,
+                    "registered_at": registered_at,
+                    "limit": limit,
+                },
             ).fetchall()
-
             if mark_read and rows:
-                conn.executemany(
-                    """
-                    INSERT INTO message_reads (message_id, agent_id, read_at, state, expires_at)
-                    VALUES (?, ?, ?, 'read', NULL)
-                    ON CONFLICT(message_id, agent_id) DO UPDATE SET
-                        read_at = excluded.read_at,
-                        state = 'read',
-                        expires_at = NULL
-                    """,
-                    [(r["id"], agent_id, now) for r in rows],
-                )
+                self._write_reads(conn, agent_id, [r["id"] for r in rows], now)
 
         return [self._row_to_message(r) for r in rows]
 
-    def missed_messages(self, agent_id: str) -> dict[str, int]:
-        """Count the topic messages sent while this session was away. Call it before `touch_agent`."""
+    def take_missed(self, agent_id: str, keep: bool = False) -> dict[str, int]:
+        """Return how many messages of each topic were sent while this session was away, only once."""
         with self._lock, self._connect() as conn:
-            return topics.missed_messages(conn, topics.agent_key(conn, agent_id), time.time())
+            return topics.take_missed(conn, topics.agent_key(conn, agent_id), keep)
 
     def list_messages(
         self,
@@ -784,14 +812,15 @@ class AgentBusDB:
                     if topic
                     else "m.id IN (SELECT message_id FROM message_recipients WHERE session_key = :key)"
                 )
-                where.append(f"(m.to_agent = :agent OR m.from_agent = :agent OR m.to_agent = 'all' OR {group})")
+                where.append(
+                    f"(m.to_agent = :agent OR m.from_agent = :agent OR m.to_key = :key OR m.from_key = :key"
+                    f" OR m.to_agent = 'all' OR {group})"
+                )
             rows = conn.execute(
                 f"""
                 SELECT m.*, EXISTS (
                     SELECT 1 FROM message_reads r
-                    WHERE r.message_id = m.id AND (
-                        r.agent_id = :agent OR r.agent_id IN (SELECT agent_id FROM agents WHERE session_key = :key)
-                    )
+                    WHERE r.message_id = m.id AND (r.agent_id = :agent OR r.session_key = :key)
                 ) AS is_read
                 FROM messages m
                 {"WHERE " + " AND ".join(where) if where else ""}

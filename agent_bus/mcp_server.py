@@ -329,14 +329,6 @@ class MCPBusServer:
             if name == "bus_register":
                 previous = self.agent_id
                 chosen = str(args.get("name") or "").strip() or previous
-                self.agent_id = chosen
-                save_agent_id(
-                    chosen,
-                    self.client_type,
-                    self.cfg.get("config_dir"),
-                    cwd=self.cwd or None,
-                    scope_key=self.scope_key,
-                )
                 repo = str(args.get("repo") or self.repo)
                 task = str(args.get("task") or "")
                 status = str(args.get("status") or "active")
@@ -348,6 +340,14 @@ class MCPBusServer:
                     task=task,
                     status=status,
                     previous_id=previous if previous != chosen else "",
+                )
+                self.agent_id = chosen
+                save_agent_id(
+                    chosen,
+                    self.client_type,
+                    self.cfg.get("config_dir"),
+                    cwd=self.cwd or None,
+                    scope_key=self.scope_key,
                 )
                 followed = _topic_names(agent.get("topics", [])) or "none"
                 return self._text(
@@ -428,6 +428,7 @@ class MCPBusServer:
                     client_type=self.client_type,
                     hostname=self.hostname,
                     repo=self.repo,
+                    include_missed=True,
                 )
                 msgs = inbox.get("messages", [])
                 text = self._format_messages(msgs) if msgs else f"No unread messages for `{self.agent_id}`."
@@ -446,6 +447,7 @@ class MCPBusServer:
                         client_type=self.client_type,
                         hostname=self.hostname,
                         repo=self.repo,
+                        include_missed=True,
                     )
                     msgs = inbox.get("messages", [])
                     missed.update(inbox.get("missed", {}))

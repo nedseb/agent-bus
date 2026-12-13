@@ -56,6 +56,7 @@ def watch_once(
                 hostname=hostname,
                 touch=True,
                 watching=True,
+                include_missed=missed is not None,
             )
             messages: list[dict[str, Any]] = inbox.get("messages", [])
             if missed is not None:

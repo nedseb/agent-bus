@@ -205,8 +205,12 @@ class AgentBusClient:
         status: str = "",
         include_wake_notes: bool = False,
         watching: bool = False,
+        include_missed: bool = False,
     ) -> dict[str, Any]:
-        """Return the whole response: `messages`, `wake_notes`, and `missed` after a long absence."""
+        """Return the whole response: `messages`, `wake_notes`, and `missed` after a long absence.
+
+        The server reports `missed` only once: set `include_missed` only if you show it.
+        """
         return self._request(
             "GET",
             "/api/inbox",
@@ -223,6 +227,7 @@ class AgentBusClient:
                 "status": status,
                 "include_wake_notes": "1" if include_wake_notes else "0",
                 "watching": "1" if watching else "0",
+                "include_missed": "1" if include_missed else "0",
             },
         )
 

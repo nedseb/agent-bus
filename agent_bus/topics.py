@@ -150,6 +150,12 @@ def set_by_user(conn: sqlite3.Connection, session_key: str, name: str, member: b
         _leave_folder(conn, session_key, topic, now)
 
 
+def _has_history(conn: sqlite3.Connection, session_key: str) -> bool:
+    return (
+        conn.execute("SELECT 1 FROM topic_members WHERE session_key = ? LIMIT 1", (session_key,)).fetchone() is not None
+    )
+
+
 def change_key(conn: sqlite3.Connection, agent_id: str, old: str, new: str, known_session: bool) -> None:
     """Give `agent_id` a new session key, and carry over what its session had under the old one.
 
@@ -157,8 +163,10 @@ def change_key(conn: sqlite3.Connection, agent_id: str, old: str, new: str, know
     """
     if old == new:
         return
-    if not known_session and old != agent_id:
-        # This generic name was taken over by a renamed session: another session is now using it.
+    handed_over = not known_session and old != agent_id
+    if handed_over or (known_session and _has_history(conn, new)):
+        # Another session is now using this name: a generic name left by a renamed session, or a session
+        # that comes back with what it had. A session that only got a new id has no history yet.
         conn.execute("UPDATE agents SET session_key = ? WHERE agent_id = ?", (new, agent_id))
         return
     _copy_members(conn, old, new)
@@ -166,17 +174,34 @@ def change_key(conn: sqlite3.Connection, agent_id: str, old: str, new: str, know
         conn.execute("UPDATE agents SET session_key = ? WHERE agent_id = ?", (new, agent_id))
     else:
         conn.execute("UPDATE agents SET session_key = ? WHERE session_key = ?", (new, old))
-    # Messages that another name of the old session has read stay with it
+    # What was read, sent and received under this name (or under all of them) follows the session
+    params = {"old": old, "new": new, "agent": agent_id, "all": not known_session}
+    for table, key, name in (
+        ("message_reads", "session_key", "agent_id"),
+        ("messages", "from_key", "from_agent"),
+        ("messages", "to_key", "to_agent"),
+    ):
+        conn.execute(f"UPDATE {table} SET {key} = :new WHERE {key} = :old AND (:all OR {name} = :agent)", params)
+    # Group messages that another name of the old session has read stay with it
     conn.execute(
         """
-        UPDATE OR IGNORE message_recipients SET session_key = ?
-        WHERE session_key = ? AND NOT EXISTS (
-            SELECT 1 FROM message_reads r JOIN agents a ON a.agent_id = r.agent_id
-            WHERE r.message_id = message_recipients.message_id AND a.session_key = ?
+        UPDATE OR IGNORE message_recipients SET session_key = :new
+        WHERE session_key = :old AND NOT EXISTS (
+            SELECT 1 FROM message_reads r
+            WHERE r.message_id = message_recipients.message_id AND r.session_key = :old
         )
         """,
-        (new, old, old),
+        params,
     )
+    conn.execute(
+        """
+        INSERT INTO missed_notices (session_key, topic, missed)
+        SELECT :new, topic, missed FROM missed_notices WHERE session_key = :old
+        ON CONFLICT(session_key, topic) DO UPDATE SET missed = missed + excluded.missed
+        """,
+        params,
+    )
+    conn.execute("DELETE FROM missed_notices WHERE session_key = ?", (old,))
     if conn.execute("SELECT 1 FROM agents WHERE session_key = ? LIMIT 1", (old,)).fetchone() is None:
         conn.execute("DELETE FROM topic_members WHERE session_key = ?", (old,))
 
@@ -255,25 +280,40 @@ def message_topic(conn: sqlite3.Connection, explicit: str, reply_to: int | None,
     return shared.pop() if len(shared) == 1 else ""
 
 
-def missed_messages(conn: sqlite3.Connection, session_key: str, now: float) -> dict[str, int]:
-    """Count, per topic, the messages sent while this session was away for too long to receive them."""
+def note_absence(conn: sqlite3.Connection, agent_id: str, now: float) -> None:
+    """Count, per topic, the messages a returning session was away for too long to receive.
+
+    Call it before its contact is recorded. The counts are kept until a client takes them.
+    """
+    session_key = agent_key(conn, agent_id)
     row = conn.execute("SELECT MAX(last_seen) AS seen FROM agents WHERE session_key = ?", (session_key,)).fetchone()
     if row["seen"] is None or row["seen"] >= now - ACTIVE_SECONDS:
-        return {}
-    rows = conn.execute(
+        return
+    conn.execute(
         """
-        SELECT m.topic, COUNT(*) AS missed
+        INSERT INTO missed_notices (session_key, topic, missed)
+        SELECT t.session_key, m.topic, COUNT(*)
         FROM messages m
         JOIN topic_members t ON t.topic = m.topic AND t.session_key = ? AND t.state = 'member'
         WHERE m.to_agent = '#' || m.topic AND m.created_at > ?
           AND NOT EXISTS (
               SELECT 1 FROM message_recipients r WHERE r.message_id = m.id AND r.session_key = t.session_key
           )
-        GROUP BY m.topic ORDER BY m.topic
+        GROUP BY m.topic
+        ON CONFLICT(session_key, topic) DO UPDATE SET missed = missed + excluded.missed
         """,
         (session_key, row["seen"]),
+    )
+
+
+def take_missed(conn: sqlite3.Connection, session_key: str, keep: bool) -> dict[str, int]:
+    """Return the counts recorded by `note_absence`, and forget them unless `keep` is set."""
+    rows = conn.execute(
+        "SELECT topic, missed FROM missed_notices WHERE session_key = ? ORDER BY topic", (session_key,)
     ).fetchall()
-    return {r["topic"]: r["missed"] for r in rows}
+    if rows and not keep:
+        conn.execute("DELETE FROM missed_notices WHERE session_key = ?", (session_key,))
+    return {str(r["topic"]): int(r["missed"]) for r in rows}
 
 
 def list_topics(conn: sqlite3.Connection, now: float) -> list[dict[str, Any]]:

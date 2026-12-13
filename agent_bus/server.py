@@ -143,10 +143,7 @@ class AgentBusHandler(BaseHTTPRequestHandler):
                 meta_update["watching_at"] = time.time()
             touch = qs.get("touch", ["1"])[0] not in ("0", "false", "no")
             status = qs.get("status", [""])[0].strip()
-            missed: dict[str, int] = {}
             if touch:
-                # Before the contact is recorded, so that it is reported only once
-                missed = self.server.db.missed_messages(agent_id)
                 self.server.db.touch_agent(
                     agent_id,
                     client_type,
@@ -159,7 +156,10 @@ class AgentBusHandler(BaseHTTPRequestHandler):
             include_notes = qs.get("include_wake_notes", ["0"])[0] in ("1", "true", "yes")
             wake_notes = self.server.db.fetch_wake_notes(agent_id, mark_delivered=mark_read) if include_notes else []
             inbox: dict[str, Any] = {"agent_id": agent_id, "messages": messages, "wake_notes": wake_notes}
-            if missed:
+            # Only for clients that show it: the others would lose the notice
+            if qs.get("include_missed", ["0"])[0] in ("1", "true", "yes") and (
+                missed := self.server.db.take_missed(agent_id, keep=not mark_read)
+            ):
                 inbox["missed"] = missed
             self._send_json(HTTPStatus.OK, inbox)
             return
@@ -225,16 +225,20 @@ class AgentBusHandler(BaseHTTPRequestHandler):
             if not agent_id:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": "agent_id is required"})
                 return
-            agent = self.server.db.register_agent(
-                agent_id=agent_id,
-                client_type=str(body.get("client_type", "unknown")),
-                hostname=str(body.get("hostname", "")),
-                repo=str(body.get("repo", "")),
-                task=str(body.get("task", "")),
-                status=str(body.get("status", "active")),
-                metadata=body.get("metadata") if isinstance(body.get("metadata"), dict) else None,
-                previous_id=str(body.get("previous_id") or "").strip(),
-            )
+            try:
+                agent = self.server.db.register_agent(
+                    agent_id=agent_id,
+                    client_type=str(body.get("client_type", "unknown")),
+                    hostname=str(body.get("hostname", "")),
+                    repo=str(body.get("repo", "")),
+                    task=str(body.get("task", "")),
+                    status=str(body.get("status", "active")),
+                    metadata=body.get("metadata") if isinstance(body.get("metadata"), dict) else None,
+                    previous_id=str(body.get("previous_id") or "").strip(),
+                )
+            except ValueError as exc:
+                self._send_refusal(exc)
+                return
             self._send_json(HTTPStatus.OK, {"agent": agent})
             return
 

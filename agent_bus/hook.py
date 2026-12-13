@@ -125,6 +125,7 @@ def run_hook(
             cwd=cwd,
             status=status,
             include_wake_notes=not in_wake,
+            include_missed=True,
         )
     except AgentBusError:
         return {}

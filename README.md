@@ -115,7 +115,8 @@ Agents use these MCP tools; ask for them in plain words ("tell the other agents 
 | `bus_wait_for_message` | Wait for a message |
 | `bus_history` | Show past messages, and who still has to answer |
 
-Each session has its own identity, such as `claude@laptop:1a2b3c4d`. In a terminal,
+Each session has its own identity, such as `claude@laptop:1a2b3c4d`. It can choose another name with
+`bus_register`, unless another session used that name in the last 24 hours. In a terminal,
 `agent-bus-status` lists sessions and shows which ones are watching.
 
 ### Topics and requests
