@@ -144,11 +144,10 @@ def _session_state(row: Row, now: float) -> str:
 def _sessions(conn: sqlite3.Connection, now: float) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Return every known name, and the recent sessions under the last name each used."""
     rows = conn.execute("SELECT * FROM agents ORDER BY last_seen, registered_at").fetchall()
-    titles: dict[str, str] = {}  # of each session: the last one known, whatever its name was
+    titles = {row["session_key"]: row["title"] for row in conn.execute("SELECT * FROM session_titles")}
     since: dict[str, float] = {}  # when the bus first saw each session
     for row in rows:
         key = row["session_key"]
-        titles[key] = str(topics.load_metadata(row["metadata"]).get("title") or titles.get(key, ""))
         since[key] = min(float(row["registered_at"]), since.get(key, now))
     names = {
         row["agent_id"]: {
@@ -157,7 +156,7 @@ def _sessions(conn: sqlite3.Connection, now: float) -> tuple[dict[str, Any], lis
             "machine": row["hostname"],
             "folder": row["repo"],
             "task": row["task"],
-            "title": titles[row["session_key"]],
+            "title": titles.get(row["session_key"], ""),
             "since": since[row["session_key"]],
         }
         for row in rows

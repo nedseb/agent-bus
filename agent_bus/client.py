@@ -38,6 +38,11 @@ def _refusal(detail: str) -> AgentBusError | None:
     return AgentBusError(str(data["error"]))
 
 
+def _title_header(title: str | None) -> dict[str, str]:
+    """Send a title in a header, because servers and proxies write addresses in their logs."""
+    return {} if title is None else {TITLE_HEADER: urllib.parse.quote(title)}
+
+
 class AgentBusClient:
     """HTTP client talking to the central agent-bus server with Bearer auth."""
 
@@ -240,9 +245,7 @@ class AgentBusClient:
         }
         if consume_meta is not None:
             params["consume_meta"] = "1" if consume_meta else "0"
-        # In a header: servers and proxies write addresses in their logs
-        headers = None if title is None else {TITLE_HEADER: urllib.parse.quote(title)}
-        return self._request("GET", "/api/inbox", params=params, headers=headers)
+        return self._request("GET", "/api/inbox", params=params, headers=_title_header(title))
 
     def fetch_inbox_with_notes(
         self,
@@ -313,6 +316,7 @@ class AgentBusClient:
         hostname: str = "",
         repo: str = "",
         metadata: dict[str, Any] | None = None,
+        title: str | None = None,
     ) -> dict[str, Any]:
         return self._request(
             "POST",
@@ -325,6 +329,7 @@ class AgentBusClient:
                 "repo": repo,
                 "metadata": metadata or {},
             },
+            headers=_title_header(title),
         )
 
     def fetch_wake_pending(

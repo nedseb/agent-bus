@@ -10,6 +10,7 @@ import json
 import os
 import re
 import sqlite3
+import stat
 import unicodedata
 from collections.abc import Callable
 from pathlib import Path
@@ -50,9 +51,11 @@ def _home(variable: str, default: str) -> Path:
 
 def _open(path: Path) -> BinaryIO:
     """Open a regular file: opening a pipe, for example, could wait forever."""
-    if not path.is_file():
-        raise FileNotFoundError(path)
-    return path.open("rb")
+    descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+    if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+        os.close(descriptor)
+        raise OSError(f"not a regular file: {path}")
+    return os.fdopen(descriptor, "rb")
 
 
 def _last_entries(path: Path, marker: str) -> list[dict[str, Any]]:

@@ -33,8 +33,10 @@ Each read is bounded in size and time, read-only, and any error means "no title"
 on one line. On the files of one real machine, the slowest read took 18 ms.
 
 A title that cannot be read is not sent, and the bus keeps the one it knows: a client that is writing must not make the
-name change. `share_titles: false` in `config.json` says explicitly to forget, under every name of the session. A title
-also goes away when another session takes the name. The list of agents that other agents read leaves titles out, to keep it short and neutral. It is not a
+name change. `share_titles: false` in `config.json` says explicitly to forget.
+
+The bus keeps a title with the session and not with its name, in a table of its own: a session can change its name, and
+another session can take over a name that is no longer used. The list of agents that other agents read leaves titles out, to keep it short and neutral. It is not a
 protection: whoever has the shared token can create a link to the page. A separate token for the user would be another
 change.
 

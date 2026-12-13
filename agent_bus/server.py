@@ -60,6 +60,11 @@ class AgentBusHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(response.body)
 
+    def _title(self) -> str | None:
+        """Return the title that the hook of a session sent, or None."""
+        title = self.headers.get(TITLE_HEADER)
+        return None if title is None else unquote(title)
+
     def _is_agent(self, identities: dict[str, Any]) -> bool:
         """Refuse a request made under the name reserved for the user."""
         metadata = identities.get("metadata")
@@ -171,8 +176,6 @@ class AgentBusHandler(BaseHTTPRequestHandler):
                 meta_update["session_id"] = session_id
             if cwd:
                 meta_update["cwd"] = cwd
-            if (title := self.headers.get(TITLE_HEADER)) is not None:
-                meta_update["title"] = unquote(title)
             if qs.get("watching", ["0"])[0] in ("1", "true", "yes"):
                 meta_update["watching_at"] = time.time()
             touch = qs.get("touch", ["1"])[0] not in ("0", "false", "no")
@@ -185,6 +188,7 @@ class AgentBusHandler(BaseHTTPRequestHandler):
                     repo,
                     metadata_update=meta_update or None,
                     status=status,
+                    title=self._title(),
                 )
             messages = self.server.db.fetch_inbox(agent_id, mark_read=mark_read, limit=limit)
             consume_meta = (
@@ -308,6 +312,7 @@ class AgentBusHandler(BaseHTTPRequestHandler):
                 repo=str(body.get("repo", "")),
                 metadata_update=meta,
                 status=status,
+                title=self._title(),
             )
             self._send_json(HTTPStatus.OK, {"agent_id": agent_id, "status": status})
             return

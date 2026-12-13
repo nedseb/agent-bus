@@ -167,8 +167,6 @@ def run_hook(
                 meta["session_id"] = session_id
             if cwd:
                 meta["cwd"] = cwd
-            if title is not None:
-                meta["title"] = title
             bus.set_status(
                 agent_id=agent_id,
                 status="idle" if event_name in ("Stop", "agentStop") else "busy",
@@ -176,6 +174,7 @@ def run_hook(
                 hostname=hostname,
                 repo=repo,
                 metadata=meta,
+                title=title,
             )
         except AgentBusError:
             pass

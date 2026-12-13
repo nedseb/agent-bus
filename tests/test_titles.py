@@ -167,6 +167,15 @@ class ReadTitleTest(TitleFiles):
         thread.join(2)
         self.assertEqual(results, ["", "", ""])
 
+    def test_a_file_replaced_by_a_pipe_never_blocks(self) -> None:
+        os.mkfifo(self.transcript)
+        results: list[str] = []
+        with mock.patch.object(Path, "is_file", return_value=True):
+            thread = threading.Thread(target=lambda: results.append(self.claude()), daemon=True)
+            thread.start()
+            thread.join(2)
+        self.assertEqual(results, [""])
+
     def test_a_locked_database_is_no_title(self) -> None:
         file = self.database(".local/share/opencode/opencode.db", "session_v2", "id", ("ses_1", "Parser"))
         conn = sqlite3.connect(file, isolation_level=None)
@@ -228,7 +237,7 @@ class SendTitleTest(TitleFiles):
                 self.config.write_text(json.dumps({**config, "share_titles": False}))
                 self.hook(event)
                 self.assertEqual(self.known(), "")
-                self.assertNotIn("Private", str(self.execute("SELECT * FROM agents")))
+                self.assertNotIn("Private", str(self.execute("SELECT * FROM session_titles")))
 
     def test_the_title_is_forgotten_under_every_name_of_the_session(self) -> None:
         self.title("Private")
@@ -262,6 +271,32 @@ class SendTitleTest(TitleFiles):
         self.db.register_agent(self.agent, "codex", "h", previous_id="codex@h:new")
         self.assertEqual(self.known(), "First")
 
+    def test_a_name_taken_over_by_a_session_still_without_identifier(self) -> None:
+        self.title("First")
+        self.hook()
+        self.execute("UPDATE agents SET last_seen = 0, registered_at = 1, task = 'old task'")
+        for previous in ("codex@h", "codex@h:unseen"):
+            with self.subTest(previous=previous):
+                if previous == "codex@h":
+                    self.db.touch_agent(previous, "codex")
+                self.db.register_agent(self.agent, "codex", "h", previous_id=previous)
+                agent = self.state(self.sign_in())["agents"][self.agent]
+                self.assertEqual((agent["session"], agent["title"], agent["task"]), (self.agent, "", ""))
+                self.assertGreater(agent["since"], 1)
+                self.execute("DELETE FROM agents")
+                self.hook()
+                self.execute("UPDATE agents SET last_seen = 0, registered_at = 1, task = 'old task'")
+
+    def test_a_session_keeps_its_title_when_another_takes_its_old_name(self) -> None:
+        self.title("First")
+        self.hook()
+        old = self.agent
+        self.db.register_agent("codex@h:new", "codex", "h", previous_id=old)
+        self.execute("UPDATE agents SET last_seen = 0")
+        self.session("codex@h:b", OTHER)
+        self.db.register_agent(old, "codex", "h", previous_id="codex@h:b")
+        self.assertEqual((self.known("codex@h:new"), self.known(old)), ("First", ""))
+
     def test_an_old_name_does_not_bring_an_old_title_back(self) -> None:
         self.title("Old")
         self.hook()
@@ -284,9 +319,9 @@ class SendTitleTest(TitleFiles):
         self.assertNotIn("Priv", self.log.getvalue())
 
     def test_the_server_shortens_a_title_too(self) -> None:
-        self.db.touch_agent(self.agent, "codex", metadata_update={"session_id": SID, "title": "a\nb" * 500})
+        self.db.touch_agent(self.agent, "codex", title="a\nb" * 500)
         self.assertEqual(len(self.known()), MAX_TITLE)
-        self.db.touch_agent(self.agent, "codex", metadata_update={"session_id": SID, "title": "c\nd"})
+        self.db.touch_agent(self.agent, "codex", title="c\nd")
         self.assertEqual(self.known(), "c d")
 
     def test_agents_do_not_see_titles(self) -> None:
