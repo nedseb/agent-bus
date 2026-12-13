@@ -14,6 +14,7 @@ from typing import Any
 from .client import AgentBusClient, AgentBusError
 from .config import (
     detect_ancestor_scope,
+    folder_name,
     load_config,
     resolve_agent_id,
     save_agent_id,
@@ -166,7 +167,7 @@ def _fmt_ts(ts: float) -> str:
 
 def _detect_repo() -> str:
     try:
-        return Path.cwd().name
+        return folder_name(Path.cwd())
     except OSError:
         return ""
 

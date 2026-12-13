@@ -11,8 +11,22 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+from . import topics
+
 ONLINE_TTL_SECONDS = 900  # 15 minutes
 WATCHING_TTL_SECONDS = 15  # watcher polls every ~2s
+
+
+def _load_metadata(raw: str | None) -> dict[str, Any]:
+    try:
+        meta = json.loads(raw) if raw else {}
+    except json.JSONDecodeError:
+        return {}
+    return meta if isinstance(meta, dict) else {}
+
+
+def _session_id(raw_metadata: str | None) -> str:
+    return str(_load_metadata(raw_metadata).get("session_id") or "")
 
 
 class AgentBusDB:
@@ -55,7 +69,8 @@ class AgentBusDB:
                     status TEXT NOT NULL DEFAULT 'active',
                     metadata TEXT NOT NULL DEFAULT '{}',
                     registered_at REAL NOT NULL,
-                    last_seen REAL NOT NULL
+                    last_seen REAL NOT NULL,
+                    session_key TEXT NOT NULL DEFAULT ''
                 );
 
                 CREATE TABLE IF NOT EXISTS messages (
@@ -66,7 +81,8 @@ class AgentBusDB:
                     body TEXT NOT NULL,
                     reply_to INTEGER,
                     wake INTEGER NOT NULL DEFAULT 0,
-                    created_at REAL NOT NULL
+                    created_at REAL NOT NULL,
+                    topic TEXT NOT NULL DEFAULT ''
                 );
 
                 CREATE INDEX IF NOT EXISTS idx_messages_to_created
@@ -89,6 +105,20 @@ class AgentBusDB:
                     created_at REAL NOT NULL,
                     delivered INTEGER NOT NULL DEFAULT 0
                 );
+
+                CREATE TABLE IF NOT EXISTS topics (
+                    name TEXT PRIMARY KEY,
+                    created_at REAL NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS topic_members (
+                    session_key TEXT NOT NULL,
+                    topic TEXT NOT NULL,
+                    state TEXT NOT NULL,   -- member | left
+                    set_by TEXT NOT NULL,  -- folder | agent | user
+                    updated_at REAL NOT NULL,
+                    PRIMARY KEY (session_key, topic)
+                );
                 """
             )
             # Safe migrations for existing databases
@@ -100,6 +130,18 @@ class AgentBusDB:
                 conn.execute("ALTER TABLE message_reads ADD COLUMN state TEXT NOT NULL DEFAULT 'read'")
             if "expires_at" not in read_cols:
                 conn.execute("ALTER TABLE message_reads ADD COLUMN expires_at REAL")
+            if "topic" not in msg_cols:
+                conn.execute("ALTER TABLE messages ADD COLUMN topic TEXT NOT NULL DEFAULT ''")
+            agent_cols = {row["name"] for row in conn.execute("PRAGMA table_info(agents)").fetchall()}
+            if "session_key" not in agent_cols:
+                conn.execute("ALTER TABLE agents ADD COLUMN session_key TEXT NOT NULL DEFAULT ''")
+            for row in conn.execute("SELECT agent_id, metadata FROM agents WHERE session_key = ''").fetchall():
+                conn.execute(
+                    "UPDATE agents SET session_key = ? WHERE agent_id = ?",
+                    (_session_id(row["metadata"]) or row["agent_id"], row["agent_id"]),
+                )
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_agents_session_key ON agents(session_key)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_messages_topic ON messages(topic, created_at)")
 
     def register_agent(
         self,
@@ -110,10 +152,20 @@ class AgentBusDB:
         task: str = "",
         status: str = "active",
         metadata: dict[str, Any] | None = None,
+        previous_id: str = "",
     ) -> dict[str, Any]:
+        """Register or update an agent. `previous_id` is the name this session used until now."""
         now = time.time()
-        meta_json = json.dumps(metadata or {}, ensure_ascii=False)
         with self._lock, self._connect() as conn:
+            before = conn.execute("SELECT * FROM agents WHERE agent_id = ?", (agent_id,)).fetchone()
+            previous = None
+            if previous_id and previous_id != agent_id:
+                previous = conn.execute("SELECT * FROM agents WHERE agent_id = ?", (previous_id,)).fetchone()
+            previous_session = _session_id(previous["metadata"]) if previous else ""
+            if previous_session:
+                known = metadata or (_load_metadata(before["metadata"]) if before else {})
+                metadata = {**known, "session_id": previous_session}
+            meta_json = json.dumps(metadata or {}, ensure_ascii=False)
             conn.execute(
                 """
                 INSERT INTO agents (
@@ -131,8 +183,34 @@ class AgentBusDB:
                 """,
                 (agent_id, client_type, hostname, repo, task, status, meta_json, now, now),
             )
+            if previous_session:
+                # Same session under a new name: what this name had before belongs to another session
+                conn.execute("UPDATE agents SET session_key = ? WHERE agent_id = ?", (previous_session, agent_id))
+            else:
+                self._sync_session(conn, agent_id, before, repo if previous is None else "", now)
+                if previous is not None:
+                    key = topics.agent_key(conn, agent_id)
+                    topics.change_key(conn, previous_id, previous["session_key"], key, known_session=False)
+            topics.join_folder(conn, topics.agent_key(conn, agent_id), repo, now)
             row = conn.execute("SELECT * FROM agents WHERE agent_id = ?", (agent_id,)).fetchone()
-        return self._row_to_agent(row, now)
+            agent = self._row_to_agent(row, now)
+            agent["topics"] = topics.member_topics(conn, row["session_key"])
+        return agent
+
+    @staticmethod
+    def _sync_session(
+        conn: sqlite3.Connection, agent_id: str, before: sqlite3.Row | None, repo: str, now: float
+    ) -> None:
+        """Update the session key after a write (`before` is the previous row), then place a new session."""
+        row = conn.execute("SELECT metadata FROM agents WHERE agent_id = ?", (agent_id,)).fetchone()
+        key = _session_id(row["metadata"]) or agent_id
+        if before is None:
+            conn.execute("UPDATE agents SET session_key = ? WHERE agent_id = ?", (key, agent_id))
+        else:
+            known = bool(_session_id(before["metadata"]))
+            topics.change_key(conn, agent_id, before["session_key"], key, known_session=known)
+        if repo:
+            topics.join_folder(conn, key, repo, now)
 
     def touch_agent(
         self,
@@ -146,7 +224,7 @@ class AgentBusDB:
         """Update last_seen (and optionally status/metadata) or auto-register on first contact."""
         now = time.time()
         with self._lock, self._connect() as conn:
-            row = conn.execute("SELECT metadata FROM agents WHERE agent_id = ?", (agent_id,)).fetchone()
+            row = conn.execute("SELECT * FROM agents WHERE agent_id = ?", (agent_id,)).fetchone()
             if row is None:
                 meta_json = json.dumps(metadata_update or {}, ensure_ascii=False)
                 conn.execute(
@@ -170,12 +248,7 @@ class AgentBusDB:
             else:
                 meta_json = row["metadata"] or "{}"
                 if metadata_update:
-                    try:
-                        merged = json.loads(meta_json)
-                        if not isinstance(merged, dict):
-                            merged = {}
-                    except json.JSONDecodeError:
-                        merged = {}
+                    merged = _load_metadata(meta_json)
                     merged.update({k: v for k, v in metadata_update.items() if v not in (None, "")})
                     meta_json = json.dumps(merged, ensure_ascii=False)
                 conn.execute(
@@ -203,15 +276,42 @@ class AgentBusDB:
                         agent_id,
                     ),
                 )
+            self._sync_session(conn, agent_id, row, repo, now)
 
     def list_agents(self, online_only: bool = False) -> list[dict[str, Any]]:
         now = time.time()
         with self._lock, self._connect() as conn:
             rows = conn.execute("SELECT * FROM agents ORDER BY last_seen DESC").fetchall()
-        agents = [self._row_to_agent(r, now) for r in rows]
+            agents = [
+                {**self._row_to_agent(r, now), "topics": topics.member_topics(conn, r["session_key"])} for r in rows
+            ]
         if online_only:
             agents = [a for a in agents if a["online"]]
         return agents
+
+    def list_topics(self) -> list[dict[str, Any]]:
+        with self._lock, self._connect() as conn:
+            return topics.list_topics(conn, time.time())
+
+    def join_topic(self, agent_id: str, topic: str, create: bool = False) -> list[str]:
+        """Follow a topic and return those now followed; raise UnknownTopic unless it exists or `create` is set."""
+        with self._lock, self._connect() as conn:
+            key = topics.agent_key(conn, agent_id)
+            topics.join(conn, key, topic, create, time.time())
+            return topics.member_topics(conn, key)
+
+    def leave_topic(self, agent_id: str, topic: str) -> list[str]:
+        with self._lock, self._connect() as conn:
+            key = topics.agent_key(conn, agent_id)
+            topics.leave(conn, key, topic, time.time())
+            return topics.member_topics(conn, key)
+
+    def set_topic_by_user(self, agent_id: str, topic: str, member: bool | None) -> list[str]:
+        """Place (True) or remove (False) a session for the user; None lets the agent decide again."""
+        with self._lock, self._connect() as conn:
+            key = topics.agent_key(conn, agent_id)
+            topics.set_by_user(conn, key, topic, member, time.time())
+            return topics.member_topics(conn, key)
 
     def check_recipient_warning(self, to_agent: str) -> str:
         """Return a warning if `to_agent` is unknown or stale (and suggest active session IDs)."""
@@ -575,10 +675,7 @@ class AgentBusDB:
 
     @staticmethod
     def _row_to_agent(row: sqlite3.Row, now: float) -> dict[str, Any]:
-        try:
-            meta = json.loads(row["metadata"]) if row["metadata"] else {}
-        except json.JSONDecodeError:
-            meta = {}
+        meta = _load_metadata(row["metadata"])
         age = max(0.0, now - float(row["last_seen"]))
         watching_at = meta.get("watching_at")
         watching = False

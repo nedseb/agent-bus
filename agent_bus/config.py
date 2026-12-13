@@ -130,6 +130,20 @@ def _scope_suffix(scope_key: str | None = None, cwd: str | Path | None = None) -
     return ""
 
 
+def folder_name(cwd: str | Path) -> str:
+    """Return the name of a working directory, or of the main repository for a git worktree."""
+    path = Path(cwd)
+    try:
+        content = (path / ".git").read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError):  # a repository (.git is a directory) or a plain folder
+        return path.name
+    if content.startswith("gitdir:"):
+        gitdir = Path(os.path.normpath(path / content.removeprefix("gitdir:").strip()))
+        if gitdir.parent.name == "worktrees" and gitdir.parent.parent.name == ".git":
+            return gitdir.parent.parent.parent.name
+    return path.name
+
+
 def _state_file(
     client_type: str,
     config_dir: str | Path | None = None,

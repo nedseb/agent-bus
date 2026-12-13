@@ -12,11 +12,10 @@ import json
 import os
 import sys
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 
 from .client import AgentBusClient, AgentBusError
-from .config import load_config, resolve_agent_id, short_hostname
+from .config import folder_name, load_config, resolve_agent_id, short_hostname
 from .wake_daemon import queued_message_ids
 
 
@@ -71,7 +70,7 @@ def run_hook(
     cfg = load_config(config_path)
 
     cwd = str(payload.get("cwd") or "")
-    repo = Path(cwd).name if cwd else ""
+    repo = folder_name(cwd) if cwd else ""
     hostname = short_hostname()
     session_id = str(payload.get("session_id") or payload.get("conversationId") or "").strip()
     agent_id = resolve_agent_id(
