@@ -15,7 +15,7 @@ import sys
 from typing import Any
 
 from .client import AgentBusClient, AgentBusError
-from .config import folder_name, load_config, resolve_agent_id, short_hostname
+from .config import folder_name, load_config, resolve_agent_id, resolve_copilot_client, short_hostname
 from .format import approval_hint, format_time, message_lines, missed_line
 from .wake_daemon import queued_message_ids
 
@@ -112,7 +112,7 @@ def format_injected_notice(
 
 def detect_client_type(payload: dict[str, Any], explicit: str | None) -> str:
     if explicit:
-        return explicit
+        return resolve_copilot_client(explicit)
     if "conversationId" in payload or "hookEventName" in payload:
         return "antigravity"
     if "session_id" in payload or "hook_event_name" in payload:
@@ -156,7 +156,7 @@ def run_hook(
     # mark the session as busy without reading or marking messages read; sessionStart and postToolUse
     # deliver messages via additionalContext.
     if event_name in ("Stop", "agentStop") or (
-        resolved_client == "copilot-cli" and event_name == "userPromptSubmitted"
+        resolved_client in ("copilot-cli", "copilot-vscode") and event_name == "userPromptSubmitted"
     ):
         try:
             meta: dict[str, Any] = {}
@@ -178,7 +178,11 @@ def run_hook(
 
     status = "busy" if event_name in ("UserPromptSubmit", "PostToolUse", "PreInvocation", "postToolUse") else ""
     in_wake = os.environ.get("AGENT_BUS_IN_WAKE") == "1"
-    is_copilot_budgeted = resolved_client == "copilot-cli" and event_name in ("sessionStart", "postToolUse", "")
+    is_copilot_budgeted = resolved_client in ("copilot-cli", "copilot-vscode") and event_name in (
+        "sessionStart",
+        "postToolUse",
+        "",
+    )
     try:
         if resolved_client == "codex" and event_name == "UserPromptSubmit":
             queued = queued_message_ids(agent_id, str(payload.get("prompt") or ""))
@@ -243,11 +247,11 @@ def run_hook(
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="agent-bus inbox hook for Antigravity / Claude Code / Codex / Copilot CLI."
+        description="agent-bus inbox hook for Antigravity / Claude Code / Codex / Copilot (CLI and VS Code)."
     )
     parser.add_argument(
         "--client",
-        choices=["antigravity", "claude", "codex", "copilot-cli"],
+        choices=["antigravity", "claude", "codex", "copilot-cli", "copilot-vscode"],
         default=None,
         help="Explicit host agent type (auto-detected from stdin if omitted).",
     )

@@ -135,6 +135,10 @@ class InstallTest(unittest.TestCase):
         self.assertFalse((self.home / "other").exists())
 
     def test_install_configures_copilot_cli_and_preserves_existing_mcp(self) -> None:
+        stubs = Path(self.env["PATH"].split(":")[0])
+        fake_cli = stubs / "copilot"
+        fake_cli.write_text("#!/bin/sh\nexit 0\n")
+        fake_cli.chmod(0o755)
         copilot_dir = self.home / "custom-copilot-home"
         copilot_dir.mkdir()
         mcp_path = copilot_dir / "mcp-config.json"
@@ -142,6 +146,7 @@ class InstallTest(unittest.TestCase):
 
         res = self.install("--port", "1", COPILOT_HOME=str(copilot_dir))
         self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("copilot-cli", res.stdout)
         self.assertFalse((self.home / ".copilot").exists())
 
         mcp = json.loads(mcp_path.read_text())
@@ -157,6 +162,36 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(hooks["hooks"]["postToolUse"][0]["matcher"], ".*")
         self.assertEqual(hooks["hooks"]["agentStop"][0]["timeoutSec"], 5)
         self.assertIn("--client copilot-cli", hooks["hooks"]["agentStop"][0]["bash"])
+
+    def test_install_configures_copilot_vscode_via_unified_copilot_home(self) -> None:
+        # Remove .claude and put a VS Code copilot-shim in stubs/ (masking any system /usr/bin/copilot)
+        (self.home / ".claude").rmdir()
+        stubs = Path(self.env["PATH"].split(":")[0])
+        shim_dir = stubs / "copilot-shim"
+        shim_dir.mkdir()
+        shim_bin = shim_dir / "copilot"
+        shim_bin.write_text("#!/bin/sh\nexit 0\n")
+        shim_bin.chmod(0o755)
+        (stubs / "copilot").symlink_to(shim_bin)
+
+        vscode_dir = self.home / "custom-vscode-user"
+        vscode_dir.mkdir()
+        copilot_dir = self.home / "unified-copilot-home"
+
+        # First install + second install (update after COPILOT_HOME already exists):
+        # both MUST select copilot-vscode (never copilot-cli) and never enable agent-bus-wake.
+        for args in (("--port", "1"), ()):
+            res = self.install(*args, VSCODE_USER_DIR=str(vscode_dir), COPILOT_HOME=str(copilot_dir))
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn("Configured: copilot-vscode", res.stdout)
+            self.assertNotIn("copilot-cli", res.stdout)
+            self.assertFalse((self.home / ".config/systemd/user/agent-bus-wake.service").exists())
+
+        self.assertTrue((copilot_dir / "mcp-config.json").is_file())
+        self.assertTrue((copilot_dir / "hooks/agent-bus.json").is_file())
+        self.assertFalse((vscode_dir / "mcp.json").exists())
+        self.assertFalse((vscode_dir / "agent-bus-hooks.json").exists())
+        self.assertFalse((vscode_dir / "settings.json").exists())
 
 
 if __name__ == "__main__":

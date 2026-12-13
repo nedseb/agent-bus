@@ -1,6 +1,12 @@
 // What the page decides, without touching the document: tested by tests/web/logic.test.mjs.
 
-const CLIENTS = { claude: "Claude", codex: "Codex", antigravity: "Antigravity", "copilot-cli": "Copilot" };
+const CLIENTS = {
+  claude: "Claude",
+  codex: "Codex",
+  antigravity: "Antigravity",
+  "copilot-cli": "Copilot",
+  "copilot-vscode": "Copilot (VS Code)",
+};
 const MAX_LINES = 6;
 const MAX_CHARS = 600;
 

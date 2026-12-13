@@ -109,7 +109,7 @@ function person(id) {
   if (id === "all") return h("span", { class: "everyone" }, t("everyone"));
   if (isGroup(id)) return h("span", { class: "everyone" }, t("everyoneIn", { topic: id.slice(1) }));
   const client = clientOf(id);
-  const known = ["claude", "codex", "antigravity", "copilot-cli"].includes(client);
+  const known = ["claude", "codex", "antigravity", "copilot-cli", "copilot-vscode"].includes(client);
   return h("span", { class: known ? client : undefined, title: id }, nameOf(id));
 }
 

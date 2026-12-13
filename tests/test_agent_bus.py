@@ -1050,6 +1050,114 @@ class TestAgentBus(unittest.TestCase):
             {},
         )
 
+    def test_copilot_vscode_auto_detects_under_copilot_runtime_and_not_wakeable(self) -> None:
+        from unittest import mock
+
+        from agent_bus import config as bus_config
+        from agent_bus.topics import WAKEABLE_CLIENTS
+
+        self.assertNotIn("copilot-vscode", WAKEABLE_CLIENTS)
+
+        # 1. Ancestor walker: copilot-runtime -> True; real CLI (MainThread under claude/code) -> False.
+        tree_vscode = {100: (50, "python3", "1"), 50: (10, "copilot-runtime", "1"), 10: (1, "code", "1")}
+        with (
+            mock.patch.object(bus_config.os, "getpid", return_value=100),
+            mock.patch.object(bus_config, "_proc_parent_and_comm", side_effect=lambda p: tree_vscode[p]),
+        ):
+            self.assertTrue(bus_config.is_launched_by_vscode())
+
+        tree_cli_under_vscode = {
+            200: (150, "python3", "1"),
+            150: (100, "MainThread", "1"),
+            100: (50, "claude", "1"),
+            50: (1, "code", "1"),
+        }
+        with (
+            mock.patch.object(bus_config.os, "getpid", return_value=200),
+            mock.patch.object(bus_config, "_proc_parent_and_comm", side_effect=lambda p: tree_cli_under_vscode[p]),
+        ):
+            self.assertFalse(bus_config.is_launched_by_vscode())
+
+        # 2. Under copilot-runtime, both hooks and MCP launched with --client copilot-cli
+        #    automatically switch to copilot-vscode and share one identity.
+        sid = "vsc11111-0000-0000-0000-000000000000"
+        cid = session_agent_id("copilot-vscode", sid)
+        cli_id = session_agent_id("copilot-cli", sid)
+        client = AgentBusClient(config_path=str(self.cfg_path))
+        client.send_message(from_agent="claude@test", to_agent=cid, body="Ping from Claude", wake=True)
+
+        with mock.patch("agent_bus.config.is_launched_by_vscode", return_value=True):
+            # userPromptSubmitted marks busy without consuming unread messages
+            prompt_res = run_hook(
+                {"sessionId": sid, "hookEventName": "userPromptSubmitted", "cwd": str(self.base)},
+                client_type="copilot-cli",
+                config_path=str(self.cfg_path),
+                scope_key="pid_rt_1",
+            )
+            self.assertEqual(prompt_res, {})
+            agents = {a["agent_id"]: a for a in client.list_agents()}
+            self.assertIn(cid, agents)
+            self.assertNotIn(cli_id, agents)
+            self.assertEqual(agents[cid]["status"], "busy")
+
+            # postToolUse delivers unread messages via additionalContext
+            tool_res = run_hook(
+                {"sessionId": sid, "hookEventName": "postToolUse", "cwd": str(self.base)},
+                client_type="copilot-cli",
+                config_path=str(self.cfg_path),
+                scope_key="pid_rt_1",
+            )
+            self.assertIn("Ping from Claude", tool_res["additionalContext"])
+
+            # agentStop marks idle without consuming messages
+            stop_res = run_hook(
+                {"sessionId": sid, "hookEventName": "agentStop", "cwd": str(self.base)},
+                client_type="copilot-cli",
+                config_path=str(self.cfg_path),
+                scope_key="pid_rt_1",
+            )
+            self.assertEqual(stop_res, {})
+            agents = {a["agent_id"]: a for a in client.list_agents()}
+            self.assertEqual(agents[cid]["status"], "idle")
+
+            # MCP server launched with --client copilot-cli also switches to copilot-vscode
+            mcp = MCPBusServer(client_type="copilot-cli", config_path=str(self.cfg_path), scope_key="pid_rt_1")
+            self.assertEqual(mcp.client_type, "copilot-vscode")
+            listed = mcp.handle_request(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "tools/call",
+                    "params": {"name": "bus_list_agents", "arguments": {}},
+                }
+            )
+            assert listed is not None
+            self.assertIn(f"Your ID: `{cid}`", listed["result"]["content"][0]["text"])
+
+    def test_watch_refuses_copilot_vscode_without_consuming_messages(self) -> None:
+        sid = "vscw9999-0000-0000-0000-000000000000"
+        cid = session_agent_id("copilot-vscode", sid)
+        client = AgentBusClient(config_path=str(self.cfg_path))
+        client.send_message(from_agent="antigravity@test", to_agent=cid, body="Keep unread for VS Code")
+
+        script = Path(__file__).resolve().parent.parent / "bin" / "agent-bus-watch"
+        proc = subprocess.run(
+            [sys.executable, str(script), "--agent-id", cid, "--timeout", "1", "--config", str(self.cfg_path)],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("not useful with Copilot (VS Code)", proc.stderr)
+        self.assertNotIn("agent-bus-wake", proc.stderr)
+
+        res = run_hook(
+            {"sessionId": sid, "hookEventName": "postToolUse", "cwd": str(self.base)},
+            client_type="copilot-vscode",
+            config_path=str(self.cfg_path),
+        )
+        self.assertIn("Keep unread for VS Code", res["additionalContext"])
+
     @unittest.skipUnless(Path("/proc/self/fd").is_dir(), "requires /proc")
     def test_requests_do_not_leak_database_connections(self) -> None:
         def open_db_files() -> int:
