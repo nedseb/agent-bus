@@ -182,6 +182,14 @@ def change_key(conn: sqlite3.Connection, agent_id: str, old: str, new: str, know
         ("messages", "to_key", "to_agent"),
     ):
         conn.execute(f"UPDATE {table} SET {key} = :new WHERE {key} = :old AND (:all OR {name} = :agent)", params)
+    # Its replies to what follows the session do too, even when sent under the plain name of the client
+    conn.execute(
+        """
+        UPDATE messages SET from_key = :new
+        WHERE from_key = :old AND reply_to IN (SELECT id FROM messages WHERE to_agent = :agent AND to_key = :new)
+        """,
+        params,
+    )
     # Group messages that another name of the old session has read stay with it
     conn.execute(
         """

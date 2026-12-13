@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from . import topics
-from .requests import EXPECTS, message_status
+from .requests import EXPECTS, author_key, message_status
 from .topics import is_watching, load_metadata
 
 ONLINE_TTL_SECONDS = 900  # 15 minutes
@@ -514,7 +514,7 @@ class AgentBusDB:
                     filed_under,
                     expects_reply,
                     int(awaiting_user),
-                    sender_key,
+                    author_key(conn, from_agent, sender_key, reply_to),
                     "" if is_group else topics.agent_key(conn, target),
                 ),
             )

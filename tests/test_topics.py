@@ -489,6 +489,37 @@ class RequestStatusTest(TopicTestCase):
         self.send("codex@h", "a", reply_to=q)
         self.assertEqual(self.state(q), "unread")
 
+    def test_answer_is_decided_when_the_reply_is_sent(self) -> None:
+        self.session("codex@h:b", "s-codex")
+        self.session("codex@h")
+        answered = self.send("a", "codex@h:b", expects_reply="one")
+        self.send("codex@h", "a", reply_to=answered)
+        self.session("codex@h", repo="r510")
+        unanswered = self.send("a", "codex@h:b", expects_reply="one")
+        self.send("codex@h", "a", reply_to=unanswered)
+        # The client name, then both sessions, move to other folders
+        for name, sid, repo in (("codex@h", "", "steamicc"), ("codex@h", "", "r510"), ("codex@h:b", "s-codex", "r510")):
+            self.session(name, sid, repo=repo)
+            self.assertEqual((self.state(answered), self.state(unanswered)), ("answered", "unread"))
+        # Another session takes the client name and makes itself known
+        self.session("codex@h", "s-other")
+        self.assertEqual((self.state(answered), self.state(unanswered)), ("answered", "unread"))
+
+    def test_answer_follows_its_session_when_the_identifier_changes(self) -> None:
+        self.session("codex@h:b", "s-codex")
+        self.session("codex@h")
+        q = self.send("a", "codex@h:b", expects_reply="one")
+        self.send("codex@h", "a", reply_to=q)
+        self.session("codex@h:b", "s-codex-2")
+        self.assertEqual(self.state(q), "answered")
+
+    def test_client_name_does_not_answer_for_an_unidentified_session(self) -> None:
+        self.db.touch_agent("reviewer", "codex", "h", "steamicc")
+        self.session("codex@h")
+        q = self.send("a", "reviewer", expects_reply="one")
+        self.send("codex@h", "a", reply_to=q)
+        self.assertEqual(self.state(q), "unread")
+
     def test_nobody_agrees_in_place_of_a_group_member(self) -> None:
         self.session("codex@h:b", "s-codex")
         self.db.join_topic("codex@h:b", "cours")
