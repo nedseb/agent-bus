@@ -233,15 +233,6 @@ def play(bus: Bus, movie: Movie) -> None:
     movie.pause(5.0)
 
 
-def add_play_button(picture: Path) -> None:
-    image = Image.open(picture).convert("RGB")
-    draw = ImageDraw.Draw(image)
-    x, y = WIDTH // 2, PANE_TOP + PANE_HEIGHT - 60
-    draw.ellipse((x - 44, y - 44, x + 44, y + 44), fill=TEXT)
-    draw.polygon([(x - 14, y - 22), (x - 14, y + 22), (x + 24, y)], fill=BACKGROUND)
-    image.save(picture, optimize=True)
-
-
 def main() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         video = Path(tmp) / "demo.mkv"
@@ -251,12 +242,9 @@ def main() -> None:
         finally:
             bus.close()
             movie.close()
-        base = ["ffmpeg", "-y", "-loglevel", "error"]
-        vp9 = ["-c:v", "libvpx-vp9", "-crf", "24", "-b:v", "0", "-pix_fmt", "yuv420p", "-g", "50", "-row-mt", "1"]
-        subprocess.run([*base, "-i", str(video), *vp9, str(OUT / "demo.webm")], check=True)
-        # Still picture for the README: the last frame, where the whole exchange is visible.
-        subprocess.run([*base, "-sseof", "-1", "-i", str(video), "-frames:v", "1", str(OUT / "demo.png")], check=True)
-    add_play_button(OUT / "demo.png")
+        palette = "split[a][b];[a]palettegen=max_colors=64:stats_mode=diff[p];[b][p]paletteuse=dither=none"
+        base = ["ffmpeg", "-y", "-loglevel", "error", "-i", str(video)]
+        subprocess.run([*base, "-filter_complex", palette, str(OUT / "demo.gif")], check=True)
 
 
 if __name__ == "__main__":
