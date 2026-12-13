@@ -130,7 +130,7 @@ const agentFacts = (id) => {
 // Decisions of the user
 
 /** Say where the user answers, and offer to hide what is settled. `body` says what to hide. */
-function decisionBox(id, body) {
+function decisionBox(id, body, gone = false) {
   const hide = async (event) => {
     event.target.disabled = true;
     try {
@@ -146,7 +146,8 @@ function decisionBox(id, body) {
     { class: "box" },
     h("p", {}, t("approvalTitle")),
     h("p", {}, t("approvalWhere")),
-    h("div", {}, h("strong", {}, clientName(clientOf(id))), facts(...agentFacts(id))),
+    // What is known under this name now describes another session
+    h("div", {}, gone ? facts([t("identifier"), id]) : [h("strong", {}, clientName(clientOf(id))), facts(...agentFacts(id))]),
     h("button", { type: "button", title: t("hideHelp"), onclick: hide }, t("hide")),
   );
 }
@@ -160,11 +161,11 @@ function waitElement(wait) {
       h(
         "div",
         { class: "head" },
-        person(wait.agent),
+        wait.gone ? h("span", {}, wait.agent) : person(wait.agent),
         h("time", { datetime: date.toISOString(), title: formats.full.format(date) }, formats.short.format(date)),
       ),
       h("p", { class: "subject" }, withLinks(wait.question)),
-      decisionBox(wait.agent, { wait: wait.id }),
+      decisionBox(wait.agent, { wait: wait.id }, wait.gone),
     ),
   );
 }
@@ -618,7 +619,7 @@ function notifyApprovals() {
   decisions.forEach((decision) => awaited.add(decision.key));
   if (!wantsNotifications() || (document.visibilityState === "visible" && document.hasFocus())) return;
   for (const decision of found) {
-    notify(t("notifyTitle", { name: nameOf(decision.agent) }), `approval-${decision.key}`, () => {
+    notify(t("notifyTitle", { name: decision.gone ? decision.agent : nameOf(decision.agent) }), `approval-${decision.key}`, () => {
       target = decision.target;
       if (view.kind === "waiting") render();
       else location.hash = "#waiting";

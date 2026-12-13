@@ -9,6 +9,8 @@ from . import user_waits
 
 # What a reply does, from its `awaiting_user`. After the user wrote to the agent, the request waits for the agent again.
 _REPLY = {0: "answered", user_waits.WAITS: "needs_user", user_waits.WAITED: ""}
+RECENT_SECONDS = user_waits.RECENT_SECONDS  # a waiting request without activity for longer is shown apart
+Request = tuple[sqlite3.Row, dict[str, Any]]  # a message and its status
 EXPECTS = ("", "one", "everyone")  # nobody has to reply, one reply is enough, every recipient must reply
 
 
@@ -123,23 +125,31 @@ def message_status(conn: sqlite3.Connection, message: sqlite3.Row) -> dict[str, 
     return {"state": state, "read": read, "total": total, "answered": answered, "recipients": recipients}
 
 
-def sessions_awaiting_user(conn: sqlite3.Connection, now: float) -> set[str]:
-    """Return the keys of the sessions whose last answer to an open request is that they wait for their user."""
-    requests = conn.execute(
+def is_waiting(status: dict[str, Any]) -> bool:
+    return status["state"] not in ("answered", "closed")
+
+
+def recent_requests(conn: sqlite3.Connection, now: float) -> list[Request]:
+    """Waiting requests with some activity in the last day."""
+    rows = conn.execute(
         """
-        SELECT * FROM messages WHERE expects_reply != '' AND id IN (
-            SELECT reply_to FROM messages WHERE awaiting_user = ? AND created_at >= ?
-        )
+        SELECT * FROM messages WHERE expects_reply != '' AND closed_at IS NULL AND (
+            created_at >= :since OR id IN (SELECT reply_to FROM messages WHERE created_at >= :since AND reply_to > 0)
+        ) ORDER BY id
         """,
-        (user_waits.WAITS, now - user_waits.RECENT_SECONDS),
+        {"since": now - RECENT_SECONDS},
     ).fetchall()
-    keys = set()
-    for request in requests:
-        status = message_status(conn, request)
-        if status["state"] in ("answered", "closed"):
-            continue
-        for recipient in status["recipients"]:
-            if recipient["reply"] == "needs_user":
-                reply = conn.execute("SELECT from_key FROM messages WHERE id = ?", (recipient["reply_id"],)).fetchone()
-                keys.add(str(reply["from_key"]))
-    return keys
+    found = ((row, message_status(conn, row)) for row in rows)
+    return [(row, status) for row, status in found if is_waiting(status)]
+
+
+def sessions_awaiting_user(conn: sqlite3.Connection, now: float) -> set[str]:
+    """Return the keys of the sessions whose last answer to a recent request is that they wait for their user."""
+    replies = [
+        recipient["reply_id"]
+        for _, status in recent_requests(conn, now)
+        for recipient in status["recipients"]
+        if recipient["reply"] == "needs_user"
+    ]
+    marks = ",".join("?" * len(replies))
+    return {str(r["from_key"]) for r in conn.execute(f"SELECT from_key FROM messages WHERE id IN ({marks})", replies)}

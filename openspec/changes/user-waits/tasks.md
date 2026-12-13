@@ -10,4 +10,4 @@ Each behavior starts with a test that fails without it.
 - [x] 2.5 State in the list of agents, without the question
 - [x] 3.1 Instructions of the tools: when to report, and when to set `expects_reply`; verify that no text suggests an approval
 - [x] 3.2 Waits in the current page and notifications, in French and English
-- [ ] 4.1 README, review by another agent, trial by the user with Claude Code and Codex, `make ci` and archive
+- [x] 4.1 README, review by another agent, `make ci` and archive; the user tries it after the installation

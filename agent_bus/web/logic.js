@@ -151,13 +151,13 @@ export function firstLines(text) {
 /** Return the decisions that the user must take now, said in a reply or reported alone. `target` is what to show. */
 export function decisionsAwaited({ approvals, waits }) {
   return [
-    ...approvals.map(({ request, reply, agent }) => ({ key: `reply ${reply}`, agent, target: request })),
-    ...waits.filter((wait) => !wait.older).map(({ id, agent }) => ({ key: `wait ${id}`, agent, target: `wait ${id}` })),
+    ...approvals.map(({ request, reply, agent }) => ({ key: `reply ${reply}`, agent, gone: false, session: undefined, target: request })),
+    ...waits.filter((wait) => !wait.older).map(({ id, agent, gone, session }) => ({ key: `wait ${id}`, agent, gone, session, target: `wait ${id}` })),
   ];
 }
 
 /** Count the sessions that wait for the user: one of them can do it in two ways. */
-export const sessionsAwaiting = (decisions, agents) => new Set(decisions.map(({ agent }) => agents[agent]?.session ?? agent)).size;
+export const sessionsAwaiting = (decisions, agents) => new Set(decisions.map(({ agent, session }) => session ?? agents[agent]?.session ?? agent)).size;
 
 /** Return the decisions that were not there before; `known` is null when the page opens. */
 export function newDecisions(known, decisions) {

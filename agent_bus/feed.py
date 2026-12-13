@@ -12,16 +12,14 @@ from collections.abc import Iterable
 from typing import Any
 
 from . import topics, user_waits
-from .requests import message_status
+from .requests import RECENT_SECONDS, Request, is_waiting, message_status, recent_requests
 
 PAGE_SIZE = 200
-RECENT_SECONDS = 86400.0  # a waiting request without activity for longer is shown apart
 LISTED_SECONDS = 30 * 86400.0  # sessions never sign off: those not seen for longer are not listed
 ONLINE_SECONDS = 900.0
 _BASELINE = 0  # row of `user_seen` that says that the first sign-in was handled
 
 Row = sqlite3.Row
-_Request = tuple[Row, dict[str, Any]]  # a message and its status
 
 
 def mark_existing_seen(conn: sqlite3.Connection, now: float) -> None:
@@ -62,27 +60,9 @@ def _message(conn: sqlite3.Connection, row: Row, now: float, status: dict[str, A
     return message
 
 
-def _is_waiting(status: dict[str, Any]) -> bool:
-    return status["state"] not in ("answered", "closed")
-
-
-def _recent_requests(conn: sqlite3.Connection, now: float) -> list[_Request]:
-    """Waiting requests with some activity in the last day."""
-    rows = conn.execute(
-        """
-        SELECT * FROM messages WHERE expects_reply != '' AND closed_at IS NULL AND (
-            created_at >= :since OR id IN (SELECT reply_to FROM messages WHERE created_at >= :since AND reply_to > 0)
-        ) ORDER BY id
-        """,
-        {"since": now - RECENT_SECONDS},
-    ).fetchall()
-    found = ((row, message_status(conn, row)) for row in rows)
-    return [(row, status) for row, status in found if _is_waiting(status)]
-
-
-def _abandoned_requests(conn: sqlite3.Connection, now: float) -> list[_Request]:
+def _abandoned_requests(conn: sqlite3.Connection, now: float) -> list[Request]:
     """The last waiting requests without activity for a day, oldest first."""
-    found: list[_Request] = []
+    found: list[Request] = []
     rows = conn.execute(
         """
         SELECT * FROM messages m WHERE expects_reply != '' AND closed_at IS NULL AND created_at < :since
@@ -93,14 +73,14 @@ def _abandoned_requests(conn: sqlite3.Connection, now: float) -> list[_Request]:
     )
     for row in rows:
         status = message_status(conn, row)
-        if _is_waiting(status):
+        if is_waiting(status):
             found.append((row, status))
             if len(found) == PAGE_SIZE:
                 break
     return found[::-1]
 
 
-def _waiting_view(conn: sqlite3.Connection, recent: list[_Request], now: float) -> list[dict[str, Any]]:
+def _waiting_view(conn: sqlite3.Connection, recent: list[Request], now: float) -> list[dict[str, Any]]:
     requests = recent + _abandoned_requests(conn, now)
     messages = [_message(conn, row, now, status) for row, status in requests]
     for row, _ in requests:
@@ -185,7 +165,7 @@ def state(conn: sqlite3.Connection, view: str, topic: str) -> dict[str, Any]:
             """
         )
     }
-    recent = _recent_requests(conn, now)
+    recent = recent_requests(conn, now)
     agents, sessions = _sessions(conn, now)
     waits = user_waits.shown(conn, now)
     content = (

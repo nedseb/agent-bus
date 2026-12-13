@@ -124,6 +124,8 @@ def shown(conn: sqlite3.Connection, now: float) -> list[dict[str, Any]]:
         {
             "id": row["id"],
             "agent": row["current_name"] or row["agent_id"],
+            "gone": row["current_name"] is None,  # this name may now belong to another session
+            "session": row["session_key"],
             "question": row["question"],
             "created_at": row["created_at"],
             "older": row["created_at"] < now - RECENT_SECONDS,
