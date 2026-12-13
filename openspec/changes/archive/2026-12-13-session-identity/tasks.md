@@ -9,4 +9,4 @@ Each behavior starts with a test that fails without it.
 - [x] 1.5 Hooks of subagents
 - [x] 2.1 Files read by the previous version, and removal of old files
 - [x] 2.2 README
-- [ ] 3.1 Review by another agent, `make ci` and archive
+- [x] 3.1 Review by another agent, `make ci` and archive
