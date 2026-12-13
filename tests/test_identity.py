@@ -135,7 +135,18 @@ class CallerTest(IdentityTestCase):
         assert reply is not None
         self.assertNotIn("does not say which session", json.dumps(reply))
 
-    def test_copilot_in_vscode_follows_the_last_hook(self) -> None:
+    def test_each_chat_of_copilot_in_vscode_has_its_server(self) -> None:
+        with mock.patch.dict(os.environ, {"COPILOT_AGENT_SESSION_ID": A}):
+            server = self.server("copilot-vscode")
+            self.hook("copilot-vscode", A)
+            self.hook("copilot-vscode", B)  # another chat of the same window works at the same time
+            self.assertEqual(self.name_of(server), session_agent_id("copilot-vscode", A))
+            self.call(server, "bus_register", name="reviewer")
+            self.hook("copilot-vscode", B)
+            self.assertEqual(self.name_of(server), "reviewer")
+        self.assertIn(session_agent_id("copilot-vscode", B), self.agents())
+
+    def test_copilot_in_vscode_without_identifier_follows_the_last_hook(self) -> None:
         self.hook("copilot-vscode", A)
         self.hook("copilot-vscode", B)
         self.hook("copilot-vscode", A)

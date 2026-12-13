@@ -32,10 +32,14 @@ _CALL_MARKERS = {
 }
 # Clients that start one tool server for each conversation, and name it in the environment. The programs
 # that they start inherit the variable: it says nothing about another client.
-_ENVIRONMENT_MARKERS = {"claude": "CLAUDE_CODE_SESSION_ID", "copilot-cli": "COPILOT_AGENT_SESSION_ID"}
-# The last conversation that ran a hook is the one that calls tools. It is certain for the clients above.
-# Copilot in VS Code gives no marker: two chats that work at the same time can still be confused.
-_LAST_HOOK_CALLS = (*_ENVIRONMENT_MARKERS, "copilot-vscode")
+_ENVIRONMENT_MARKERS = {
+    "claude": "CLAUDE_CODE_SESSION_ID",
+    "copilot-cli": "COPILOT_AGENT_SESSION_ID",
+    "copilot-vscode": "COPILOT_AGENT_SESSION_ID",
+}
+# One process of these clients has one conversation at a time: the last hook knows it better than the
+# environment, which does not follow /clear. All the chats of VS Code share one process.
+_ONE_AT_A_TIME = ("claude", "copilot-cli")
 
 _MAX_SESSION_ID = 200
 _MAX_LISTED = 200
@@ -170,10 +174,11 @@ def _caller_session(client_type: str, process: _Process, call_meta: object) -> t
                 return session_id, True
     seen = process.sessions()
     from_environment = _valid_session_id(os.environ.get(_ENVIRONMENT_MARKERS.get(client_type, "")))
-    # The environment does not follow /clear, but a folder can be shared by several windows
-    if from_environment and not (seen and process.is_known):
+    # A process that is not found is only known by its folder, which several windows can share
+    last_hook_is_certain = client_type in _ONE_AT_A_TIME and bool(seen) and process.is_known
+    if from_environment and not last_hook_is_certain:
         return from_environment, True
-    if client_type in _LAST_HOOK_CALLS:
+    if client_type in _ENVIRONMENT_MARKERS:  # an older version, which does not set the variable
         return (seen[-1] if seen else ""), True
     if len(seen) > 1:
         return "", False
@@ -229,7 +234,7 @@ class _Process:
             return
         if self.name() != name:
             self.rename(name)
-        last_one_matters = self.client_type in _LAST_HOOK_CALLS
+        last_one_matters = self.client_type in _ENVIRONMENT_MARKERS
         if seen[-1:] == [session_id] or (session_id in seen and not last_one_matters):
             return
         if len(seen) >= _MAX_LISTED:
