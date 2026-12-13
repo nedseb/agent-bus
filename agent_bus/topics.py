@@ -10,6 +10,7 @@ import re
 import sqlite3
 import time
 import unicodedata
+import uuid
 from typing import Any
 
 from .session_state import REACHABLE_SECONDS, SessionState
@@ -152,6 +153,12 @@ def change_key(conn: sqlite3.Connection, agent_id: str, old: str, new: str, know
         # Another session is now using this name: a generic name left by a renamed session, or a session
         # that comes back with what it had. A session that only got a new id has no history yet.
         conn.execute("UPDATE agents SET session_key = ? WHERE agent_id = ?", (new, agent_id))
+        if (
+            known_session
+            and conn.execute("SELECT 1 FROM agents WHERE session_key = ? LIMIT 1", (old,)).fetchone() is None
+        ):
+            # One name for all the conversations of a client: what waits for this name is for the current one
+            conn.execute("UPDATE messages SET to_key = ? WHERE to_key = ? AND to_agent = ?", (new, old, agent_id))
         return
     _copy_members(conn, old, new)
     if known_session:
@@ -198,6 +205,26 @@ def change_key(conn: sqlite3.Connection, agent_id: str, old: str, new: str, know
         # In doubt, each keeps its own: a question that stays costs a click, a lost one hides a blocked session
         conn.execute("UPDATE OR IGNORE user_waits SET session_key = ? WHERE session_key = ?", (new, old))
         conn.execute("DELETE FROM topic_members WHERE session_key = ?", (old,))
+
+
+def retire_key(conn: sqlite3.Connection, name: str) -> None:
+    """Set apart what belongs to a session without identifier, before another session takes its name.
+
+    The name was its key. Nothing can tell this session from another one if it comes back.
+    """
+    params = (f"{name}#{uuid.uuid4().hex}", name)
+    for table, key in (
+        ("agents", "session_key"),
+        ("messages", "from_key"),
+        ("messages", "to_key"),
+        ("message_reads", "session_key"),
+        ("message_recipients", "session_key"),
+        ("topic_members", "session_key"),
+        ("missed_notices", "session_key"),
+        ("session_titles", "session_key"),
+        ("user_waits", "session_key"),
+    ):
+        conn.execute(f"UPDATE {table} SET {key} = ? WHERE {key} = ?", params)
 
 
 def _copy_members(conn: sqlite3.Connection, old: str, new: str) -> None:

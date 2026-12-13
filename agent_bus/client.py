@@ -27,6 +27,10 @@ class UnknownTopicError(AgentBusError):
         self.topics = topics
 
 
+class NameTakenError(AgentBusError):
+    """Raised when another session took the name that this one had chosen."""
+
+
 def _refusal(detail: str) -> AgentBusError | None:
     """Build the error for a request the server refused, from its JSON body."""
     try:
@@ -37,7 +41,7 @@ def _refusal(detail: str) -> AgentBusError | None:
         return None
     if isinstance(data.get("topics"), list):
         return UnknownTopicError(str(data["error"]), [str(t) for t in data["topics"]])
-    return AgentBusError(str(data["error"]))
+    return (NameTakenError if data.get("name_taken") else AgentBusError)(str(data["error"]))
 
 
 def _session_headers(title: str | None, user_wrote: float | None) -> dict[str, str]:
@@ -244,11 +248,13 @@ class AgentBusClient:
         consume_meta: bool | None = None,
         title: str | None = None,
         user_wrote: float | None = None,
+        chosen: bool = False,
     ) -> dict[str, Any]:
         """Return the whole response: `messages`, `wake_notes`, and `missed` after a long absence.
 
         The server reports `missed` only once: set `include_missed` only if you show it.
-        An empty `title` makes the server forget the title of the conversation.
+        An empty `title` makes the server forget the title of the conversation. Set `chosen` when the conversation
+        `session_id` chose its name: NameTakenError is raised if another session has it now.
         """
         params: dict[str, Any] = {
             "agent_id": agent_id,
@@ -265,6 +271,8 @@ class AgentBusClient:
             "watching": "1" if watching else "0",
             "include_missed": "1" if include_missed else "0",
         }
+        if chosen:
+            params["chosen"] = "1"
         if consume_meta is not None:
             params["consume_meta"] = "1" if consume_meta else "0"
         return self._request("GET", "/api/inbox", params=params, headers=_session_headers(title, user_wrote))
@@ -340,6 +348,7 @@ class AgentBusClient:
         metadata: dict[str, Any] | None = None,
         title: str | None = None,
         user_wrote: float | None = None,
+        chosen: bool = False,
     ) -> dict[str, Any]:
         return self._request(
             "POST",
@@ -351,6 +360,7 @@ class AgentBusClient:
                 "hostname": hostname,
                 "repo": repo,
                 "metadata": metadata or {},
+                "chosen": chosen,
             },
             headers=_session_headers(title, user_wrote),
         )
