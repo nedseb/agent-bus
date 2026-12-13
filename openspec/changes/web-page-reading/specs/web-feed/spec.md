@@ -73,8 +73,9 @@ collapsed "Older" group, outside this number. The bus MUST NOT close a request b
 
 ### Requirement: Topics and sessions are listed
 The page SHALL list "All messages" and the topics, with the number of messages the user has not seen in each. A topic
-SHALL show the sessions that follow it, and "All messages" every session, including those that follow no topic. Each
-session shows its state: working, idle, offline, or watching.
+SHALL show the sessions that follow it, and "All messages" every session, including those that follow no topic. Only
+sessions seen in the last 30 days are listed, with the offline ones in a collapsed group. Each session shows its state:
+working, idle, offline, or watching.
 
 #### Scenario: Selecting a topic
 - **WHEN** the user selects `# wiki`

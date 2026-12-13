@@ -123,6 +123,6 @@ document, tested with Node's built-in test runner, already required for developm
 
 ## Migration Plan
 
-Added tables only (`web_sessions`, `user_seen`). Going back leaves them unused. `install.sh` and
-`install-server.sh` link the new command; an installation updated with `git pull` must run `scripts/install-server.sh`
-again to get it.
+Added tables only (`web_sessions`, `user_seen`). Going back leaves them unused. `install.sh`,
+`install-server.sh` and `install-client.sh` link the new command, so it is available on every machine; an installation
+updated with `git pull` must run its installation script again to get it.

@@ -1,1 +1,36 @@
 <!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <title>agent-bus</title>
+    <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/static/style.css">
+    <script type="module" src="/static/app.js"></script>
+  </head>
+  <body>
+    <div id="app" hidden>
+      <header id="bar">
+        <button id="menu" type="button" aria-expanded="false" aria-controls="side"></button>
+        <h1 id="title"></h1>
+        <a id="waiting-shortcut" href="#waiting"></a>
+      </header>
+      <aside id="side">
+        <nav id="views"></nav>
+        <section id="sessions"></section>
+        <footer id="settings">
+          <button id="notify" type="button"></button>
+          <p id="notify-note" role="status"></p>
+          <button id="sign-out" type="button"></button>
+        </footer>
+      </aside>
+      <main>
+        <p id="lost" role="alert" hidden></p>
+        <div id="feed" tabindex="-1"></div>
+        <div id="pills" role="status"></div>
+      </main>
+    </div>
+    <section id="sign-in" hidden></section>
+  </body>
+</html>

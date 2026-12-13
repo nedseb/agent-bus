@@ -2,7 +2,7 @@
 PYTHON ?= python3
 VENV := .venv/bin
 
-.PHONY: help setup lint lint-code lint-format lint-types lint-shell lint-workflows lint-specs format test ci
+.PHONY: help setup lint lint-code lint-format lint-types lint-shell lint-workflows lint-specs format test test-bus test-page ci
 
 help: ## Show the available targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/' | expand -t 12
@@ -36,7 +36,12 @@ format: ## Fix lint findings and format the code
 	$(VENV)/ruff check --fix .
 	$(VENV)/ruff format .
 
-test: ## Run the test suite
+test: test-bus test-page ## Run the test suite
+
+test-bus:
 	$(PYTHON) -m unittest discover -s tests
+
+test-page: ## Run the tests of the web page (Node.js)
+	node --test tests/web/*.test.mjs
 
 ci: lint test ## Run everything the CI runs on the code
