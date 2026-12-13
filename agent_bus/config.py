@@ -103,6 +103,8 @@ def detect_ancestor_scope(client_type: str) -> str:
         targets = ("agy", "language_server", "antigravity")
     elif client_type == "codex":
         targets = ("codex",)
+    elif client_type == "copilot-cli":
+        targets = ("copilot",)
     else:
         targets = (client_type,)
 

@@ -30,7 +30,7 @@ TOOLS: list[dict[str, Any]] = [
         "name": "bus_register",
         "description": (
             "Register or update your identity on the shared multi-machine agent-bus "
-            "(Antigravity, Claude Code and Codex). Persists your chosen name locally so "
+            "(Antigravity, Claude Code, Codex and Copilot CLI). Persists your chosen name locally so "
             "automatic inbox hooks use the same identity."
         ),
         "inputSchema": {
@@ -106,7 +106,7 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "bus_send_message",
         "description": (
-            "Send a message to another agent (Antigravity, Claude Code or Codex on any machine), "
+            "Send a message to another agent (Antigravity, Claude Code, Codex or Copilot CLI on any machine), "
             "to everyone in a topic, or to every session."
         ),
         "inputSchema": {

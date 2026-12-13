@@ -71,7 +71,9 @@ def run_hook(
     cwd = str(payload.get("cwd") or "")
     repo = folder_name(cwd) if cwd else ""
     hostname = short_hostname()
-    session_id = str(payload.get("session_id") or payload.get("conversationId") or "").strip()
+    session_id = str(
+        payload.get("session_id") or payload.get("sessionId") or payload.get("conversationId") or ""
+    ).strip()
     agent_id = resolve_agent_id(
         resolved_client,
         cfg,
@@ -87,8 +89,8 @@ def run_hook(
         timeout=min(float(cfg.get("timeout", 3.0)), 1.5),
     )
 
-    # Stop hook: simply mark the session as idle (do not inject messages into a stopped turn)
-    if event_name == "Stop":
+    # Stop / agentStop hook: simply mark the session as idle (do not inject messages into a stopped turn)
+    if event_name in ("Stop", "agentStop"):
         try:
             meta: dict[str, Any] = {}
             if session_id:
@@ -107,7 +109,11 @@ def run_hook(
             pass
         return {}
 
-    status = "busy" if event_name in ("UserPromptSubmit", "PostToolUse", "PreInvocation") else ""
+    status = (
+        "busy"
+        if event_name in ("UserPromptSubmit", "PostToolUse", "PreInvocation", "userPromptSubmitted", "postToolUse")
+        else ""
+    )
     in_wake = os.environ.get("AGENT_BUS_IN_WAKE") == "1"
     try:
         if resolved_client == "codex" and event_name == "UserPromptSubmit":
@@ -147,7 +153,10 @@ def run_hook(
             ]
         }
 
-    # Claude Code hook output format (UserPromptSubmit / PostToolUse)
+    if resolved_client == "copilot-cli" and event_name in ("userPromptSubmitted", "postToolUse", ""):
+        return {"additionalContext": notice}
+
+    # Claude Code / Codex hook output format (UserPromptSubmit / PostToolUse)
     event_name = payload.get("hook_event_name") or "PostToolUse"
     return {
         "hookSpecificOutput": {
@@ -158,12 +167,19 @@ def run_hook(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="agent-bus inbox hook for Antigravity / Claude Code / Codex.")
+    parser = argparse.ArgumentParser(
+        description="agent-bus inbox hook for Antigravity / Claude Code / Codex / Copilot CLI."
+    )
     parser.add_argument(
         "--client",
-        choices=["antigravity", "claude", "codex"],
+        choices=["antigravity", "claude", "codex", "copilot-cli"],
         default=None,
         help="Explicit host agent type (auto-detected from stdin if omitted).",
+    )
+    parser.add_argument(
+        "--event",
+        default=None,
+        help="Explicit hook event name (useful when the host does not include hook_event_name in stdin).",
     )
     parser.add_argument("--config", default=None, help="Path to config.json")
     args = parser.parse_args()
@@ -175,6 +191,8 @@ def main() -> None:
         payload = {}
     if not isinstance(payload, dict):
         payload = {}
+    if args.event and not payload.get("hook_event_name") and not payload.get("hookEventName"):
+        payload["hookEventName"] = args.event
 
     result = run_hook(payload, client_type=args.client, config_path=args.config)
     sys.stdout.write(json.dumps(result, ensure_ascii=False) + "\n")

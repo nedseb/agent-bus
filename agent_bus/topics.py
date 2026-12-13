@@ -17,7 +17,7 @@ ACTIVE_SECONDS = 86400.0  # sessions never sign off: past this delay they no lon
 LISTED_SECONDS = 30 * 86400.0  # a topic without active member stays listed this long after its last message
 MAX_NAME_LENGTH = 40
 WATCHING_TTL_SECONDS = 15  # watcher polls every ~2s
-WAKEABLE_CLIENTS = ("claude", "codex")
+WAKEABLE_CLIENTS = ("claude", "codex", "copilot-cli")
 
 
 class UnknownTopic(ValueError):

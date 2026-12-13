@@ -141,12 +141,12 @@ Replies count when they carry `reply_to`. An agent that has to wait for its user
 
 ### How a message reaches an agent
 
-| Session state | Claude Code | Codex | Antigravity |
-| --- | --- | --- | --- |
-| Working | Hook | Hook | Hook |
-| Idle, watcher running | Wakes in the open window | Not applicable | Wakes in the open window |
-| Idle, no watcher, `wake=true` | Separate background turn (`claude --resume -p`) | New turn in the conversation (`codex queue`) | Waits for the next turn |
-| Idle, no watcher, `wake=false` | Waits for the next turn | Waits for the next turn | Waits for the next turn |
+| Session state | Claude Code | Codex | Copilot CLI | Antigravity |
+| --- | --- | --- | --- | --- |
+| Working | Hook | Hook | Hook | Hook |
+| Idle, watcher running | Wakes in the open window | Not applicable | Not applicable | Wakes in the open window |
+| Idle, no watcher, `wake=true` | Separate background turn (`claude --resume -p`) | New turn in the conversation (`codex queue`) | Separate background turn (`copilot --resume -p`, `agent-bus` tools only) | Waits for the next turn |
+| Idle, no watcher, `wake=false` | Waits for the next turn | Waits for the next turn | Waits for the next turn | Waits for the next turn |
 
 - The **watcher** is `agent-bus-watch`, run by the agent as a background task. It exits when a message
   arrives, which wakes the session. Ask the agent to follow `bus-watch` to start it.

@@ -824,6 +824,141 @@ class TestAgentBus(unittest.TestCase):
         res = self._codex_prompt_hook(sid)
         self.assertIn("Ping Codex", res["hookSpecificOutput"]["additionalContext"])
 
+    def test_copilot_cli_hooks_isolation_and_restricted_wake(self) -> None:
+        cur_cwd = os.getcwd()
+        sid_a = "cpa11111-0000-0000-0000-000000000001"
+        sid_b = "cpb22222-0000-0000-0000-000000000002"
+        id_a = session_agent_id("copilot-cli", sid_a)
+        id_b = session_agent_id("copilot-cli", sid_b)
+        host = short_hostname()
+
+        mcp_a = MCPBusServer(client_type="copilot-cli", config_path=str(self.cfg_path), scope_key="pid_cp_1")
+        mcp_b = MCPBusServer(client_type="copilot-cli", config_path=str(self.cfg_path), scope_key="pid_cp_2")
+
+        # Two Copilot CLI sessions in the same cwd with native camelCase payloads (`sessionId`)
+        run_hook(
+            {"sessionId": sid_a, "hookEventName": "userPromptSubmitted", "cwd": cur_cwd},
+            client_type="copilot-cli",
+            config_path=str(self.cfg_path),
+            scope_key="pid_cp_1",
+        )
+        run_hook(
+            {"sessionId": sid_b, "hookEventName": "userPromptSubmitted", "cwd": cur_cwd},
+            client_type="copilot-cli",
+            config_path=str(self.cfg_path),
+            scope_key="pid_cp_2",
+        )
+
+        # A sends to B via MCP -> isolated identity
+        send_res = mcp_a.handle_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 40,
+                "method": "tools/call",
+                "params": {"name": "bus_send_message", "arguments": {"to": id_b, "body": "Hello Copilot B"}},
+            }
+        )
+        assert send_res is not None
+        self.assertIn(f"from `{id_a}` to `{id_b}`", send_res["result"]["content"][0]["text"])
+
+        # B receives it via native postToolUse -> top-level additionalContext
+        hook_b = run_hook(
+            {"sessionId": sid_b, "hookEventName": "postToolUse", "cwd": cur_cwd},
+            client_type="copilot-cli",
+            config_path=str(self.cfg_path),
+            scope_key="pid_cp_2",
+        )
+        self.assertIn("additionalContext", hook_b)
+        self.assertIn("Hello Copilot B", hook_b["additionalContext"])
+
+        # B stops via native agentStop -> marked idle
+        self.assertEqual(
+            run_hook(
+                {"sessionId": sid_b, "hookEventName": "agentStop", "cwd": cur_cwd},
+                client_type="copilot-cli",
+                config_path=str(self.cfg_path),
+                scope_key="pid_cp_2",
+            ),
+            {},
+        )
+
+        # Direct wake=True wakes B strictly restricted to agent-bus tools (never --allow-all-tools)
+        client = AgentBusClient(config_path=str(self.cfg_path))
+        client.send_message(
+            from_agent=f"antigravity@{host}",
+            to_agent=id_b,
+            subject="Urgent",
+            body="Ping Copilot CLI",
+            wake=True,
+        )
+        calls: list[list[str]] = []
+
+        def fake_runner(cmd: list[str], cwd: str, timeout: int, extra_env: dict[str, str]) -> int:
+            calls.append(cmd)
+            client.send_message(from_agent=id_b, to_agent=f"antigravity@{host}", body="Pong Copilot CLI")
+            return 0
+
+        daemon = WakeDaemon(
+            client=client,
+            hostname=host,
+            grace_seconds=0.0,
+            copilot_bin="copilot",
+            runner=fake_runner,
+        )
+        self.assertEqual(daemon.poll_once(async_exec=False), 1)
+        self.assertEqual(len(calls), 1)
+        cmd = calls[0]
+        self.assertEqual(cmd[:4], ["copilot", "--resume", sid_b, "-p"])
+        self.assertIn("copilot --resume -p", cmd[4])
+        self.assertIn("--allow-tool", cmd)
+        self.assertIn("agent-bus", cmd)
+        self.assertIn("--deny-tool", cmd)
+        self.assertNotIn("--allow-all-tools", cmd)
+        self.assertNotIn("--allow-all", cmd)
+
+        # Next interactive turn gets background wake summary
+        next_hook = run_hook(
+            {"sessionId": sid_b, "hookEventName": "userPromptSubmitted", "cwd": cur_cwd},
+            client_type="copilot-cli",
+            config_path=str(self.cfg_path),
+            scope_key="pid_cp_2",
+        )
+        self.assertIn("Background activity", next_hook["additionalContext"])
+        self.assertIn("Pong Copilot CLI", next_hook["additionalContext"])
+
+        # Confirm MCP B kept its own identity
+        list_b = mcp_b.handle_request(
+            {"jsonrpc": "2.0", "id": 41, "method": "tools/call", "params": {"name": "bus_list_agents", "arguments": {}}}
+        )
+        assert list_b is not None
+        self.assertIn(f"Your ID: `{id_b}`", list_b["result"]["content"][0]["text"])
+
+    def test_watch_refuses_copilot_cli_without_consuming_messages(self) -> None:
+        sid = "cpw99999-0000-0000-0000-000000000000"
+        cid = session_agent_id("copilot-cli", sid)
+        run_hook(
+            {"sessionId": sid, "hookEventName": "agentStop", "cwd": str(self.base)},
+            client_type="copilot-cli",
+            config_path=str(self.cfg_path),
+        )
+        client = AgentBusClient(config_path=str(self.cfg_path))
+        client.send_message(from_agent="antigravity@test", to_agent=cid, body="Do not swallow me", wake=True)
+        script = Path(__file__).resolve().parent.parent / "bin" / "agent-bus-watch"
+        proc = subprocess.run(
+            [sys.executable, str(script), "--agent-id", cid, "--timeout", "1", "--config", str(self.cfg_path)],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("not useful with Copilot CLI", proc.stderr)
+        res = run_hook(
+            {"sessionId": sid, "hookEventName": "userPromptSubmitted", "cwd": str(self.base)},
+            client_type="copilot-cli",
+            config_path=str(self.cfg_path),
+        )
+        self.assertIn("Do not swallow me", res["additionalContext"])
+
     @unittest.skipUnless(Path("/proc/self/fd").is_dir(), "requires /proc")
     def test_requests_do_not_leak_database_connections(self) -> None:
         def open_db_files() -> int:
