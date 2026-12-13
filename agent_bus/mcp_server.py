@@ -440,25 +440,28 @@ class MCPBusServer:
                 deadline = time.monotonic() + timeout_s
                 missed: dict[str, int] = {}
                 while True:
+                    # When waiting for one agent, only look: what is marked as read must have been shown
                     inbox = self.client.fetch_inbox_full(
                         agent_id=self.agent_id,
-                        mark_read=True,
-                        limit=50,
+                        mark_read=not expected_from,
+                        limit=200 if expected_from else 50,
                         client_type=self.client_type,
                         hostname=self.hostname,
                         repo=self.repo,
-                        include_missed=True,
+                        include_missed=not expected_from,
                     )
                     msgs = inbox.get("messages", [])
                     missed.update(inbox.get("missed", {}))
-                    if expected_from:
-                        matching = [m for m in msgs if m["from_agent"] == expected_from]
-                        if matching:
-                            return self._text(self._with_missed(self._format_messages(msgs), missed))
-                    elif msgs:
+                    if any(not expected_from or m["from_agent"] == expected_from for m in msgs):
+                        if expected_from:
+                            self.client.ack_messages(self.agent_id, [m["id"] for m in msgs])
                         return self._text(self._with_missed(self._format_messages(msgs), missed))
                     if time.monotonic() >= deadline:
                         text = f"No new messages for `{self.agent_id}` after waiting {timeout_s}s."
+                        if expected_from:
+                            text = f"No message from `{expected_from}` after waiting {timeout_s}s."
+                        if msgs:
+                            text += f" {len(msgs)} unread message(s) from other agents: use bus_check_inbox."
                         return self._text(self._with_missed(text, missed))
                     time.sleep(1.5)
 

@@ -856,6 +856,21 @@ class TopicToolsTest(TopicServerTestCase):
         self.assertIn("Topics: #wiki. Use bus_join_topic to follow the topic you work on.", answer)
         self.assertIn("- #wiki: `claude@h:docs` (you)", self.call(self.a, "bus_list_topics"))
 
+    def test_waiting_for_one_agent_keeps_the_messages_of_others(self) -> None:
+        self.db.send_message("other", "claude@h:a", "from another agent")
+        text = self.call(self.a, "bus_wait_for_message", from_agent="codex@h:b", timeout_seconds=1)
+        self.assertNotIn("from another agent", text)
+        self.assertIn("1 unread message(s) from other agents: use bus_check_inbox.", text)
+        self.assertIn("from another agent", self.call(self.a, "bus_check_inbox"))
+
+    def test_waiting_for_one_agent_returns_its_message_once(self) -> None:
+        self.db.send_message("other", "claude@h:a", "from another agent")
+        self.db.send_message("codex@h:b", "claude@h:a", "expected")
+        text = self.call(self.a, "bus_wait_for_message", from_agent="codex@h:b", timeout_seconds=1)
+        self.assertIn("expected", text)
+        self.assertIn("from another agent", text)
+        self.assertIn("No unread messages", self.call(self.a, "bus_check_inbox"))
+
     def test_inbox_reports_missed_messages(self) -> None:
         self.execute("UPDATE agents SET last_seen = ? WHERE agent_id = 'codex@h:b'", time.time() - 25 * 3600)
         self.call(self.a, "bus_send_message", to="#steamicc", body="x")
