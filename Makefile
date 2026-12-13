@@ -24,7 +24,7 @@ lint-types:
 	$(VENV)/mypy
 
 lint-shell:
-	shellcheck scripts/*.sh .husky/commit-msg .husky/pre-commit
+	shellcheck install.sh scripts/*.sh .husky/commit-msg .husky/pre-commit
 
 lint-workflows:
 	$(VENV)/actionlint

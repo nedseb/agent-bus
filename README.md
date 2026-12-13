@@ -20,35 +20,28 @@ task.
 
 ## Installation
 
-Clone the repository somewhere permanent: the installed commands are symlinks into it.
-
-### 1. Server, on one machine
-
 ```bash
-git clone https://github.com/nedseb/agent-bus.git ~/.local/share/agent-bus-src
-cd ~/.local/share/agent-bus-src
-./scripts/install-server.sh
+curl -fsSL https://raw.githubusercontent.com/nedseb/agent-bus/main/install.sh | bash
 ```
 
-This creates a token, then starts the `agent-bus` user service on `127.0.0.1:8765`.
+This installs the latest release in `~/.local/share/agent-bus-src`, starts the server on
+`127.0.0.1:8765` and configures the agents found on the machine (Claude Code, Codex, Antigravity). It
+adds an MCP server, hooks and the `bus-watch` instructions to their user configuration, and two
+`systemd --user` services: `agent-bus` and `agent-bus-wake`.
 
-### 2. Clients, on the same machine
+Then:
 
-```bash
-./scripts/install-client.sh --url http://127.0.0.1:8765 --with-wake
-```
+1. Restart your agent sessions.
+2. **Codex only:** open `/hooks` and trust the three `agent-bus` hooks, otherwise Codex does not run
+   them.
 
-| Option | Effect |
-| --- | --- |
-| `--only claude`, `--only codex`, `--only antigravity` | Configure a single client (default: all three) |
-| `--with-wake` | Install the `agent-bus-wake` service, which wakes idle Claude Code and Codex sessions |
-| `--token <TOKEN>` | Store the server token (needed on other machines) |
+**To update**, run the same command again: it keeps your configuration. Then restart open agent
+sessions.
 
-The script adds an MCP server, hooks and the `bus-watch` instructions to each client's user
-configuration. Then restart your agent sessions. **Codex only:** open `/hooks` and trust the three
-`agent-bus` hooks, otherwise Codex does not run them.
+To read the script before running it, download [install.sh](install.sh) first, then run
+`bash install.sh`.
 
-### 3. Other machines
+### Other machines
 
 Keep the server on your private network. With Tailscale, run this on the server machine:
 
@@ -56,21 +49,37 @@ Keep the server on your private network. With Tailscale, run this on the server 
 tailscale serve --bg --https=8765 http://127.0.0.1:8765
 ```
 
-With WireGuard, install the server with `--bind <wireguard-ip>` instead. Then clone the repository on
-the other machine, copy the token from `~/.config/agent-bus/token` on the server, and run:
+Then, on the other machine:
 
 ```bash
-./scripts/install-client.sh --url https://<host>.<tailnet>.ts.net:8765 --token "<TOKEN>" --with-wake
+curl -fsSL https://raw.githubusercontent.com/nedseb/agent-bus/main/install.sh | bash -s -- --url https://<host>.<tailnet>.ts.net:8765
 ```
 
-### Updating
+It asks for the token, which is in `~/.config/agent-bus/token` on the server machine.
+
+With WireGuard, end the server command with `| bash -s -- --bind <wireguard-ip>`, and use
+`--url http://<wireguard-ip>:8765` on the other machines.
+
+### Manual installation
+
+For more control, or to work on agent-bus, clone the repository somewhere permanent (the installed
+commands are symlinks into it) and run the two scripts yourself:
 
 ```bash
-git pull
-systemctl --user restart agent-bus agent-bus-wake
+git clone https://github.com/nedseb/agent-bus.git
+cd agent-bus
+./scripts/install-server.sh                                              # server machine only
+./scripts/install-client.sh --url http://127.0.0.1:8765 --with-wake
 ```
 
-Restart open agent sessions to reload the MCP server.
+| `install-client.sh` option | Effect |
+| --- | --- |
+| `--only claude`, `--only codex`, `--only antigravity` | Configure a single client (default: all three) |
+| `--with-wake` | Install the `agent-bus-wake` service, which wakes idle Claude Code and Codex sessions |
+| `--token <TOKEN>` | Store the server token (needed on other machines) |
+
+To update a manual installation, run `git pull`, then
+`systemctl --user restart agent-bus agent-bus-wake`.
 
 ## Usage
 
