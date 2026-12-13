@@ -5,6 +5,7 @@ Two doors that never mix: `/web/…` needs a signed-in browser, `/api/…` the t
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import secrets
@@ -24,7 +25,7 @@ from .db import AgentBusDB
 
 LINK_SECONDS = 300.0
 SIGNED_IN_SECONDS = 30 * 86400
-MAX_IDS = 500
+MAX_NUMBER = 2**53  # beyond, neither the page nor the database counts right
 
 _TYPES = {
     ".html": "text/html; charset=utf-8",
@@ -72,13 +73,11 @@ def _json(payload: dict[str, Any], status: int = HTTPStatus.OK, cookie: str = ""
     return Response(status, json.dumps(payload, ensure_ascii=False).encode(), headers)
 
 
-def _numbers(values: object) -> list[int]:
-    if not isinstance(values, list):
-        raise Refused(HTTPStatus.BAD_REQUEST, "bad_request")
-    try:
-        return [int(value) for value in values[:MAX_IDS]]
-    except (TypeError, ValueError):
-        raise Refused(HTTPStatus.BAD_REQUEST, "bad_request") from None
+def _number(value: object) -> int:
+    if isinstance(value, (str, int)):
+        with contextlib.suppress(ValueError):
+            return max(0, min(int(value), MAX_NUMBER))
+    raise Refused(HTTPStatus.BAD_REQUEST, "bad_request")
 
 
 class WebPage:
@@ -131,23 +130,16 @@ class WebPage:
             return self._file("index.html" if path in ("/", "/login") else path.removeprefix("/static/"))
         self._signed_in(headers)
         if path == "/web/state":
-            view, topic = self._view(query)
+            view = self._view(query.get("view", ["all"])[0])
+            opened = _number(query["open"][0]) if "open" in query else None
+            limit = _number(query["limit"][0]) if "limit" in query else feed.FINISHED
             with self.db.reading() as conn:
-                response = _json(feed.state(conn, view, topic))
+                response = _json(feed.state(conn, view, opened, limit))
             tag = f'"{hashlib.sha256(response.body).hexdigest()[:32]}"'
             if headers.get("If-None-Match") == tag:
                 response = Response(HTTPStatus.NOT_MODIFIED)
             response.headers["ETag"] = tag
             return response
-        if path == "/web/messages":
-            if "ids" in query:
-                numbers = _numbers(query["ids"][0].split(","))
-                with self.db.reading() as conn:
-                    return _json(feed.by_number(conn, numbers, time.time()))
-            before = _numbers(query.get("before"))
-            _, topic = self._view(query)
-            with self.db.reading() as conn:
-                return _json(feed.page(conn, topic, before[0], time.time()))
         raise Refused(HTTPStatus.NOT_FOUND, "not_found")
 
     def _post(self, path: str, body: dict[str, Any], headers: Message) -> Response:
@@ -160,9 +152,9 @@ class WebPage:
                 conn.execute("DELETE FROM web_sessions WHERE secret_hash = ?", (secret,))
             return _json({}, cookie=self._set_cookie("", 0, headers))
         if path == "/web/seen":
-            numbers = _numbers(body.get("ids"))
+            view, last = self._view(body.get("view")), _number(body.get("last"))
             with self.db.transaction() as conn:
-                feed.mark_seen(conn, numbers, time.time())
+                feed.mark_seen(conn, view, last, time.time())
             return _json({})
         if path == "/web/hide":
             wait, reply = body.get("wait"), body.get("reply")
@@ -182,15 +174,20 @@ class WebPage:
             HTTPStatus.OK, path.read_bytes(), {"Content-Type": _TYPES[path.suffix], "Cache-Control": "no-cache"}
         )
 
-    def _view(self, query: Mapping[str, list[str]]) -> tuple[str, str]:
-        view = query.get("view", ["all"])[0]
-        if view in ("all", "waiting"):
-            return view, ""
-        if not view.startswith("topic:"):
+    def _view(self, name: object) -> feed.View:
+        """Read "all", "topic:…", "session:…" or "conversation:…"."""
+        if name == "all":
+            return "all", ""
+        kind, _, value = name.partition(":") if isinstance(name, str) else ("", "", "")
+        if kind == "session" and value:
+            return kind, value
+        if kind == "conversation":
+            return kind, str(_number(value))
+        if kind != "topic":
             raise Refused(HTTPStatus.BAD_REQUEST, "bad_request")
         try:
             with self.db.reading() as conn:
-                return "topic", topics.require_topic(conn, view.removeprefix("topic:"))
+                return kind, topics.require_topic(conn, value)
         except topics.UnknownTopic:
             raise Refused(HTTPStatus.NOT_FOUND, "unknown_topic") from None
         except ValueError:

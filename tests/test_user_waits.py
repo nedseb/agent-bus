@@ -40,7 +40,7 @@ class WaitTestCase(test_web.WebTestCase):
         self.bus.set_user_wait(agent or self.agent, question)
 
     def waiting(self) -> dict[str, Any]:
-        result: dict[str, Any] = self.state(self.cookie)["waiting"]
+        result: dict[str, Any] = self.state(self.cookie)["awaited"]
         return result
 
     def questions(self) -> list[str]:
@@ -59,11 +59,11 @@ class WaitTestCase(test_web.WebTestCase):
 
 class ReportTest(WaitTestCase):
     def test_a_session_has_one_wait(self) -> None:
-        self.assertEqual(self.waiting(), {"count": 0, "approvals": [], "waits": []})
+        self.assertEqual(self.waiting(), {"approvals": [], "waits": []})
         self.report()
         wait = self.waiting()["waits"][0]
         self.assertEqual((wait["agent"], wait["question"], wait["older"]), (self.agent, "May I merge?", False))
-        self.assertEqual(self.waiting()["count"], 1)
+        self.assertTrue(self.state(self.cookie)["waiting"])
         self.report("Which name?")
         self.assertEqual(self.questions(), ["Which name?"])
         self.assertNotEqual(self.waiting()["waits"][0]["id"], wait["id"])  # so that it notifies again
@@ -122,9 +122,9 @@ class ReportTest(WaitTestCase):
     def test_a_wait_outlives_the_activity_of_its_session(self) -> None:
         self.report()
         self.age(3600)
-        self.assertEqual((self.waiting()["count"], self.waiting()["waits"][0]["older"]), (1, False))
+        self.assertEqual((self.state(self.cookie)["waiting"], self.waiting()["waits"][0]["older"]), (True, False))
         self.age(86400)
-        self.assertEqual((self.waiting()["count"], self.waiting()["waits"][0]["older"]), (0, True))
+        self.assertEqual((self.state(self.cookie)["waiting"], self.waiting()["waits"][0]["older"]), (False, True))
 
     def test_other_agents_see_the_block_and_not_the_question(self) -> None:
         self.report()
@@ -225,10 +225,10 @@ class EndTest(WaitTestCase):
         self.bus.send_message(self.agent, "claude@h:b", "I ask", reply_to=request, awaiting_user=True)
         self.assertEqual(len(self.waiting()["approvals"]), 1)
         self.hook("codex", "UserPromptSubmit", prompt="yes")
-        self.assertEqual(self.waiting(), {"count": 1, "approvals": [], "waits": []})
-        message = self.state(self.cookie, "waiting")["messages"][0]
+        self.assertEqual(self.waiting(), {"approvals": [], "waits": []})
+        message = self.state(self.cookie, f"all&open={request}")["open"]["messages"][0]
         self.assertEqual((message["status"]["state"], message["status"]["read"]), ("waiting", 1))
-        self.assertNotIn('"awaiting_user": true', json.dumps(self.state(self.cookie)))
+        self.assertNotIn('"awaiting_user": true', json.dumps(self.state(self.cookie, f"all&open={request}")))
         self.assertFalse(any(m["awaiting_user"] for m in self.bus.list_messages(self.agent)))
 
     def test_unexpected_files_and_values_end_nothing(self) -> None:
@@ -255,7 +255,7 @@ class HideTest(WaitTestCase):
         self.assertEqual(self.hide(wait=wait), 200)
         self.assertEqual(self.questions(), ["Which name?"])  # the one that replaced it was not seen
         self.assertEqual(self.hide(wait=self.waiting()["waits"][0]["id"]), 200)
-        self.assertEqual(self.waiting(), {"count": 0, "approvals": [], "waits": []})
+        self.assertEqual(self.waiting(), {"approvals": [], "waits": []})
         self.assertEqual(self.bus.fetch_inbox(self.agent), [])
 
     def test_an_approval(self) -> None:
@@ -265,7 +265,7 @@ class HideTest(WaitTestCase):
         self.assertEqual(len(self.waiting()["approvals"]), 1)
         self.assertEqual(self.hide(reply=hold), 200)
         self.assertEqual(self.waiting()["approvals"], [])
-        self.assertEqual(self.state(self.cookie, "waiting")["messages"][0]["status"]["state"], "waiting")
+        self.assertEqual(self.state(self.cookie)["conversations"][0]["group"], "running")
 
     def test_only_a_signed_in_browser(self) -> None:
         self.report()
