@@ -6,7 +6,6 @@ import contextlib
 import gc
 import json
 import os
-import signal
 import sqlite3
 import subprocess
 import sys
@@ -30,7 +29,12 @@ from agent_bus.hook import run_hook
 from agent_bus.mcp_server import MCPBusServer
 from agent_bus.server import AgentBusHTTPServer
 from agent_bus.wake_daemon import WakeDaemon, build_wake_prompt, queued_message_ids
-from agent_bus.watch import _claim_watcher_slot, _watcher_pid_file, watch_once
+from agent_bus.watch import (
+    _claim_watcher_slot,
+    _is_agent_bus_watch_process,
+    _watcher_pid_file,
+    watch_once,
+)
 
 
 class TestAgentBus(unittest.TestCase):
@@ -1329,8 +1333,9 @@ class TestAgentBus(unittest.TestCase):
             self.assertEqual(pid_file.read_text(encoding="utf-8").strip(), str(proc1.pid))
 
             proc2 = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-            proc1.wait(timeout=5)
-            self.assertEqual(proc1.returncode, -signal.SIGTERM)
+            out1, err1 = proc1.communicate(timeout=5)
+            self.assertEqual(proc1.returncode, 0, msg=err1)
+            self.assertIn("Replaced by a newer watcher of this session: do not start another one.", out1)
 
             deadline = time.monotonic() + 5.0
             while time.monotonic() < deadline:
@@ -1374,6 +1379,44 @@ class TestAgentBus(unittest.TestCase):
         finally:
             unrelated.kill()
             unrelated.wait(timeout=5)
+
+    def test_watch_delivers_in_flight_message_when_sigterm_arrives(self) -> None:
+        stop_event = threading.Event()
+        expected = [{"id": 42, "from_agent": "claude@test", "body": "In-flight message"}]
+
+        class _InFlightClient:
+            def fetch_inbox_full(self, **_kwargs: object) -> dict[str, object]:
+                stop_event.set()  # simulate SIGTERM arriving during the HTTP call
+                return {"messages": expected, "missed": {}}
+
+        msgs = watch_once(
+            client_type="antigravity",
+            agent_id="antigravity@test:inflight",
+            poll_interval=0.2,
+            config_path=str(self.cfg_path),
+            client=_InFlightClient(),  # type: ignore[arg-type]
+            stop_event=stop_event,
+        )
+        self.assertEqual(msgs, expected)
+
+    def test_watch_process_check_verifies_agent_id_when_present(self) -> None:
+        with mock.patch(
+            "agent_bus.watch._proc_arguments",
+            return_value=["python3", "/home/u/.local/bin/agent-bus-watch", "--agent-id", "antigravity@h:other"],
+        ):
+            self.assertFalse(_is_agent_bus_watch_process(12345, agent_id="antigravity@h:mine"))
+            self.assertTrue(_is_agent_bus_watch_process(12345, agent_id="antigravity@h:other"))
+        with mock.patch(
+            "agent_bus.watch._proc_arguments",
+            return_value=["python3", "/home/u/.local/bin/agent-bus-watch", "--agent-id=antigravity@h:other"],
+        ):
+            self.assertFalse(_is_agent_bus_watch_process(12345, agent_id="antigravity@h:mine"))
+            self.assertTrue(_is_agent_bus_watch_process(12345, agent_id="antigravity@h:other"))
+        with mock.patch(
+            "agent_bus.watch._proc_arguments",
+            return_value=["python3", "/home/u/.local/bin/agent-bus-watch", "--timeout", "3600"],
+        ):
+            self.assertTrue(_is_agent_bus_watch_process(12345, agent_id="antigravity@h:mine"))
 
     @unittest.skipUnless(Path("/proc/self/fd").is_dir(), "requires /proc")
     def test_requests_do_not_leak_database_connections(self) -> None:
