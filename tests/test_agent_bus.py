@@ -1362,6 +1362,48 @@ class TestAgentBus(unittest.TestCase):
                         proc.stderr.close()
 
     @unittest.skipUnless(Path("/proc/self/cmdline").is_file(), "requires /proc")
+    def test_watch_external_sigterm_reports_stopped_not_replaced(self) -> None:
+        aid = "antigravity@test:sigterm01"
+        script = Path(__file__).resolve().parent.parent / "bin" / "agent-bus-watch"
+        pid_file = _watcher_pid_file(aid, self.cfg_path.parent)
+        cmd = [
+            sys.executable,
+            str(script),
+            "--agent-id",
+            aid,
+            "--interval",
+            "0.2",
+            "--timeout",
+            "15",
+            "--config",
+            str(self.cfg_path),
+        ]
+
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            deadline = time.monotonic() + 5.0
+            while time.monotonic() < deadline:
+                if pid_file.is_file() and pid_file.read_text(encoding="utf-8").strip() == str(proc.pid):
+                    break
+                time.sleep(0.05)
+            self.assertEqual(pid_file.read_text(encoding="utf-8").strip(), str(proc.pid))
+
+            proc.terminate()
+            out, err = proc.communicate(timeout=5)
+            self.assertEqual(proc.returncode, 0, msg=err)
+            self.assertIn("Stopped: start it again to stay reachable.", out)
+            self.assertNotIn("Replaced by a newer watcher", out)
+            self.assertFalse(pid_file.exists())
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=5)
+            if proc.stdout is not None:
+                proc.stdout.close()
+            if proc.stderr is not None:
+                proc.stderr.close()
+
+    @unittest.skipUnless(Path("/proc/self/cmdline").is_file(), "requires /proc")
     def test_watch_ignores_unrelated_pid_and_preserves_successor_pid(self) -> None:
         aid = "antigravity@test:dedup002"
         pid_file = _watcher_pid_file(aid, self.cfg_path.parent)
