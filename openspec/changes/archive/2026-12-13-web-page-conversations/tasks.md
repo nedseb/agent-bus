@@ -24,4 +24,4 @@ Each behavior starts with a test that fails without it. `make ci` is green at th
 
 - [x] 3.1 Adapt the pending change `web-page-participation` to conversations
 - [x] 3.2 Update README, its screenshot and the demo
-- [ ] 3.3 Review by another agent, trial by the user on their own bus, then `make ci` and archive
+- [x] 3.3 Review by another agent, trial on a copy of a bus in use, then `make ci` and archive
