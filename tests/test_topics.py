@@ -15,12 +15,12 @@ from unittest import mock
 from agent_bus.client import AgentBusClient, AgentBusError, UnknownTopicError
 from agent_bus.config import folder_name, short_hostname
 from agent_bus.db import AgentBusDB
-from agent_bus.format import message_lines, missed_line
+from agent_bus.format import APPROVAL_HINT, message_lines, missed_line
 from agent_bus.hook import run_hook
-from agent_bus.mcp_server import MCPBusServer
+from agent_bus.mcp_server import TOOLS, MCPBusServer
 from agent_bus.server import AgentBusHTTPServer
 from agent_bus.topics import UnknownTopic, normalize_topic, wakeable
-from agent_bus.wake_daemon import build_wake_prompt, queued_message_ids
+from agent_bus.wake_daemon import DEFAULT_ALLOWED_TOOLS, build_wake_prompt, queued_message_ids
 from agent_bus.watch import format_messages, watch_once
 
 DAY = 86400.0
@@ -742,8 +742,22 @@ class MessageTextTest(TopicServerTestCase):
     def test_watch_reports_missed_messages(self) -> None:
         self.miss_two_messages()
         missed: dict[str, int] = {}
-        watch_once(agent_id=self.me, client=self.bus, timeout_seconds=0.1, poll_interval=0.2, missed=missed)
+        started = time.monotonic()
+        # At once: the server reports it only once, so a watcher stopped later would lose it
+        watch_once(agent_id=self.me, client=self.bus, timeout_seconds=3, poll_interval=0.2, missed=missed)
         self.assertEqual(missed, {"wiki": 2})
+        self.assertLess(time.monotonic() - started, 1.5)
+
+    def test_every_channel_explains_how_to_wait_for_the_user(self) -> None:
+        request = self.message(expects_reply="one")
+        for text in (format_messages("b", [request]), MCPBusServer._format_messages([request])):
+            self.assertEqual(text.splitlines()[-1], APPROVAL_HINT)
+        for text in (format_messages("b", [self.message()]), MCPBusServer._format_messages([self.message()])):
+            self.assertNotIn(APPROVAL_HINT, text)
+
+    def test_background_wake_up_may_use_every_tool_but_waiting(self) -> None:
+        allowed = {name.rsplit("__", 1)[-1] for name in DEFAULT_ALLOWED_TOOLS.split(",")}
+        self.assertEqual({t["name"] for t in TOOLS} - allowed, {"bus_wait_for_message"})
 
     def miss_two_messages(self) -> None:
         self.execute("UPDATE agents SET last_seen = ? WHERE agent_id = ?", time.time() - 25 * 3600, self.me)

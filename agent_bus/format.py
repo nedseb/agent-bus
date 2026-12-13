@@ -49,6 +49,11 @@ def message_lines(message: dict[str, Any], *, time: bool = True, tags: str = "")
     return [*lines, f"  {hint}"] if hint else lines
 
 
+def approval_hint(messages: list[dict[str, Any]]) -> str:
+    """Return how to say that the user must approve first, if one of the messages expects a reply."""
+    return APPROVAL_HINT if any(m.get("expects_reply") for m in messages) else ""
+
+
 def missed_line(missed: dict[str, int]) -> str:
     """Return one line per topic whose messages were sent during a long absence."""
     return "\n".join(

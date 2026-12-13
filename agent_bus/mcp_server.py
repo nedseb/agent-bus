@@ -20,7 +20,7 @@ from .config import (
     save_agent_id,
     short_hostname,
 )
-from .format import missed_line, reply_hint
+from .format import approval_hint, missed_line, reply_hint
 from .version import get_version
 
 PROTOCOL_VERSION = "2024-11-05"
@@ -106,7 +106,7 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "bus_send_message",
         "description": (
-            "Send a message to another agent (Antigravity, Claude Code or Codex on any machine) "
+            "Send a message to another agent (Antigravity, Claude Code or Codex on any machine), "
             "to everyone in a topic, or to every session."
         ),
         "inputSchema": {
@@ -501,6 +501,8 @@ class MCPBusServer:
             )
             hint = "" if show_read else reply_hint(m)
             blocks.append(f"{header}\n{m['body']}" + (f"\n{hint}" if hint else ""))
+        if not show_read and (hint := approval_hint(msgs)):
+            blocks.append(hint)
         return "\n\n".join(blocks)
 
     @staticmethod

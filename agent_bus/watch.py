@@ -14,13 +14,15 @@ from typing import Any
 
 from .client import AgentBusClient, AgentBusError
 from .config import load_config, resolve_agent_id, short_hostname
-from .format import message_lines, missed_line
+from .format import approval_hint, message_lines, missed_line
 
 
 def format_messages(agent_id: str, messages: list[dict[str, Any]]) -> str:
     lines = [f"[agent-bus] {len(messages)} message(s) received for `{agent_id}`:", ""]
     for m in messages:
         lines.extend(message_lines(m, tags=" [WAKE]" if m.get("wake") else ""))
+    if hint := approval_hint(messages):
+        lines.extend(["", hint])
     return "\n".join(lines)
 
 
@@ -33,7 +35,11 @@ def watch_once(
     client: AgentBusClient | None = None,
     missed: dict[str, int] | None = None,
 ) -> list[dict[str, Any]]:
-    """Wait for messages and return them. `missed` receives the counts reported after a long absence."""
+    """Wait for messages and return them.
+
+    `missed` receives the counts reported after a long absence. The server reports them only once, so
+    the watcher then stops at once, even without a message.
+    """
     cfg = load_config(config_path)
     resolved_id = agent_id or resolve_agent_id(client_type, cfg)
     hostname = short_hostname()
@@ -51,10 +57,11 @@ def watch_once(
                 touch=True,
                 watching=True,
             )
+            messages: list[dict[str, Any]] = inbox.get("messages", [])
             if missed is not None:
                 missed.update(inbox.get("missed", {}))
-            if inbox.get("messages"):
-                return inbox["messages"]
+            if messages or missed:
+                return messages
         except AgentBusError as exc:
             sys.stderr.write(f"[agent-bus-watch] transient error: {exc}\n")
 
@@ -114,7 +121,7 @@ def main() -> None:
         print(missed_line(missed))
     if msgs:
         print(format_messages(resolved_id, msgs))
-    else:
+    elif not missed:
         print(f"[agent-bus-watch] no message for `{resolved_id}` before the timeout.")
 
 

@@ -30,7 +30,10 @@ DEFAULT_ALLOWED_TOOLS = (
     "mcp__agent-bus__bus_list_agents,"
     "mcp__agent-bus__bus_check_inbox,"
     "mcp__agent-bus__bus_history,"
-    "mcp__agent-bus__bus_register"
+    "mcp__agent-bus__bus_register,"
+    "mcp__agent-bus__bus_list_topics,"
+    "mcp__agent-bus__bus_join_topic,"
+    "mcp__agent-bus__bus_leave_topic"
 )
 
 

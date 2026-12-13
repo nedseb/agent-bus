@@ -15,7 +15,7 @@ from typing import Any
 
 from .client import AgentBusClient, AgentBusError
 from .config import folder_name, load_config, resolve_agent_id, short_hostname
-from .format import APPROVAL_HINT, format_time, message_lines, missed_line
+from .format import approval_hint, format_time, message_lines, missed_line
 from .wake_daemon import queued_message_ids
 
 
@@ -43,8 +43,8 @@ def format_injected_notice(
             lines.extend(message_lines(m))
         lines.append("")
         lines.append("Use `bus_send_message` to reply if needed.")
-        if any(m.get("expects_reply") for m in messages):
-            lines.append(APPROVAL_HINT)
+        if hint := approval_hint(messages):
+            lines.append(hint)
     return "\n".join(lines)
 
 
