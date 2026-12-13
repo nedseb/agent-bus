@@ -207,7 +207,7 @@ class _Process:
 
     def sessions(self) -> list[str]:
         """The conversations that ran a hook here, the last one at the end."""
-        return _read(self._sessions_path).split("\n") if self._has_place and self._sessions_path.exists() else []
+        return _read(self._sessions_path).splitlines() if self._has_place else []
 
     def record(self, session_id: str, name: str, seen: list[str]) -> None:
         if not self._has_place:

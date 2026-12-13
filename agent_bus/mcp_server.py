@@ -384,10 +384,10 @@ class MCPBusServer:
         }
 
     def _call_tool(self, name: str, args: dict[str, Any], call_meta: object = None) -> dict[str, Any]:
-        if not isinstance(args, dict):
-            return self._text("The arguments must be an object.", is_error=True)
         try:
             self.caller = self._identify(call_meta)
+            if not isinstance(args, dict):
+                return self._text("The arguments must be an object.", is_error=True)
             if name == "bus_register":
                 previous = self.agent_id
                 chosen = str(args.get("name") or "").strip() or previous

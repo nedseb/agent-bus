@@ -125,6 +125,16 @@ class CallerTest(IdentityTestCase):
         self.assertIn("does not say which session", text)
         self.assertNotIn("reviewer", self.agents())
 
+    def test_a_wrong_call_is_not_judged_by_the_previous_one(self) -> None:
+        self.hook("codex", A)
+        self.hook("codex", B)
+        server = self.server("codex")
+        self.assertIn("does not say which session", self.call(server, "bus_list_agents"))
+        params = {"name": "bus_list_agents", "arguments": ["bad"], "_meta": {"sessionId": A}}
+        reply = server.handle_request({"id": 1, "method": "tools/call", "params": params})
+        assert reply is not None
+        self.assertNotIn("does not say which session", json.dumps(reply))
+
     def test_copilot_in_vscode_follows_the_last_hook(self) -> None:
         self.hook("copilot-vscode", A)
         self.hook("copilot-vscode", B)
@@ -287,6 +297,11 @@ class FilesTest(IdentityTestCase):
         for process in (alive, recent, other, PROCESS):
             self.assertIn(self.process_file(process=process).name, left)
         self.assertFalse([name for name in left if ended in name])
+
+    def test_an_empty_list_of_conversations(self) -> None:
+        self.process_file("claude").with_suffix(".sessions").touch()
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": A}):
+            self.assertEqual(self.name_of(self.server("claude")), session_agent_id("claude", A))
 
     def test_the_list_of_conversations_stays_short(self) -> None:
         for _ in range(300):
