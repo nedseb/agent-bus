@@ -12,8 +12,16 @@ See [proposal.md](proposal.md) for the motivation. Trials on VS Code 1.150.0 (Li
   `User/globalStorage/agent-host.db` links them (`provider_data.sdkSessionId`, `owner_session_uri`).
 - Open windows do not load an extension installed from the command line before they are reloaded.
 
-Read in the code of VS Code, not tried yet: `workbench.action.chat.openInSidebar` ("Move Chat into Side Bar") moves
-the conversation of the active tab to the chat panel.
+A second series of trials used an isolated VS Code without display nor account, with a fake local model:
+
+- `workbench.action.chat.openInSidebar` ("Move Chat into Side Bar") moves the conversation of the active tab to the chat
+  panel while the answer is being written: the turn goes on and ends in the panel. When the panel already shows this
+  conversation, the tab stays and can be closed; the turn goes on too.
+- A text started by the user is kept, in the woken conversation and in the one that the panel showed before.
+- An unknown address opens a tab with a generic title and sends nothing.
+- The title of the tab is the `summary` of the session in the table `sessions_v2`.
+- With the focus events of the page blocked, as in a window in the background, the text still goes to the tab.
+- VS Code can attach the file of the active text editor to the request, as for any text typed in the chat.
 
 ## Goals / Non-Goals
 
@@ -66,17 +74,24 @@ for sure, so automatic mode acts alone only when the window does not have it.
 
 ### 6. Open, check, send, then put the tab away
 
-The text is sent from the tab, because its title and state can be checked there, which is not possible in the panel.
-The tab is then moved to the chat panel. The first task tries this. If moving fails or loses the running turn, the
-other way is to close the tab, after checking that the turn goes on. A tab that was already open stays.
+The text is sent from the tab, because its title can be checked there, which is not possible in the panel. The title
+must be the one that VS Code stores for this conversation, otherwise nothing is sent. The tab opens without replacing
+the preview tab of the user. It is then moved to the chat panel, or closed if the panel already shows the conversation.
+A tab that was already open stays.
 
 The panel may have shown another conversation before: it then shows the woken one. This is accepted, since the user
-finds the previous one in the list of chats.
+finds the previous one, with its draft, in the list of chats.
+
+### 7. A check after sending
+
+The hooks of the conversation tell the bus when a turn starts. If the bus sees no activity of the recipient shortly
+after the text was sent, the extension tells the user and stops waking until the window is reloaded: the text may have
+gone elsewhere.
 
 ## Risks / Trade-offs
 
 - **A VS Code update breaks the wake-up** → nothing is sent, the user is told once, and messages arrive at the next turn
   as today. The README gives the tested version.
-- **The title of the tab is the only visible proof that the conversation is loaded** → the extension also compares the
-  tab before and after, and refuses the generic title of a tab in error.
+- **The text goes to the last active chat, not to an address** → the title of the tab is checked just before sending, and
+  the activity of the recipient just after.
 - **Cost** → off by default, direct messages only, one wake-up per message.

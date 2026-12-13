@@ -46,6 +46,10 @@ before sending.
 - **WHEN** another tab comes to the front between the opening of the conversation and the sending
 - **THEN** nothing is sent and the message stays unread
 
+#### Scenario: The conversation does not start
+- **WHEN** the text was sent and the bus sees no activity of the recipient
+- **THEN** the user is told, and nothing else is woken until the window is reloaded
+
 #### Scenario: Several windows
 - **WHEN** several VS Code windows are open
 - **THEN** only a window that has the folder of the conversation open wakes it, and the text is sent once

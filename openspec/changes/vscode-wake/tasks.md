@@ -4,15 +4,16 @@ Each behavior starts with a test that fails without it. `make ci` is green at th
 
 ## 1. Check what the trial left open
 
-- [ ] 1.1 In a real window, send from the tab, then move the chat to the panel: verify that the tab is gone, that the turn goes on and that the answer is in the panel. Otherwise try to close the tab, and correct the design
-- [ ] 1.2 Verify what happens when the conversation is already in the panel, with a text started by the user, and when the panel shows another conversation
+- [x] 1.1 In an isolated window, send from the tab, then move the chat to the panel: verify that the tab is gone, that the turn goes on and that the answer is in the panel. Otherwise try to close the tab, and correct the design
+- [x] 1.2 Verify what happens when the conversation is already in the panel, with a text started by the user, and when the panel shows another conversation
 
 ## 2. Helper
 
 - [ ] 2.1 Find the VS Code session of a bus session; verify with a sample database, a missing file, a missing table, a locked file and an unknown session
 - [ ] 2.2 List the wake-ups for the folders of a window; verify that ordinary messages, group messages, other folders, other clients and working sessions are left out
 - [ ] 2.3 Claim, release and remember; verify two windows at the same time, several messages, and a message still unread after the turn
-- [ ] 2.4 Stay silent when the bus is stopped, and end with its window; verify both
+- [ ] 2.4 Tell when the recipient shows no activity after a wake-up; verify with and without a hook
+- [ ] 2.5 Stay silent when the bus is stopped, and end with its window; verify both
 
 ## 3. Extension
 

@@ -1,0 +1,34 @@
+{
+  "name": "agent-bus",
+  "displayName": "agent-bus",
+  "description": "Wake an idle Copilot chat when another agent sends it a message on agent-bus.",
+  "publisher": "nedseb",
+  "version": "0.0.0",
+  "license": "MIT",
+  "private": true,
+  "repository": "https://github.com/nedseb/agent-bus",
+  "engines": { "vscode": "^1.150.0" },
+  "extensionKind": ["ui"],
+  "main": "./extension.js",
+  "activationEvents": ["onStartupFinished"],
+  "capabilities": { "untrustedWorkspaces": { "supported": false } },
+  "contributes": {
+    "configuration": {
+      "title": "agent-bus",
+      "properties": {
+        "agentBus.wakeCopilot": {
+          "type": "string",
+          "scope": "application",
+          "enum": ["off", "ask", "automatic"],
+          "enumDescriptions": [
+            "Never wake a chat. Messages wait for its next turn.",
+            "Show a notification, and wake the chat only if you accept.",
+            "Wake the chat when the VS Code window is in the background. In the foreground, show a notification."
+          ],
+          "default": "off",
+          "markdownDescription": "Wake an idle Copilot chat when another agent sends it a direct message with `wake=true`. **Each wake-up is a model request**, billed to your Copilot plan or to your own model key."
+        }
+      }
+    }
+  }
+}

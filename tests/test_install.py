@@ -8,7 +8,10 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
+from typing import Any
+from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parent.parent
 GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
@@ -32,6 +35,10 @@ class InstallTest(unittest.TestCase):
         self.calls = base / "systemctl.log"
         (stubs / "systemctl").write_text(f'#!/bin/sh\necho "$@" >> "{self.calls}"\n')
         (stubs / "systemctl").chmod(0o755)
+        # Never the real VS Code of the machine that runs the tests
+        self.vsix = base / "installed.vsix"
+        (stubs / "code").write_text(f'#!/bin/sh\n[ "$1" = --install-extension ] && cp "$2" "{self.vsix}"\n')
+        (stubs / "code").chmod(0o755)
         for name in ("git", "python3"):
             (stubs / name).symlink_to(str(shutil.which(name)))
         self.env = {
@@ -42,7 +49,7 @@ class InstallTest(unittest.TestCase):
         }
 
         self.repo.mkdir()
-        for name in ("agent_bus", "bin", "config", "scripts"):
+        for name in ("agent_bus", "bin", "config", "scripts", "vscode-extension"):
             shutil.copytree(ROOT / name, self.repo / name, ignore=shutil.ignore_patterns("__pycache__"))
         shutil.copy(ROOT / ".gitignore", self.repo)
         self.git("init", "-q", "-b", "main")
@@ -192,6 +199,44 @@ class InstallTest(unittest.TestCase):
         self.assertFalse((vscode_dir / "mcp.json").exists())
         self.assertFalse((vscode_dir / "agent-bus-hooks.json").exists())
         self.assertFalse((vscode_dir / "settings.json").exists())
+
+    def vscode_extension(self) -> dict[str, Any]:
+        with zipfile.ZipFile(self.vsix) as vsix:
+            self.assertIsNone(vsix.testzip())
+            package = json.loads(vsix.read("extension/package.json"))
+            manifest = ElementTree.fromstring(vsix.read("extension.vsixmanifest"))
+            self.assertIn(f"extension/{package['main'].removeprefix('./')}", vsix.namelist())
+            self.assertIn("extension/wake.js", vsix.namelist())
+        identity = next(element for element in manifest.iter() if element.tag.endswith("Identity"))
+        self.assertEqual(identity.get("Version"), package["version"])
+        return dict(package)
+
+    def test_vscode_extension_follows_the_version_of_agent_bus(self) -> None:
+        self.assertEqual(self.install("--port", "1").returncode, 0)
+        package = self.vscode_extension()
+        self.assertEqual(package["version"], "1.9.0")
+        self.assertEqual(
+            package["contributes"]["configuration"]["properties"]["agentBus.wakeCopilot"]["default"], "off"
+        )
+        self.release("v1.10.0")
+        self.assertEqual(self.install().returncode, 0)
+        self.assertEqual(self.vscode_extension()["version"], "1.10.0")
+
+    def test_vscode_extension_is_optional(self) -> None:
+        stubs = Path(self.env["PATH"].split(":")[0])
+        script = self.repo / "scripts/install-vscode-extension.sh"
+        (stubs / "code").write_text("#!/bin/sh\necho 'not compatible'\nexit 1\n")
+        refused = self.install("--port", "1")
+        self.assertEqual(refused.returncode, 0, refused.stderr)
+        self.assertIn("not compatible", refused.stdout)
+
+        # Without `code`, whatever this machine has in /usr/bin
+        (stubs / "code").unlink()
+        for name in ("bash", "dirname"):
+            (stubs / name).symlink_to(str(shutil.which(name)))
+        missing = subprocess.run([script], env=self.env | {"PATH": str(stubs)}, capture_output=True, text=True)
+        self.assertEqual(missing.returncode, 0, missing.stderr)
+        self.assertIn(f"then run: {script}", missing.stdout)
 
     def test_install_configures_opencode_plugin_and_preserves_jsonc(self) -> None:
         (self.home / ".claude").rmdir()
