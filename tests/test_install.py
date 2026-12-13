@@ -105,6 +105,22 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(json.loads(self.config.read_text())["url"], "http://127.0.0.1:1")
         self.assertFalse(self.unit.exists())
 
+    def test_reinstall_keeps_hooks_sharing_an_entry(self) -> None:
+        mine = {"type": "command", "command": "/usr/bin/my-own-hook"}
+        old = {"type": "command", "command": "/old/agent-bus-hook --client x"}
+        files = [self.home / ".claude/settings.json", self.home / ".codex/hooks.json"]
+        (self.home / ".codex").mkdir()
+        for path in files:
+            path.write_text(json.dumps({"hooks": {"Stop": [{"hooks": [old, mine]}, {"hooks": [old]}]}}))
+
+        result = self.install("--port", "1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for path in files:
+            entries = json.loads(path.read_text())["hooks"]["Stop"]
+            self.assertEqual(entries[0], {"hooks": [mine]})
+            self.assertEqual(len(entries), 2)
+            self.assertIn("agent-bus-hook", entries[1]["hooks"][0]["command"])
+
     def test_refuses_to_touch_a_development_clone(self) -> None:
         self.assertEqual(self.install("--port", "1").returncode, 0)
         subprocess.run([*GIT, "switch", "-q", "-c", "feat/x"], cwd=self.clone, check=True)
