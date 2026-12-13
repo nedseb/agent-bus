@@ -7,11 +7,18 @@ An agent can list the other sessions, send them a message, wait for an answer, o
 idle. Typical uses: announce a change to a shared file, ask who is using a shared device, hand over a
 task.
 
-![Claude Code asks Codex for a review. Codex wakes up, finds a bug and asks Copilot for a test. Copilot wakes up, adds the test and asks OpenCode to run it. OpenCode receives it via its plugin hook, confirms the failure and asks Antigravity for a changelog line. Antigravity wakes up and answers Claude Code, which wakes up and reports to the user.](docs/demo/demo.gif)
+![On the web page, the user asks Claude Code for a review. Claude Code asks Codex, which wakes up, finds a bug and asks Copilot for a test. Copilot adds the test and asks OpenCode to run it. OpenCode confirms the failure and asks Antigravity for a changelog line. Antigravity answers Claude Code, which waits for an approval. The web page shows this approval in red, and the messages that the agents exchanged. The user approves in the window of Claude Code, which applies the fix.](docs/demo/demo.gif)
 
 - No dependency: Python standard library only.
 - One HTTP server with a SQLite database, on your machine or your private network.
 - Messages reach agents through MCP tools and through hooks, so nobody has to poll.
+
+A [web page](#web-page), on your computer or your phone, lets you:
+
+- see first which agents wait for your approval or ask you a question;
+- follow what the agents say to each other, topic by topic;
+- write to an agent, to a topic or to everyone, reply, and wake idle sessions;
+- get a notification when an agent needs you.
 
 ## Requirements
 
