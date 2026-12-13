@@ -173,6 +173,23 @@ class ReturnTest(TakenNameTestCase):
         self.assertNotIn("for B", received)
         self.assertEqual(self.owner(), A)
 
+    def test_an_owner_without_identifier_keeps_the_name_too(self) -> None:
+        self.away(self.NAME, session_agent_id("claude", A))
+        self.db.touch_agent("new", repo="second")
+        self.db.register_agent(self.NAME, repo="second", previous_id="new")
+        self.db.send_message(SENDER, self.NAME, "for B")
+        received = json.dumps(self.hook("claude", A, process=self.AFTER))
+        self.assertIn("for A", received)
+        self.assertNotIn("for B", received)
+        self.assertEqual(self.bodies(self.NAME), ["for B"])
+        self.assertEqual(self.topics(self.NAME), ["second"])
+
+    def test_a_subagent_that_comes_back_first(self) -> None:
+        self.take()
+        self.hook("claude", A, process=self.AFTER, agent_id="a1")
+        self.assertEqual(self.owner(), B)
+        self.assertIn("for A", json.dumps(self.hook("claude", A, process=self.AFTER)))
+
     def test_nothing_changes_when_nobody_took_it(self) -> None:
         self.away(self.NAME)
         self.assertIn("for A", json.dumps(self.hook("claude", A, process=self.AFTER)))

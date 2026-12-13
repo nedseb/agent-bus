@@ -29,4 +29,6 @@ still known under another name.
 The client says that a name was chosen by this conversation only. If another session has it and was seen in the last 24
 hours, the bus refuses the contact. The client then forgets the name, uses the automatic one and sends the contact
 again. If the other session is gone too, the one that comes back takes the name, by the same rule as `bus_register`.
-The notice is lost when the first contact is the end of a turn, which cannot show anything.
+When the owner has no identifier, the name is only given to a session that the bus did not know: it chose the name before
+its first hook. The notice is lost when the first contact is the end of a turn or the hook of a subagent, which cannot
+show anything. `bus_send_message` does not check the name: a hook or another tool does it before, unless the hooks fail.

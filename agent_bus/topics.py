@@ -141,6 +141,12 @@ def _has_history(conn: sqlite3.Connection, session_key: str) -> bool:
     )
 
 
+def is_known(conn: sqlite3.Connection, session_key: str) -> bool:
+    """Tell whether this session already contacted the bus, under any name."""
+    named = conn.execute("SELECT 1 FROM agents WHERE session_key = ? LIMIT 1", (session_key,)).fetchone()
+    return named is not None or _has_history(conn, session_key)
+
+
 def change_key(conn: sqlite3.Connection, agent_id: str, old: str, new: str, known_session: bool) -> None:
     """Give `agent_id` a new session key, and carry over what its session had under the old one.
 

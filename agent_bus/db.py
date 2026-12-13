@@ -320,6 +320,14 @@ class AgentBusDB:
         return agent
 
     @staticmethod
+    def _is_of_another(conn: sqlite3.Connection, owner: sqlite3.Row, session_id: str) -> bool:
+        """Tell whether a name belongs to another session than the one that chose it."""
+        if owner["session_key"] != owner["agent_id"]:
+            return bool(owner["session_key"] != session_id)
+        # Its owner gave no identifier. It is this session before its first hook, unless the bus already knew it
+        return topics.is_known(conn, session_id)
+
+    @staticmethod
     def _free_name(conn: sqlite3.Connection, owner: sqlite3.Row) -> None:
         """Forget what the bus knew under the name of a session that is gone: another one takes this name."""
         name = owner["agent_id"]
@@ -367,7 +375,7 @@ class AgentBusDB:
         with self._lock, self._connect() as conn:
             row = conn.execute("SELECT * FROM agents WHERE agent_id = ?", (agent_id,)).fetchone()
             session_id = str((metadata_update or {}).get("session_id") or "")
-            if chosen and session_id and row is not None and row["session_key"] not in (session_id, agent_id):
+            if chosen and session_id and row is not None and self._is_of_another(conn, row, session_id):
                 if SessionState.of(row, now).reachable:
                     raise NameTaken(f"Another session took the name `{agent_id}`.")
                 self._free_name(conn, row)
