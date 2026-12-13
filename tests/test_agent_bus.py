@@ -17,7 +17,13 @@ from pathlib import Path
 from unittest import mock
 
 from agent_bus.client import AgentBusClient, AgentBusError
-from agent_bus.config import session_agent_id, short_hostname
+from agent_bus.config import (
+    detect_ancestor_scope,
+    load_config,
+    resolve_agent_id,
+    session_agent_id,
+    short_hostname,
+)
 from agent_bus.db import AgentBusDB
 from agent_bus.hook import run_hook
 from agent_bus.mcp_server import MCPBusServer
@@ -405,6 +411,26 @@ class TestAgentBus(unittest.TestCase):
         self.assertNotEqual(id_a, id_b)
         self.assertEqual(agents[id_a]["metadata"]["session_id"], sid_a)
         self.assertEqual(agents[id_b]["metadata"]["session_id"], sid_b)
+
+    def test_leftover_global_name_is_not_shared_by_sessions(self) -> None:
+        (self.cfg_dir / "agent_id_codex.txt").write_text("codex@old\n", encoding="utf-8")
+        cfg = load_config(self.cfg_path)
+        ids = [
+            resolve_agent_id("codex", cfg, cwd=str(self.base), session_id=sid, scope_key=scope)
+            for sid, scope in (("aaaaaaaa-1", "pid_1"), ("bbbbbbbb-2", "pid_2"))
+        ]
+        self.assertEqual(ids, [session_agent_id("codex", "aaaaaaaa-1"), session_agent_id("codex", "bbbbbbbb-2")])
+        # The MCP server has no session id: it must find the name saved by the hook of its own session
+        self.assertEqual(resolve_agent_id("codex", cfg, cwd=str(self.base), scope_key="pid_2"), ids[1])
+
+    def test_antigravity_process_name_is_detected(self) -> None:
+        parents = {os.getpid(): (4242, "python3", "1"), 4242: (1, "agy", "99")}
+        with (
+            mock.patch.dict(os.environ),
+            mock.patch("agent_bus.config._proc_parent_and_comm", side_effect=lambda pid: parents[pid]),
+        ):
+            os.environ.pop("AGENT_BUS_SCOPE", None)
+            self.assertEqual(detect_ancestor_scope("antigravity"), "pid_4242_99")
 
     def test_two_mcp_sessions_same_cwd_isolated(self) -> None:
         cur_cwd = os.getcwd()

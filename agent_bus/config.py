@@ -100,7 +100,7 @@ def detect_ancestor_scope(client_type: str) -> str:
     if client_type == "claude":
         targets: tuple[str, ...] = ("claude",)
     elif client_type == "antigravity":
-        targets = ("language_server", "antigravity")
+        targets = ("agy", "language_server", "antigravity")
     elif client_type == "codex":
         targets = ("codex",)
     else:
@@ -153,6 +153,7 @@ def get_saved_agent_id(
     config_dir: str | Path | None = None,
     cwd: str | Path | None = None,
     scope_key: str | None = None,
+    allow_unscoped: bool = True,
 ) -> str:
     """Read the last registered agent ID for this client type and scope."""
     candidates: list[Path] = []
@@ -160,7 +161,8 @@ def get_saved_agent_id(
         candidates.append(_state_file(client_type, config_dir, scope_key=scope_key))
     elif cwd:
         candidates.append(_state_file(client_type, config_dir, cwd=cwd))
-    candidates.append(_state_file(client_type, config_dir))
+    if allow_unscoped:
+        candidates.append(_state_file(client_type, config_dir))
     for path in candidates:
         if path.is_file():
             try:
@@ -203,9 +205,11 @@ def resolve_agent_id(
     effective_scope = scope_key if scope_key is not None else detect_ancestor_scope(client_type)
 
     if session_id:
-        # Prefer an explicit custom name saved for THIS exact session scope
+        # Prefer an explicit custom name saved for THIS exact session scope, never a global leftover
         saved_scoped = (
-            get_saved_agent_id(client_type, cfg.get("config_dir"), cwd=cwd, scope_key=effective_scope)
+            get_saved_agent_id(
+                client_type, cfg.get("config_dir"), cwd=cwd, scope_key=effective_scope, allow_unscoped=False
+            )
             if (effective_scope or cwd)
             else ""
         )
