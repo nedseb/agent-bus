@@ -1,6 +1,6 @@
 # Proposal
 
-Second part of the answer to issue [#26](https://github.com/nedseb/agent-bus/issues/26). It needs
+Answers issue [#31](https://github.com/nedseb/agent-bus/issues/31), second of two changes. It needs
 `web-page-reading`, to be released first; what its use teaches may change this
 proposal before it is applied.
 
