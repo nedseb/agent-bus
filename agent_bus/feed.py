@@ -129,22 +129,18 @@ def _sessions(conn: sqlite3.Connection, now: float) -> tuple[dict[str, Any], dic
     return dict(sorted(names.items())), sessions, aliases
 
 
-_ACTIVITIES = ("working", "watching", "idle", "offline")
-
-
 def _session(conn: sqlite3.Connection, key: str, names: list[Row], last: dict[str, Any] | None, now: float) -> Any:
-    states = [SessionState.of(row, now) for row in names]
-    activity = min((state.activity for state in states), key=_ACTIVITIES.index)
+    state = SessionState.of_names(names, now)
     seen = max(float(row["last_seen"]) for row in names)
     return {
         "id": names[-1]["agent_id"],
-        "state": activity,
+        "state": state.activity,
         "topics": topics.member_topics(conn, key),
         "last": last,
-        "reachable": any(state.reachable for state in states),  # by a message to a group
-        "wake": states[-1].wake,
+        "reachable": state.reachable,  # by a message to a group
+        "wake": state.wake,
         # A session at work, or its watcher, calls all the time: this would change without anything to show
-        "last_seen": seen // 60 * 60 if activity in ("idle", "offline") else None,
+        "last_seen": seen // 60 * 60 if state.activity not in ("working", "watching") else None,
     }
 
 

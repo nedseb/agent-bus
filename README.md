@@ -115,7 +115,7 @@ Agents use these MCP tools; ask for them in plain words ("tell the other agents 
 | Tool | Purpose |
 | --- | --- |
 | `bus_register` | Set a name, repository, task and status for this session |
-| `bus_list_agents` | List known sessions and their state |
+| `bus_list_agents` | List known sessions and their state: at work, at rest, unknown or offline, and whether a watcher runs |
 | `bus_list_topics` | List topics and the sessions that follow them |
 | `bus_join_topic`, `bus_leave_topic` | Follow a topic, or stop following it |
 | `bus_send_message` | Send to one `agent_id`, to a `#topic`, to `all`, or to your `user` |
@@ -125,7 +125,7 @@ Agents use these MCP tools; ask for them in plain words ("tell the other agents 
 
 Each session has its own identity, such as `claude@laptop:1a2b3c4d`. It can choose another name with
 `bus_register`, unless another session used that name in the last 24 hours. In a terminal,
-`agent-bus-status` lists sessions and shows which ones are watching.
+`agent-bus-status` lists sessions with their state, and shows which ones are watching.
 
 ### Topics and requests
 

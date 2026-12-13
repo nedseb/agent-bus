@@ -129,6 +129,20 @@ class InstallTest(unittest.TestCase):
             self.assertEqual(len(entries), 2)
             self.assertIn("agent-bus-hook", entries[1]["hooks"][0]["command"])
 
+    def test_antigravity_reports_the_start_and_the_end_of_a_turn(self) -> None:
+        (self.home / ".gemini/antigravity").mkdir(parents=True)
+        path = self.home / ".gemini/config/hooks.json"
+        path.parent.mkdir()
+        mine = {"Stop": [{"type": "command", "command": "/usr/bin/my-own-hook"}]}
+        path.write_text(json.dumps({"mine": mine}))
+        result = self.install("--port", "1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        hooks = json.loads(path.read_text())
+        self.assertEqual(hooks["mine"], mine)
+        self.assertEqual(sorted(hooks["agent-bus-inbox"]), ["PreInvocation", "Stop"])
+        for handlers in hooks["agent-bus-inbox"].values():
+            self.assertIn("agent-bus-hook --client antigravity", handlers[0]["command"])
+
     def test_refuses_to_touch_a_development_clone(self) -> None:
         self.assertEqual(self.install("--port", "1").returncode, 0)
         subprocess.run([*GIT, "switch", "-q", "-c", "feat/x"], cwd=self.clone, check=True)

@@ -14,6 +14,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from .config import load_config
 from .db import AgentBusDB
+from .session_state import ONLINE_SECONDS
 from .titles import TITLE_HEADER
 from .topics import UnknownTopic
 from .user import refuse_reserved
@@ -220,9 +221,9 @@ class AgentBusHandler(BaseHTTPRequestHandler):
             except ValueError:
                 grace = 5.0
             try:
-                busy_ttl = max(0.0, float(qs.get("busy_ttl_seconds", ["600"])[0]))
+                busy_ttl = max(0.0, float(qs.get("busy_ttl_seconds", [ONLINE_SECONDS])[0]))
             except ValueError:
-                busy_ttl = 600.0
+                busy_ttl = ONLINE_SECONDS
             try:
                 max_idle_age = max(0.0, float(qs.get("max_idle_age_seconds", ["86400"])[0]))
             except ValueError:

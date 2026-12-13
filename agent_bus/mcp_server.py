@@ -22,7 +22,7 @@ from .config import (
     save_agent_id,
     short_hostname,
 )
-from .format import approval_hint, hints, missed_line
+from .format import approval_hint, hints, missed_line, state_text
 from .version import get_version
 
 PROTOCOL_VERSION = "2024-11-05"
@@ -426,15 +426,12 @@ class MCPBusServer:
                     return self._text(f"No agents registered yet. Your current ID is `{self.agent_id}`.")
                 lines = [f"Your ID: `{self.agent_id}`", ""]
                 for a in agents:
-                    state = "online" if a.get("online") else "offline"
-                    watch_part = ", watching" if a.get("watching") else ""
-                    status_part = f", {a['status']}" if a.get("status") else ""
-                    status_part += ", waits for its user" if a.get("waits_for_user") else ""
+                    state = state_text(a) + (", waits for its user" if a.get("waits_for_user") else "")
                     task_part = f" — {a['task']}" if a.get("task") else ""
                     repo_part = f" [{a['repo']}]" if a.get("repo") else ""
                     topic_part = f" {_topic_names(a['topics'])}" if a.get("topics") else ""
                     lines.append(
-                        f"- `{a['agent_id']}` ({a['client_type']}@{a['hostname']}, {state}{status_part}{watch_part}){repo_part}{topic_part}{task_part} (last seen {_fmt_ts(a['last_seen'])})"
+                        f"- `{a['agent_id']}` ({a['client_type']}@{a['hostname']}, {state}){repo_part}{topic_part}{task_part} (last seen {_fmt_ts(a['last_seen'])})"
                     )
                 return self._text("\n".join(lines))
 

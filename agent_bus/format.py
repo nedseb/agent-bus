@@ -19,6 +19,19 @@ def format_time(ts: float) -> str:
     return datetime.fromtimestamp(ts, tz=UTC).astimezone().strftime("%H:%M:%S")
 
 
+_STATES = {"working": "at work", "watching": "", "idle": "at rest", "unreported": "state unknown", "offline": "offline"}
+
+
+def state_text(agent: dict[str, Any]) -> str:
+    """Say in which state a session is, from its entry in the list of agents."""
+    status, watching = str(agent.get("status") or ""), "watching" if agent.get("watching") else ""
+    if agent.get("state") not in _STATES:  # an older server
+        return ", ".join(filter(None, ["online" if agent.get("online") else "offline", status, watching]))
+    state = "idle" if agent["state"] == "watching" and status == "idle" else agent["state"]
+    own_words = "" if status in ("busy", "idle", "active") else status
+    return ", ".join(filter(None, [_STATES[state], own_words, watching]))
+
+
 def _audience(message: dict[str, Any]) -> str:
     target = str(message.get("to_agent", ""))
     if target == "all":

@@ -4,7 +4,8 @@ import json
 import unittest
 from typing import Any
 
-from agent_bus.session_state import SessionState
+from agent_bus.format import state_text
+from agent_bus.session_state import ONLINE_SECONDS, SessionState
 
 NOW = 1_800_000_000.0
 MINUTE, HOUR = 60.0, 3600.0
@@ -45,15 +46,35 @@ class ActivityTest(unittest.TestCase):
         cases = [
             (state("busy"), "working"),
             (state("idle"), "idle"),
-            (state("active"), "idle"),
+            (state("active"), "unreported"),
+            (state("reviewing"), "unreported"),
+            (state("active", watched=1), "watching"),
             (state("idle", watched=1), "watching"),
             (state("busy", watched=1), "working"),
             (state("busy", silent=16 * MINUTE), "offline"),
             (state("idle", silent=16 * MINUTE), "offline"),
+            (state("active", silent=16 * MINUTE), "offline"),
         ]
         for found, expected in cases:
             with self.subTest(found):
                 self.assertEqual(found.activity, expected)
+
+
+class SeveralNamesTest(unittest.TestCase):
+    def of(self, *names: tuple[str, float]) -> SessionState:
+        rows = [
+            {"client_type": "claude", "status": s, "last_seen": NOW - silent, "metadata": "{}"} for s, silent in names
+        ]
+        return SessionState.of_names(rows, NOW)
+
+    def test_the_current_name_says_what_the_session_does(self) -> None:
+        self.assertEqual(self.of(("busy", 60), ("idle", 10)).activity, "idle")
+        self.assertEqual(self.of(("idle", 60), ("busy", 10)).activity, "working")
+        self.assertEqual(self.of(("busy", 60), ("idle", 10)).wake, "group")
+
+    def test_a_contact_under_any_name_counts(self) -> None:
+        found = self.of(("active", 10), ("idle", 20 * MINUTE))
+        self.assertEqual((found.silent, found.activity), (10, "idle"))
 
 
 class WakeTest(unittest.TestCase):
@@ -72,21 +93,50 @@ class WakeTest(unittest.TestCase):
             with self.subTest(found):
                 self.assertEqual(found.wake, "")
 
+    def test_a_session_interrupted_during_its_turn(self) -> None:
+        self.assertEqual(state("busy", silent=15 * MINUTE).wake, "")
+        self.assertEqual(state("busy", silent=15 * MINUTE + 1).wake, "group")
+        self.assertEqual(state("busy", silent=15 * MINUTE + 1, client="copilot-vscode").wake, "")
+        self.assertEqual(state("busy", silent=25 * HOUR).wake, "")
+
     def due(self, found: SessionState) -> bool:
-        return found.wake_due(grace_seconds=5, busy_ttl_seconds=600, max_idle_age_seconds=24 * HOUR)
+        return found.wake_due(grace_seconds=5, busy_ttl_seconds=ONLINE_SECONDS, max_idle_age_seconds=24 * HOUR)
 
     def test_the_wake_daemon_waits_for_the_end_of_the_turn(self) -> None:
         self.assertFalse(self.due(state(silent=4)))
         self.assertTrue(self.due(state(silent=5)))
 
     def test_a_session_silent_for_too_long_is_no_longer_at_work(self) -> None:
-        self.assertFalse(self.due(state("busy", silent=599)))
-        self.assertTrue(self.due(state("busy", silent=600)))
+        self.assertFalse(self.due(state("busy", silent=15 * MINUTE - 1)))
+        self.assertTrue(self.due(state("busy", silent=15 * MINUTE)))
 
     def test_the_wake_daemon_leaves_the_others_alone(self) -> None:
         for found in (state("active", silent=HOUR), state(silent=25 * HOUR), state(silent=60, watched=1)):
             with self.subTest(found):
                 self.assertFalse(self.due(found))
+
+
+class TextTest(unittest.TestCase):
+    def test_agents_read_the_words_of_the_page(self) -> None:
+        known = {"online": True, "status": "idle", "watching": False}
+        cases = [
+            ({**known, "status": "busy", "state": "working"}, "at work"),
+            ({**known, "state": "idle"}, "at rest"),
+            ({**known, "status": "active", "state": "unreported"}, "state unknown"),
+            ({**known, "status": "reviewing", "state": "unreported"}, "state unknown, reviewing"),
+            ({**known, "online": False, "state": "offline"}, "offline"),
+            # bus-watch.md: an agent looks for this word before it starts its watcher
+            ({**known, "watching": True, "state": "watching"}, "at rest, watching"),
+            ({**known, "status": "busy", "watching": True, "state": "working"}, "at work, watching"),
+            ({**known, "status": "active", "watching": True, "state": "watching"}, "watching"),
+        ]
+        for agent, expected in cases:
+            with self.subTest(expected):
+                self.assertEqual(state_text(agent), expected)
+
+    def test_a_server_that_does_not_give_the_state(self) -> None:
+        self.assertEqual(state_text({"online": True, "status": "busy", "watching": True}), "online, busy, watching")
+        self.assertEqual(state_text({"online": False, "status": "idle"}), "offline, idle")
 
 
 if __name__ == "__main__":

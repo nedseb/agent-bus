@@ -392,9 +392,9 @@ class FeedTest(WebTestCase):
         self.assertEqual(
             {name: s["state"] for name, s in sessions.items()},
             {
-                "claude@h:a": "idle",
+                "claude@h:a": "unreported",
                 "codex@h:b": "idle",
-                "antigravity@h:c": "idle",
+                "antigravity@h:c": "unreported",
                 "claude@h:busy": "working",
                 "claude@h:watch": "watching",
                 "claude@h:off": "offline",
@@ -422,6 +422,10 @@ class FeedTest(WebTestCase):
         self.db.register_agent("claude@h:new", "claude", "h", previous_id="claude@h:a")
         state = self.state(self.cookie)
         self.assertEqual(sorted(s["id"] for s in state["sessions"]), ["claude@h:new", "codex@h:b"])
+        self.db.touch_agent("claude@h:a", status="busy")
+        self.db.touch_agent("claude@h:new", status="idle")
+        (session,) = [s for s in self.state(self.cookie)["sessions"] if s["id"] == "claude@h:new"]
+        self.assertEqual((session["state"], session["wake"]), ("idle", "group"))
         agents = state["agents"]
         self.assertEqual(agents["claude@h:new"]["since"], agents["claude@h:a"]["since"])
         self.assertEqual(state["agents"]["claude@h:a"]["session"], state["agents"]["claude@h:new"]["session"])
