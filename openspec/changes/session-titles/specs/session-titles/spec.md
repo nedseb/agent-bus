@@ -3,8 +3,9 @@
 ## ADDED Requirements
 
 ### Requirement: The bus learns the title of a conversation
-The hooks SHALL send the bus the title that the client gave to the conversation of the session, for Claude Code, Codex,
-Copilot, Antigravity and OpenCode. A new title MUST replace the previous one at the next activity of the session.
+The hooks SHALL send the bus the title that the client gave to the conversation of the session, for Claude Code,
+Codex, Copilot, Antigravity and OpenCode. A new title MUST replace the previous one at the next activity of the
+session.
 
 #### Scenario: Titled conversation
 - **WHEN** a Codex conversation is titled "Review of the installer" and its hooks run
@@ -15,8 +16,8 @@ Copilot, Antigravity and OpenCode. A new title MUST replace the previous one at 
 - **THEN** the bus knows the new title
 
 ### Requirement: A missing title never disturbs the agent
-When a title is absent, unreadable or slow to read, the hook MUST behave as without titles: messages are delivered, and
-the agent sees no error.
+When a title is absent, unreadable or slow to read, the hook MUST behave as without titles: messages are delivered,
+and the agent sees no error.
 
 #### Scenario: Unknown file format
 - **WHEN** an update of a client changes the file that holds the titles

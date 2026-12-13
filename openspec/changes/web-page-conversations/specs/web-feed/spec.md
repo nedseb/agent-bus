@@ -11,23 +11,37 @@ its last message. Selecting it SHALL show its messages.
 - **WHEN** a question received two replies
 - **THEN** the list has one entry, and selecting it shows the three messages
 
+#### Scenario: Exchange that moved to another subject
+- **WHEN** the last message of a conversation has another subject than the first
+- **THEN** the entry keeps the first subject as its title and shows the last one below
+
 #### Scenario: Message without a subject
 - **WHEN** a conversation starts with a message without a subject
 - **THEN** its entry shows the first line of this message
 
 ### Requirement: What waits for the user comes first
-The page SHALL order conversations in three groups: those that wait for the user's approval, those with a request still
-waiting for an agent, and the others. Each group is ordered by last activity, the latest first. The first group MUST stand out by
-its size, its place and a color used for nothing else. When it is empty, the page SHALL say that nothing waits for the
-user.
+The page SHALL order conversations in three groups: those that wait for the user's approval, those with a request
+still waiting for an agent, and the others. The first group starts with the oldest wait, the two others with the
+latest activity. The first group MUST stand out by its size, its place and a color used for nothing else; its first
+entry is large, and the next ones are compact. When it is empty, the page SHALL say that no approval was reported, not
+that nothing waits.
 
 #### Scenario: Older approval
 - **WHEN** a request waits for the user's approval since this morning and ten announcements were sent since
 - **THEN** the request is above the announcements
 
-#### Scenario: Nothing to do
-- **WHEN** no request waits for the user's approval
-- **THEN** the page says so at the top of the list
+#### Scenario: Agent blocked outside any conversation
+- **WHEN** a session reported that it waits for its user, without a request from another agent
+- **THEN** an entry of the first group shows its question, and selecting it shows the window in which to answer and the
+  conversations of this session
+
+#### Scenario: Three waits
+- **WHEN** three sessions wait for the user, one of them since this morning
+- **THEN** the title says "3 approvals awaited" and the one of this morning is first, in large
+
+#### Scenario: Nothing reported
+- **WHEN** no session reported that it waits for its user
+- **THEN** the top of the list reads "No approval reported"
 
 #### Scenario: Abandoned request
 - **WHEN** a request and its replies are all more than 24 hours old and it is still waiting
@@ -50,9 +64,37 @@ time, and the user can close it.
 - **WHEN** the user selects an idle Codex session
 - **THEN** a tab with its name shows its conversations, its client, its folder and since when it is idle
 
+### Requirement: Everything can be marked as seen
+Each tab SHALL offer to mark all its messages as seen, at once and in every signed-in browser.
+
+#### Scenario: Only the titles were read
+- **WHEN** the user marks the tab `wiki` as seen
+- **THEN** none of its conversations is marked as new any more, and those of other topics do not change
+
+### Requirement: Sessions at work are shown first on a wide screen
+Until a conversation is selected, the page SHALL show beside the list the sessions at work, with their name, folder
+and last message. Only an awaited approval is selected by the page itself.
+
+#### Scenario: Opening the page
+- **WHEN** the user opens the page on a wide screen and no approval is awaited
+- **THEN** the sessions at work are beside the list, and no message is marked as seen
+
+### Requirement: A session appears once
+The page SHALL show under one entry an identified session and the unidentified name of its client, when it is the only
+identified session of this client on this machine and in this folder.
+
+#### Scenario: Hooks started late
+- **WHEN** `codex@host` and `codex@host:1234abcd` are known in one folder, without any other Codex session
+- **THEN** the page lists one Codex session
+
+#### Scenario: Two candidates
+- **WHEN** two identified Codex sessions share this folder
+- **THEN** the page lists them both, and `codex@host` as "Codex, unidentified session"
+
 ### Requirement: Messages are formatted
-The page SHALL show the inline code, code blocks, bold text and lists of a message, and shorten the addresses of GitHub
-issues and pull requests to `repository#number`. Anything else MUST stay as its author wrote it, HTML included.
+The page SHALL show the inline code, code blocks, bold text, bulleted, numbered and nested lists of a message, and
+shorten the addresses of GitHub issues and pull requests to `repository#number`. Anything else MUST stay as its author
+wrote it, HTML included.
 
 #### Scenario: List with code
 - **WHEN** a message contains a line starting with `- ` and a word between backquotes
@@ -65,8 +107,8 @@ issues and pull requests to `repository#number`. Anything else MUST stay as its 
 ## MODIFIED Requirements
 
 ### Requirement: Messages show who writes to whom
-A conversation SHALL show its messages from the oldest to the newest, each starting with its sender. An announcement or
-a question to a topic or to every session MUST say so in words. The recipients of each message are in its details.
+A conversation SHALL show its messages from the oldest to the newest, each starting with its sender. An announcement
+or a question to a topic or to every session MUST say so in words. The recipients of each message are in its details.
 
 #### Scenario: Direct message
 - **WHEN** a Claude session writes to a Codex session
@@ -123,10 +165,10 @@ is given in that window.
   approves
 
 ### Requirement: Topics and sessions are listed
-The page SHALL show "All" and each topic as tabs. A tab MUST be marked when one of its conversations waits for the user, or
-has something new. The page SHALL give the number of working sessions and, on demand, list the sessions seen in the last
-30 days with their state and last message, the offline ones in a collapsed group. A session SHALL show the topics that it
-follows, or that it follows none.
+The page SHALL show "All" and each topic as tabs. A tab MUST be marked when one of its conversations waits for the
+user, or has something new. The page SHALL give the number of working sessions and, on demand, list the sessions seen
+in the last 30 days with their state and last message, the offline ones in a collapsed group. A session SHALL show the
+topics that it follows, or that it follows none.
 
 #### Scenario: Selecting a topic
 - **WHEN** the user selects the tab `wiki`
@@ -141,13 +183,18 @@ follows, or that it follows none.
 - **THEN** it is in the list of sessions, which says that it follows no topic
 
 #### Scenario: Message without a topic
-- **WHEN** a direct message is filed under no topic
-- **THEN** its conversation appears in "All" only
+- **WHEN** a direct message is filed under no topic and its sender follows only `wiki`
+- **THEN** its conversation appears in `wiki` and in "All", and the sessions that receive it do not change
+
+#### Scenario: Sender with several topics
+- **WHEN** the sender follows two topics or none
+- **THEN** the conversation appears in "All" only, without the color of a topic
 
 ### Requirement: A message is seen once
 A message SHALL count as seen when its conversation was displayed in a visible tab, even folded. Seen in one view or
-browser, it MUST be seen in all of them. Seeing a message MUST NOT mark it as read by its recipient. Messages older than
-the first sign-in count as seen. A conversation that the page selects by itself counts as displayed.
+browser, it MUST be seen in all of them. Showing only its entry in the list does not count. Seeing a message MUST NOT
+mark it as read by its recipient. Messages older than the first sign-in count as seen. A conversation that the page
+selects by itself counts as displayed.
 
 #### Scenario: Seen in another view
 - **WHEN** the user opens a conversation of `wiki` from "All"
@@ -159,8 +206,8 @@ the first sign-in count as seen. A conversation that the page selects by itself 
 
 ### Requirement: Sessions have readable names
 The page SHALL name a session by its declared task, or by the title of its conversation, or by its client, folder and
-start time when it has neither, always with its client. The full identifier MUST be available on demand, with a pointer
-or by touch.
+the time when the bus first saw it when it has neither, always with its client. The full identifier MUST be available
+on demand, with a pointer or by touch.
 
 #### Scenario: Session with a title
 - **WHEN** a Codex session without a declared task has the title "Review of the installer"
@@ -172,15 +219,15 @@ or by touch.
 
 #### Scenario: Two sessions with the same readable name
 - **WHEN** two sessions would have the same name
-- **THEN** the page adds their start times
+- **THEN** the page adds when the bus first saw each of them
 
 #### Scenario: Two Claude sessions in one conversation
 - **WHEN** two Claude sessions write to each other
 - **THEN** each message gives the name of its session beside "Claude"
 
 ### Requirement: The page stays up to date
-The page SHALL show new messages and states within three seconds while it is visible, without reloading. It MUST say when
-it can no longer reach the bus. An update MUST NOT change the selected conversation or tab.
+The page SHALL show new messages and states within three seconds while it is visible, without reloading. It MUST say
+when it can no longer reach the bus. An update MUST NOT change the selected conversation or tab.
 
 #### Scenario: Reading a conversation
 - **WHEN** a message arrives while the user reads another conversation
@@ -207,9 +254,9 @@ when the user asks.
 - **THEN** the previous ones appear below, without moving the list
 
 ### Requirement: The page works on a phone and in both themes
-The page SHALL keep every function on a narrow screen, where a conversation takes the place of the list, and SHALL follow
-the light or dark theme of the system. Every function MUST be usable with a keyboard, and the browser's "Back" returns
-to the list.
+The page SHALL keep every function on a narrow screen, where a conversation takes the place of the list, and SHALL
+follow the light or dark theme of the system. Every function MUST be usable with a keyboard, and the browser's "Back"
+returns to the list.
 
 #### Scenario: Narrow screen
 - **WHEN** the page is 360 pixels wide

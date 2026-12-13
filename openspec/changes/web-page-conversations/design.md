@@ -17,7 +17,8 @@ Similar tools were compared before drawing the page:
 | [Linear priority inbox](https://linear.app/changelog/2026-09-03-priority-inbox) | Separates what needs attention from what can wait | The same separation, without settings |
 | [cmux](https://github.com/manaflow-ai/cmux) | Sidebar of sessions with their last notification | The last message under the name of a session |
 
-From their documentation and screenshots, none of them shows which reply is missing in a conversation between several agents.
+From their documentation and screenshots, none of them shows which reply is missing in a conversation between several
+agents.
 
 ## Goals / Non-Goals
 
@@ -39,8 +40,14 @@ server sends the summaries (subject, people, last activity, state, unseen) and, 
 conversation. The page would otherwise load hundreds of bodies to show a list of titles, and would place a late reply
 badly when its question is not loaded.
 
-A conversation has the most pressing state of its requests: approval awaited, then in progress, then none. Its topic is
-that of its first message. Without a subject, its title is the first line of the first message.
+A conversation has the most pressing state of its requests: approval awaited, then in progress, then none. Its topic
+is that of its first message. Without a subject, its title is the first line of the first message.
+
+Long exchanges drift: on the same bus, one has 15 messages and ends on another subject than the first. The title does
+not change, so that the entry stays recognizable, and the subject of the last message is shown below when it differs.
+
+10 of the last 27 conversations had no topic, because their two sessions shared none. For display only, they are
+filed under the topic of the sender when it follows exactly one.
 
 ### 2. Size and place first, one reserved color
 
@@ -56,52 +63,43 @@ color codes would compete. Every state is also given in words.
 
 ### 3. The line is the conversation
 
-Messages are stops on a vertical line, oldest first. The line goes on, dotted, to an empty stop for each expected reply,
-named in words. With more than six recipients, one stop stands for all the missing ones.
+Messages are stops on a vertical line, oldest first. The line goes on, dotted, to an empty stop for each expected
+reply, named in words. With more than six recipients, one stop stands for all the missing ones.
 
-### 4. Titles are read by the hooks
+### 4. Name of a session
 
-The hook runs on the machine of the session and knows its identifier. It reads the title and sends it with the
-metadata that it already sends. The server cannot do it: sessions may be on other machines.
+In order: declared task, title, then "Claude, folder, first seen at 14:05": the bus knows when a session first reached
+it, not when the conversation began. Two sessions with the same name get this time. In a message, the client alone is
+enough, unless two sessions of the same client take part in the conversation.
 
-| Client | Where the title is |
-| --- | --- |
-| Claude Code | Last title line of the conversation file; within 30 KB of the end in 24 of 25 files, and absent in a new one |
-| Codex | `session_index.jsonl`, last line of the session |
-| Antigravity | `conversation_summaries.db` |
-| OpenCode | Its database, or its plugin if it gives the title |
-| Copilot CLI, Copilot in VS Code | `workspace.yaml` of the session; often the whole first request, therefore cut |
-
-Each read is bounded in size and time, read-only, and any error means "no title". Titles are limited to 80 characters on
-one line. `share_titles: false` in `config.json` sends an empty title and removes the one already known.
-
-Asking agents to declare a title was rejected: the `task` field already allows it, and almost no session fills it.
-When a session did declare a task, the page prefers it, because a title can describe the beginning of a long
-conversation only. The page shows the last message for the same reason.
-
-### 5. Name of a session
-
-In order: declared task, title, then "Claude, folder, since 14:05". Two sessions with the same name get their start
-time. In a message, the client alone is enough, unless two sessions of the same client take part in the conversation.
-
-### 6. Replies under the name of the client
-
-When hooks do not run, the MCP server does not know the session and uses `<client>@<machine>`. A reply from this name
-answers a direct request if client, machine and folder are those of the recipient and if this name belongs to no
-identified session. The reply comes from another conversation of the same folder at worst, and it names the request
-explicitly. Group requests keep the strict rule, because silence must not count as agreement there.
-
-### 7. Formatting without HTML
+### 5. Formatting without HTML
 
 A small function turns the text into a list of parts (paragraph, list, code, bold, link) and the page builds elements
 from it, as it does for links today. No HTML is ever interpreted. What it does not recognize stays as written. A
 library was rejected: the page has no dependency and no build.
 
-### 8. A font served by the bus
+### 6. A font served by the bus
 
 Titles use Barlow Semi Condensed, close to the lettering of road signs and buses. The page may load nothing from
 another site, so the two files are in the repository with their license, and the security header allows fonts from the
 bus only. Messages keep the font of the system.
+
+### 7. Seen by opening, or all at once
+
+Scrolling used to mark messages as seen. With a list of titles, a user who reads only the titles would keep everything
+in bold, and the marks would mean nothing. Each tab therefore has a "Mark all as seen" action.
+
+### 8. Sessions at work in the empty pane
+
+On a wide screen, the pane of the conversation is empty until the user selects one. It shows the sessions at work,
+with their last message. Only an awaited approval opens by itself: opening any other would mark it as seen without the
+user.
+
+### 9. One entry for a session that appears twice
+
+When hooks do not run, the MCP server of a session uses the name of the client, and the session appears twice. The
+page merges both when a single identified session of this client exists on the same machine and in the same folder.
+Otherwise nothing says which one it is, and the page shows "Codex, unidentified session".
 
 ## Risks / Trade-offs
 
@@ -119,7 +117,3 @@ right view, since notifications and bookmarks use them.
 
 The pending change `web-page-participation` speaks of the "Waiting" filter and of the feed. Its texts are adapted
 here, so that it can be applied later on the new page.
-
-## Open Questions
-
-- Copilot and OpenCode titles were each seen on one session only: their format must be checked before coding.

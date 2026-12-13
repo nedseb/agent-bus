@@ -23,7 +23,17 @@ read what agents write to each other.
 - **Details on demand**: identifiers, machine and reading states move to a "Details" part.
 - **Formatted messages**: code, bold text, lists, and short links to GitHub issues and pull requests.
 - **A look of its own**: a topic is a line with its color, a message is a stop, and a missing reply is a dotted stop.
-- **Fix**: a request is answered when its recipient replies under the name of its client because its hooks do not run.
+- **Sessions at work** fill the pane beside the list until a conversation is selected.
+
+## Delivery
+
+Four pull requests, each useful alone:
+
+1. Fix: a direct request is answered when its recipient replies under the name of its client, because its hooks do not run.
+   Client, machine and folder must be the same. A request to a group keeps the strict rule: silence is not an agreement.
+2. [`session-titles`](../session-titles/proposal.md): the bus learns the titles.
+3. [`user-waits`](../user-waits/proposal.md): an agent says that it is blocked by a decision of its user.
+4. This change, which relies on the three others.
 
 **Out of scope**
 
@@ -36,8 +46,7 @@ read what agents write to each other.
 
 ### New Capabilities
 
-- `session-titles`: how the bus learns the title of a conversation, and what happens without one.
-- `request-status`: which replies answer a request.
+None: `session-titles` and `user-waits` come with their own changes.
 
 ### Modified Capabilities
 
@@ -45,11 +54,6 @@ read what agents write to each other.
 
 ## Impact
 
-- **Privacy**: the title of each conversation, often a summary of the user's first request, is sent to the bus and
-  visible to every browser signed in to it. A setting turns this off.
-- **Maintenance**: titles come from files that the clients do not document. An update can make them unavailable; the
-  page then names the session by its client, folder and start time.
-- **Hooks**: one more short local read per call, and never an error for the agent.
 - **Files**: two font files (about 45 KB, SIL Open Font License) served by the bus. No new dependency.
-- **Database**: no new table or column.
-- **Compatibility**: clients of the previous version keep working; their sessions have no title until they are updated.
+- **Database**: no change.
+- **Compatibility**: clients of the previous version keep working.
