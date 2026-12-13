@@ -19,7 +19,14 @@ from typing import Any
 from agent_bus.client import AgentBusClient
 from agent_bus.db import AgentBusDB
 from agent_bus.server import AgentBusHTTPServer
-from agent_bus.vscode_wake import CONFIRM_SECONDS, BusyDatabase, UnreadableDatabase, VSCodeWake, find_conversation
+from agent_bus.vscode_wake import (
+    CONFIRM_SECONDS,
+    USED_FILE,
+    BusyDatabase,
+    UnreadableDatabase,
+    VSCodeWake,
+    find_conversation,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 SDK = "2ec87a04-9afd-451a-8e9a-ffba04dce709"
@@ -84,6 +91,7 @@ class VSCodeWakeTest(unittest.TestCase):
             self.client,
             self.vscode_db,
             list(folders or [self.folder]),
+            self.base,
             events.append,
             hostname="host",
             grace_seconds=0.0,
@@ -204,35 +212,58 @@ class VSCodeWakeTest(unittest.TestCase):
 
     # --- Waking once ---
 
-    def test_two_windows_wake_a_conversation_once(self) -> None:
+    def test_one_attempt_for_all_the_windows_and_after_a_restart(self) -> None:
         sent = self.message()
         (one, events_one), (two, events_two) = self.helper(), self.helper(self.base)
+        two.poll()
         one.handle({"type": "claim", "agent": AGENT})
-        two.handle({"type": "claim", "agent": AGENT})
         self.assertEqual(events_one[-1]["wake"]["ids"], [sent])
+        one.handle({"type": "check", "agent": AGENT})
+        self.assertTrue(events_one[-1]["ok"])
+        self.assertIn(sent, self.unread())  # the hooks of the conversation can read it at any time
+        two.handle({"type": "claim", "agent": AGENT})
         self.assertIsNone(events_two[-1]["wake"])
+        restarted, events = self.helper()
+        restarted.poll()
+        self.assertEqual(events, [])
+        new = self.message()
+        restarted.poll()
+        self.assertEqual(events[-1]["wakes"][0]["ids"], [new])
 
-    def test_messages_are_readable_before_the_text_is_sent_and_do_not_wake_again(self) -> None:
+    def test_check_refuses_when_the_wake_up_is_no_longer_needed(self) -> None:
+        def read() -> None:
+            self.client.fetch_inbox(AGENT, mark_read=True)
+
+        def works() -> None:
+            self.session(status="busy")
+
+        for change in (read, works, self.stop_bus):
+            with self.subTest(change=change.__name__):
+                self.session()
+                self.message()
+                helper, events = self.helper()
+                helper.handle({"type": "claim", "agent": AGENT})
+                change()
+                with contextlib.redirect_stderr(io.StringIO()):
+                    helper.handle({"type": "check", "agent": AGENT})
+                self.assertEqual(events[-1], {"type": "checked", "agent": AGENT, "ok": False})
+
+    def test_undo_proposes_the_message_again(self) -> None:
         sent = self.message()
         helper, events = self.helper()
-        helper.handle({"type": "claim", "agent": AGENT})
-        self.assertNotIn(sent, self.unread())
-        helper.handle({"type": "release", "agent": AGENT})
-        self.assertEqual(events[-1], {"type": "released", "agent": AGENT, "ok": True})
-        self.assertIn(sent, self.unread())
         helper.poll()
-        self.assertFalse([w for e in events if e["type"] == "pending" for w in e["wakes"]])
-        helper.handle({"type": "release", "agent": AGENT})
-        self.assertFalse(events[-1]["ok"])
+        helper.handle({"type": "claim", "agent": AGENT})
+        helper.poll()
+        self.assertEqual(events[-1]["wakes"], [])
+        helper.handle({"type": "undo", "agent": AGENT})
+        self.assertEqual(events[-1]["wakes"][0]["ids"], [sent])
 
-    def test_tells_when_the_messages_cannot_be_released(self) -> None:
+    def test_a_damaged_file_does_not_stop_the_wake_ups(self) -> None:
         self.message()
+        (self.base / USED_FILE).write_text("{", encoding="utf-8")
         helper, events = self.helper()
         helper.handle({"type": "claim", "agent": AGENT})
-        self.stop_bus()
-        with contextlib.redirect_stderr(io.StringIO()):
-            helper.handle({"type": "release", "agent": AGENT})
-        self.assertFalse(events[-1]["ok"])
+        self.assertIsNotNone(events[-1]["wake"])
 
     def test_a_declined_message_does_not_come_back_but_a_new_one_does(self) -> None:
         declined = self.message()
@@ -251,7 +282,6 @@ class VSCodeWakeTest(unittest.TestCase):
                 self.message()
                 helper, events = self.helper()
                 helper.handle({"type": "claim", "agent": AGENT})
-                helper.handle({"type": "release", "agent": AGENT})
                 if hook_runs:
                     # The hook can be faster than the extension
                     time.sleep(0.01)

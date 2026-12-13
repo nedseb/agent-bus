@@ -2,9 +2,12 @@
 
 The extension starts one helper per window. They exchange JSON lines:
 
-- helper: `pending` (the complete list, each time it changes), `claimed` and `released` (answers),
+- helper: `pending` (the complete list, each time it changes), `claimed` and `checked` (answers),
   `unconfirmed` (no sign of the conversation after a wake-up);
-- extension: `claim`, `release` before the text is sent or when giving up, `sent`; or `decline`.
+- extension: `claim`, `check` just before sending, then `sent`; `undo` to be asked again; or `decline`.
+
+A message is used for one attempt at most, in all the windows and after a restart of VS Code: the last one used
+is written in a file. The messages themselves stay readable all the time.
 
 The helper ends when its standard input closes. VS Code documents neither its database nor the address
 of a conversation: when anything differs from what is expected, a conversation has no address and is not woken.
@@ -14,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import fcntl
 import json
 import os
 import re
@@ -21,16 +25,17 @@ import selectors
 import sqlite3
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
 from .client import AgentBusClient, AgentBusError
-from .config import short_hostname
+from .config import load_config, short_hostname
 
 CLIENT_TYPE = "copilot-vscode"
-CLAIM_SECONDS = 60.0
 CONFIRM_SECONDS = 20.0
+USED_FILE = "vscode-wakes.json"
+USED_SECONDS = 30 * 86400.0
 _SESSION_URI = re.compile(r"copilotcli:/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
 
@@ -83,6 +88,7 @@ class VSCodeWake:
         client: AgentBusClient,
         db_path: Path,
         folders: list[Path],
+        state_dir: Path,
         send: Callable[[dict[str, Any]], None],
         hostname: str | None = None,
         grace_seconds: float = 5.0,
@@ -91,14 +97,14 @@ class VSCodeWake:
         self.client = client
         self.db_path = db_path
         self.folders = [f.resolve() for f in folders]
+        self.used_path = state_dir / USED_FILE
         self.hostname = hostname or short_hostname()
         self.grace_seconds = grace_seconds
         self._send = send
         self._clock = clock
         self._sent: list[dict[str, Any]] | None = []  # last list given to the extension; None: give it again
-        self._used: set[tuple[str, int]] = set()  # a message never wakes twice
         self._claims: dict[str, dict[str, Any]] = {}
-        self._last_activity: dict[str, float] = {}  # before the claim: a hook can be faster than `sent`
+        self._before: dict[str, int] = {}  # last message used before the claim, for `undo`
         self._unconfirmed: dict[str, tuple[float, float]] = {}  # agent: deadline, last activity before the wake-up
         self._bus_down = False
 
@@ -109,8 +115,42 @@ class VSCodeWake:
         path = Path(cwd).resolve()
         return any(path.is_relative_to(folder) for folder in self.folders)
 
-    def _pending(self) -> list[dict[str, Any]]:
+    @contextlib.contextmanager
+    def _used(self) -> Iterator[dict[str, list[float]]]:
+        """Last message used for each agent and when, shared by the windows; saved at the end of the block."""
+        with self.used_path.open("a+", encoding="utf-8") as file:
+            fcntl.flock(file, fcntl.LOCK_EX)
+            file.seek(0)
+            try:
+                used = dict(json.load(file))
+            except (ValueError, TypeError):
+                used = {}
+            yield used
+            file.seek(0)
+            file.truncate()
+            now = time.time()
+            json.dump({agent: mark for agent, mark in used.items() if now - mark[1] < USED_SECONDS}, file)
+
+    def _last_used(self) -> dict[str, int]:
+        try:
+            used = json.loads(self.used_path.read_text(encoding="utf-8"))
+            return {agent: int(mark[0]) for agent, mark in used.items()}
+        except (OSError, ValueError, TypeError, AttributeError, IndexError):
+            return {}  # missing, or being written by another window: `_use` decides under the lock
+
+    def _use(self, agent: str, last_id: int) -> bool:
+        """Reserve the messages up to `last_id`; False if another window has already done it."""
+        with self._used() as used:
+            before = int(used.get(agent, [0, 0])[0])
+            if before >= last_id:
+                return False
+            self._before[agent] = before
+            used[agent] = [last_id, time.time()]
+        return True
+
+    def _pending(self, include_used: bool = False) -> list[dict[str, Any]]:
         wakes = []
+        last_used = {} if include_used else self._last_used()
         for item in self.client.fetch_wake_pending(
             self.hostname, grace_seconds=self.grace_seconds, client_type=CLIENT_TYPE
         ):
@@ -121,7 +161,7 @@ class VSCodeWake:
                 if m["wake"]
                 and m["to_agent"] != "all"
                 and not m["to_agent"].startswith("#")
-                and (agent["agent_id"], m["id"]) not in self._used
+                and m["id"] > last_used.get(agent["agent_id"], 0)
             ]
             if not messages or agent["status"] != "idle" or not self._in_window(agent):
                 continue
@@ -172,48 +212,46 @@ class VSCodeWake:
             if wake is None:
                 self._sent = None
             self._send({"type": "claimed", "agent": agent, "wake": wake})
-        elif kind == "decline":
-            self._use(agent, [int(i) for i in command.get("ids", [])])
+        elif kind == "check":
+            self._send({"type": "checked", "agent": agent, "ok": self._still_waits(agent)})
+        elif kind == "sent" and agent in self._claims:
+            self._unconfirmed[agent] = (self._clock() + CONFIRM_SECONDS, float(self._claims[agent]["last_seen"]))
+        elif kind == "undo" and agent in self._claims:
+            with contextlib.suppress(OSError):
+                self._undo(agent)
             self.poll()
-        elif kind == "release":
-            self._send({"type": "released", "agent": agent, "ok": self._give_back(agent)})
-        elif kind == "sent":
-            self._unconfirmed[agent] = (self._clock() + CONFIRM_SECONDS, self._last_activity.pop(agent, 0.0))
-
-    def _use(self, agent: str, ids: list[int]) -> None:
-        self._used.update((agent, i) for i in ids)
+        elif kind == "decline" and command.get("ids"):
+            with contextlib.suppress(OSError):
+                self._use(agent, max(int(i) for i in command["ids"]))
+            self.poll()
 
     def _claim(self, agent: str) -> dict[str, Any] | None:
-        """Reserve the messages of a conversation, unless they were read or it started to work meanwhile."""
+        """Reserve the wake-up of a conversation, unless its messages were read or it started to work meanwhile."""
         try:
             wake = next((w for w in self._pending() if w["agent"] == agent and "uri" in w), None)
-            if wake is None:
+            if wake is None or not self._use(agent, max(wake["ids"])):
                 return None
-            _, claimed = self.client.claim_messages(agent, wake["ids"], ttl_seconds=CLAIM_SECONDS)
-        except AgentBusError as exc:
+        except (AgentBusError, OSError) as exc:
             sys.stderr.write(f"claim failed: {exc}\n")
             return None
-        if not claimed:
-            return None
-        self._claims[agent] = {**wake, "ids": claimed}
-        self._last_activity[agent] = float(wake["last_seen"])
-        return self._claims[agent]
+        self._claims[agent] = wake
+        return wake
 
-    def _give_back(self, agent: str) -> bool:
-        """Make the messages readable again: the hooks of the conversation read them as soon as its turn starts."""
-        claim = self._claims.pop(agent, None)
-        if claim is None:
-            return False
-        self._use(agent, claim["ids"])
-        return self._release(agent, claim["ids"])
-
-    def _release(self, agent: str, ids: list[int]) -> bool:
+    def _still_waits(self, agent: str) -> bool:
+        """The conversation is still idle, with the same address, and has not read its messages."""
+        claim = self._claims.get(agent)
         try:
-            self.client.release_claims(agent, ids)
-            return True
+            now = next((w for w in self._pending(include_used=True) if w["agent"] == agent), None)
         except AgentBusError as exc:
-            sys.stderr.write(f"release failed, the messages come back in {CLAIM_SECONDS:.0f} s: {exc}\n")
+            sys.stderr.write(f"check failed: {exc}\n")
             return False
+        return bool(claim and now and now.get("uri") == claim["uri"] and set(claim["ids"]) & set(now["ids"]))
+
+    def _undo(self, agent: str) -> None:
+        claim = self._claims.pop(agent)
+        with self._used() as used:
+            if int(used.get(agent, [0, 0])[0]) == max(claim["ids"]):
+                used[agent] = [self._before[agent], time.time()]
 
     def _last_seen(self, agent: str) -> float:
         agents = self.client.list_agents(online_only=False)
@@ -227,11 +265,6 @@ class VSCodeWake:
                 del self._unconfirmed[agent]
                 self._send({"type": "unconfirmed", "agent": agent})
 
-    def close(self) -> None:
-        for agent, claim in self._claims.items():
-            self._release(agent, claim["ids"])
-        self._claims.clear()
-
 
 def run(wake: VSCodeWake, fd: int, interval: float) -> None:
     """Poll the bus and obey the extension until `fd` closes."""
@@ -239,22 +272,19 @@ def run(wake: VSCodeWake, fd: int, interval: float) -> None:
     selector.register(fd, selectors.EVENT_READ)
     buffer = b""
     next_poll = 0.0
-    try:
-        while True:
-            if (now := time.monotonic()) >= next_poll:
-                wake.poll()
-                next_poll = now + interval
-            if not selector.select(max(0.0, next_poll - time.monotonic())):
-                continue
-            data = os.read(fd, 65536)
-            if not data:
-                return
-            *lines, buffer = (buffer + data).split(b"\n")
-            for line in lines:
-                if line.strip():
-                    wake.handle(json.loads(line))
-    finally:
-        wake.close()
+    while True:
+        if (now := time.monotonic()) >= next_poll:
+            wake.poll()
+            next_poll = now + interval
+        if not selector.select(max(0.0, next_poll - time.monotonic())):
+            continue
+        data = os.read(fd, 65536)
+        if not data:
+            return
+        *lines, buffer = (buffer + data).split(b"\n")
+        for line in lines:
+            if line.strip():
+                wake.handle(json.loads(line))
 
 
 def main() -> None:
@@ -268,7 +298,8 @@ def main() -> None:
     def send(event: dict[str, Any]) -> None:
         print(json.dumps(event), flush=True)
 
-    wake = VSCodeWake(AgentBusClient(config_path=args.config), args.db, args.folder, send)
+    state_dir = Path(load_config(args.config)["config_dir"])
+    wake = VSCodeWake(AgentBusClient(config_path=args.config), args.db, args.folder, state_dir, send)
     with contextlib.suppress(KeyboardInterrupt, BrokenPipeError):
         run(wake, sys.stdin.fileno(), max(0.5, args.interval))
 

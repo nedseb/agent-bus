@@ -173,6 +173,7 @@ The installer adds a small extension to VS Code. It does nothing until you chang
   `agent-bus` tools, it waits for your answer.
 - The chat opens for a moment in an editor tab, then goes to the chat panel. What you had started to
   write in a chat is kept. VS Code can attach the file you are editing, as when you write to the chat.
+- If two open tabs have the same title, nothing is sent: rename one of the chats.
 - The folder of the chat must be open in a local window of VS Code.
 - A notification hides behind the bell after a few seconds. The log is in the output panel, under
   `agent-bus`.

@@ -24,13 +24,14 @@ const PUBLIC_TABS = [
   vscode.TabInputTerminal,
 ];
 const isChat = (tab) => tab.input !== undefined && !PUBLIC_TABS.some((type) => tab.input instanceof type);
+const describe = (tab) => ({ label: tab.label, chat: isChat(tab) });
 
 const ui = {
   activeTab: () => {
     const tab = activeTab();
-    return tab && { label: tab.label, chat: isChat(tab) };
+    return tab && describe(tab);
   },
-  tabCount: () => vscode.window.tabGroups.all.reduce((count, group) => count + group.tabs.length, 0),
+  tabs: () => vscode.window.tabGroups.all.flatMap((group) => group.tabs.map(describe)),
   open: (uri) => vscode.commands.executeCommand("vscode.open", vscode.Uri.parse(uri, true), { preview: false }),
   send: (query) => vscode.commands.executeCommand("workbench.action.chat.open", { query, preserveInput: true }),
   moveToPanel: () => vscode.commands.executeCommand("workbench.action.chat.openInSidebar"),
@@ -57,7 +58,7 @@ class Helper {
       const event = JSON.parse(line);
       if (event.type === "pending") waker.pending(event.wakes).catch((error) => this.log(String(error)));
       else if (event.type === "claimed") this.answer(`claim ${event.agent}`, event.wake);
-      else if (event.type === "released") this.answer(`release ${event.agent}`, event.ok);
+      else if (event.type === "checked") this.answer(`check ${event.agent}`, event.ok);
       else if (event.type === "unconfirmed") waker.unconfirmed(event.agent);
     });
     child.on("close", () => {
@@ -72,7 +73,7 @@ class Helper {
     clearTimeout(this.timer);
     const child = this.child;
     this.child = undefined;
-    child?.stdin.end(); // it gives back the messages that it holds, then ends
+    child?.stdin.end(); // it then ends
   }
 
   write(command) {
@@ -98,8 +99,12 @@ class Helper {
     return this.request("claim", agent);
   }
 
-  release(agent) {
-    return this.request("release", agent);
+  check(agent) {
+    return this.request("check", agent);
+  }
+
+  undo(agent) {
+    this.write({ type: "undo", agent });
   }
 
   sent(agent) {
@@ -120,6 +125,7 @@ function activate(context) {
   let helper;
 
   const stop = () => {
+    waker?.stop();
     helper?.stop();
     helper = waker = undefined;
   };

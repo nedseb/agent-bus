@@ -11,8 +11,11 @@ const SETTLE_MS = 500;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const plain = (text) => String(text).replace(/\s+/g, " ").trim();
-// VS Code makes the links of a notification clickable: leave none
-const readable = (text) => plain(text).replace(/[[\]()<>]/g, "");
+// For notifications: another agent chooses its name. No clickable link, no invisible character, no endless text
+const readable = (text) => {
+  const shown = plain(String(text).replace(/\p{C}/gu, " ")).replace(/[[\]()<>]/g, "");
+  return shown.length > 80 ? `${shown.slice(0, 79)}…` : shown;
+};
 
 class Waker {
   /**
@@ -62,7 +65,7 @@ class Waker {
       `${wake.senders.map(readable).join(", ")} is waiting for the Copilot chat “${readable(wake.title)}”. Wake it? This sends a request to the model.`,
     );
     this.asking.delete(wake.agent);
-    if (accepted) return this.run(wake);
+    if (accepted) return this.run(wake, true);
     this.forget(wake.agent);
     this.helper.decline(wake.agent, wake.ids);
   }
@@ -72,7 +75,7 @@ class Waker {
     this.wakes = this.wakes.filter((wake) => wake.agent !== agent);
   }
 
-  async run({ agent }) {
+  async run({ agent }, accepted = false) {
     if (this.working || this.stopped) return;
     this.working = true;
     this.forget(agent);
@@ -80,43 +83,47 @@ class Waker {
       // The message may have been read since, or another window may be doing it
       const wake = await this.helper.claim(agent);
       if (!wake) return this.log(`${agent}: nothing left to do`);
-      let sent = false;
-      try {
-        sent = await this.deliver(wake);
-      } catch (error) {
-        this.log(`${agent}: ${error}`);
-      }
-      if (!sent) await this.helper.release(agent);
-      this.log(`${agent}: ${sent ? "woken" : "not woken, the message stays unread"}`);
+      const refused = await this.deliver(wake, accepted).catch(String);
+      this.log(`${agent}: ${refused ? `not woken, the message stays unread: ${refused}` : "woken"}`);
     } finally {
       this.working = false;
     }
     await this.consider();
   }
 
-  /** Send the text to the conversation, only if its tab is in front. Returns whether it was sent. */
-  async deliver({ agent, uri, title }) {
-    const inFront = () => {
-      const tab = this.ui.activeTab();
-      return Boolean(tab?.chat) && plain(tab.label) === plain(title);
-    };
-    const before = this.ui.tabCount();
+  /** Send the text to the conversation, only if its tab is in front. Returns why nothing was sent, if so. */
+  async deliver({ agent, uri, title }, accepted) {
+    const named = (tab) => Boolean(tab?.chat) && plain(tab.label) === plain(title);
+    // Two chats can have the same title: the tab is the right one only if no other has it
+    const inFront = () => named(this.ui.activeTab()) && this.ui.tabs().filter(named).length === 1;
+    const back = () => !accepted && this.focused();
+    const before = this.ui.tabs().length;
     await this.ui.open(uri);
     for (let waited = 0; !inFront() && waited < LOAD_MS; waited += 250) await this.wait(250);
     await this.wait(SETTLE_MS);
 
-    const opened = this.ui.tabCount() > before;
-    // The chat reads its messages as soon as its turn starts: release them before, then check the tab again
-    if (!inFront() || !(await this.helper.release(agent)) || !inFront()) {
-      this.log("the conversation did not stay in front, or the bus does not answer");
+    const opened = this.ui.tabs().length > before;
+    if (!inFront()) {
       // A tab in error; never a tab that the user has chosen meanwhile
       if (opened && this.ui.activeTab()?.chat) await this.ui.closeActiveTab();
-      return false;
+      return "the conversation did not come to the front, or another tab has the same title";
     }
-    await this.ui.send(WAKE_TEXT);
-    this.helper.sent(agent);
+    const waiting = await this.helper.check(agent);
+    await this.ui.focusEditor(); // VS Code sends the text to the last chat that had the focus
+
+    // From here to the sending, no pause: what is checked stays true
+    let refused;
+    if (!waiting) refused = "the chat has started or read its messages, or the bus does not answer";
+    else if (this.stopped || this.mode() === "off") refused = "stopped meanwhile";
+    else if (back()) refused = "the user is back in the window";
+    else if (!inFront()) return "another tab came to the front";
+    if (!refused) {
+      await this.ui.send(WAKE_TEXT);
+      this.helper.sent(agent);
+    }
     if (opened) await this.putAway(inFront, before).catch((error) => this.log(`tab left open: ${error}`));
-    return true;
+    if (refused && waiting && back()) this.helper.undo(agent); // the user will be asked
+    return refused;
   }
 
   async putAway(inFront, before) {
@@ -124,8 +131,13 @@ class Waker {
     if (inFront()) await this.ui.moveToPanel();
     await this.wait(SETTLE_MS);
     // The tab stays when the panel already shows the conversation
-    if (inFront() && this.ui.tabCount() > before) await this.ui.closeActiveTab();
+    if (inFront() && this.ui.tabs().length > before) await this.ui.closeActiveTab();
     await this.ui.focusEditor();
+  }
+
+  /** The mode or the folders have changed: nothing more is sent, even by a wake-up in progress. */
+  stop() {
+    this.stopped = true;
   }
 
   /** The bus saw no activity of the conversation: the text may have gone elsewhere. */

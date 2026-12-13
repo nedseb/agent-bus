@@ -11,7 +11,7 @@ Each behavior starts with a test that fails without it. `make ci` is green at th
 
 - [x] 2.1 Find the VS Code session of a bus session; verify with a sample database, a missing file, a missing table, a locked file and an unknown session
 - [x] 2.2 List the wake-ups for the folders of a window; verify that ordinary messages, group messages, other folders, other clients and working sessions are left out
-- [x] 2.3 Claim, release and remember; verify two windows at the same time, several messages, and a message still unread after the turn
+- [x] 2.3 One attempt per message; verify two windows at the same time, a restart, several messages, and a message still unread after the turn
 - [x] 2.4 Tell when the recipient shows no activity after a wake-up; verify with and without a hook
 - [x] 2.5 Stay silent when the bus is stopped, and end with its window; verify both
 

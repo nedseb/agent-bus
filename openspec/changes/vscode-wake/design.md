@@ -54,14 +54,17 @@ The helper uses `GET /api/wake/pending` with `client_type=copilot-vscode`, which
 sessions, and keeps only messages addressed to one session. `copilot-vscode` stays out of `WAKEABLE_CLIENTS`:
 `agent-bus-wake` cannot reach a VS Code window, and messages to a group must not wake a chat.
 
-### 3. Claim, release, send
+### 3. One attempt per message, written in a file
 
-The helper claims the messages just before the window opens the conversation, so that two windows do not wake it twice,
-and releases them just before the text is sent: the hooks of the conversation read them as soon as the turn starts, and
-would find nothing if they were still claimed. The tab is checked before and after the release. Two windows can only
-share a conversation when their folders are nested, and a double wake-up would then need both to act in the same
-instant. The helper remembers the messages it has already used for a wake-up: a second one would cost a request for
-nothing. After a restart of VS Code, one more attempt is possible.
+Before a window opens the conversation, its helper writes the number of the last message used for this conversation in
+`vscode-wakes.json`, in the configuration folder, under a lock. The windows share this file, and it survives a restart:
+a message is never used twice, even when the attempt fails. An attempt that fails is not repeated, since it opens a
+tab; the message then waits for the next turn. The only exception is the user who comes back to the window before the
+sending: the attempt is undone and the notification is shown.
+
+The messages are not claimed on the bus, unlike in `agent-bus-wake`: the hooks of the conversation read them as soon as
+the turn starts, and a claim would hide them. Just before the sending, the helper checks that the conversation is still
+idle and has not read them.
 
 ### 4. A fixed text
 
@@ -77,7 +80,9 @@ for sure, so automatic mode acts alone only when the window does not have it.
 ### 6. Open, check, send, then put the tab away
 
 The text is sent from the tab, because its title can be checked there, which is not possible in the panel. The title
-must be the one that VS Code stores for this conversation, otherwise nothing is sent. The tab opens without replacing
+must be the one that VS Code stores for this conversation, and no other tab may have it, since two chats can have the
+same title; otherwise nothing is sent. The tab takes the focus again just before the sending, because VS Code sends the
+text to the last chat that had it. The mode and the focus of the window are read again at the same time. The tab opens without replacing
 the preview tab of the user. It is then moved to the chat panel, or closed if the panel already shows the conversation.
 A tab that was already open stays.
 

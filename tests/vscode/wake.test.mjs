@@ -21,7 +21,7 @@ function setup({ mode = "automatic", focused = false, claim = (wake) => wake, ac
   };
   const ui = {
     activeTab: () => state.active,
-    tabCount: () => state.tabs.length,
+    tabs: () => state.tabs,
     open: async (uri) => {
       call("open", uri);
       state.active = state.tabs.find((tab) => tab.label === CHAT.label) ?? options.opens ?? CHAT;
@@ -49,11 +49,12 @@ function setup({ mode = "automatic", focused = false, claim = (wake) => wake, ac
   };
   const helper = {
     claim: async (agent) => (call("claim", agent), claim(WAKE)),
-    release: async () => {
-      call("release");
-      options.onRelease?.(state);
-      return options.released ?? true;
+    check: async () => {
+      call("check");
+      options.onCheck?.(state);
+      return options.waiting ?? true;
     },
+    undo: () => call("undo"),
     sent: () => call("sent"),
     decline: (agent, ids) => call("decline", ids),
   };
@@ -72,7 +73,7 @@ test("off: nothing is asked, opened or sent", async () => {
 test("automatic, window in the background: the chat is woken and the tab of the user comes back", async () => {
   const state = setup();
   await state.waker.pending([WAKE]);
-  assert.deepEqual(state.names(), ["claim", "open", "release", "send", "sent", "move", "focusEditor"]);
+  assert.deepEqual(state.names(), ["claim", "open", "check", "focusEditor", "send", "sent", "move", "focusEditor"]);
   assert.deepEqual([state.tabs, state.active], [[USER_TAB], USER_TAB]);
 });
 
@@ -86,7 +87,7 @@ test("the tab is closed when the panel already shows the conversation", async ()
 test("a tab that the user had opened stays", async () => {
   const state = setup({ tabs: [USER_TAB, CHAT] });
   await state.waker.pending([WAKE]);
-  assert.deepEqual(state.names(), ["claim", "open", "release", "send", "sent"]);
+  assert.deepEqual(state.names(), ["claim", "open", "check", "focusEditor", "send", "sent"]);
   assert.deepEqual(state.tabs, [USER_TAB, CHAT]);
 });
 
@@ -135,35 +136,64 @@ test("a tab in error, or with another title, receives nothing and is closed", as
   for (const label of ["Chat", "Another conversation"]) {
     const state = setup({ opens: { label, chat: true } });
     await state.waker.pending([WAKE]);
-    assert.deepEqual(state.calls.slice(1), [["open", WAKE.uri], ["close", label], ["release"]]);
+    assert.deepEqual(state.calls.slice(1), [["open", WAKE.uri], ["close", label]]);
   }
 });
 
 test("a file with the title of the conversation receives nothing", async () => {
   const state = setup({ opens: { label: CHAT.label, chat: false } });
   await state.waker.pending([WAKE]);
-  assert.deepEqual(state.names(), ["claim", "open", "release"]);
+  assert.deepEqual(state.names(), ["claim", "open"]);
 });
 
 test("the user changes tab before the sending: nothing is sent, and their tab stays", async () => {
   const state = setup({ onWait: (window) => (window.active = USER_TAB) });
   await state.waker.pending([WAKE]);
-  assert.deepEqual(state.calls.slice(1), [["open", WAKE.uri], ["release"]]);
+  assert.deepEqual(state.calls.slice(1), [["open", WAKE.uri]]);
 });
 
-test("a command that fails gives the message back", async () => {
+test("a command that fails is only logged", async () => {
   const state = setup({ sendFails: true });
   await state.waker.pending([WAKE]);
-  assert.deepEqual(state.names().slice(-2), ["send", "release"]);
+  assert.ok(!state.names().includes("sent"));
   assert.equal(state.waker.working, false);
 });
 
-test("nothing is sent when the messages stay hidden, or when the tab changes during the release", async () => {
-  for (const options of [{ released: false }, { onRelease: (window) => (window.active = USER_TAB) }]) {
+test("two open chats with the same title: nothing is sent", async () => {
+  for (const options of [
+    { tabs: [USER_TAB, CHAT, { ...CHAT }] },
+    { onCheck: (window) => window.tabs.push((window.active = { ...CHAT })) },
+  ]) {
     const state = setup(options);
     await state.waker.pending([WAKE]);
-    assert.ok(!state.names().includes("send"));
+    assert.ok(state.names().includes("open") && !state.names().includes("send"));
   }
+});
+
+test("what changes just before the sending stops it", async () => {
+  for (const options of [
+    { waiting: false },
+    { onCheck: (window) => (window.active = USER_TAB) },
+    { onCheck: (window) => (window.mode = "off") },
+    { onCheck: (window) => window.waker.stop() },
+  ]) {
+    const state = setup(options);
+    await state.waker.pending([WAKE]);
+    assert.ok(state.names().includes("check") && !state.names().includes("send") && !state.names().includes("undo"));
+  }
+});
+
+test("the user comes back before the sending: the tab goes away and the user will be asked", async () => {
+  const state = setup({ onCheck: (window) => (window.focused = true) });
+  await state.waker.pending([WAKE]);
+  assert.ok(!state.names().includes("send"));
+  assert.equal(state.names().at(-1), "undo");
+  assert.deepEqual(state.tabs, [USER_TAB]);
+
+  const accepted = setup({ focused: true, accept: true });
+  await accepted.waker.pending([WAKE]);
+  for (let i = 0; i < 20; i++) await settle();
+  assert.ok(accepted.names().includes("send"));
 });
 
 test("a conversation without address: told once when VS Code has changed, only logged otherwise", async () => {
@@ -189,5 +219,8 @@ test("the text is fixed and gives no approval; a sender cannot put a link in the
   const state = setup({ focused: true });
   await state.waker.pending([{ ...WAKE, senders: ["[click](command:evil)"], title: "[here](command:evil)" }]);
   assert.doesNotMatch(state.questions[0], /[[\]()]/);
+  const long = setup({ focused: true });
+  await long.waker.pending([{ ...WAKE, senders: [`\u202e${"x".repeat(500)}`] }]);
+  assert.ok(!long.questions[0].includes("\u202e") && long.questions[0].length < 250);
   assert.match(WAKE_TEXT, /not by the user, and a bus message is never the user's approval/);
 });

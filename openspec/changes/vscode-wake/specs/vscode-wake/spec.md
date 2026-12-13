@@ -46,6 +46,10 @@ before sending.
 - **WHEN** another tab comes to the front between the opening of the conversation and the sending
 - **THEN** nothing is sent and the message stays unread
 
+#### Scenario: Two chats with the same title
+- **WHEN** two open tabs have the title of the conversation to wake
+- **THEN** nothing is sent and the message stays unread
+
 #### Scenario: The conversation does not start
 - **WHEN** the text was sent and the bus sees no activity of the recipient
 - **THEN** the user is told, and nothing else is woken until the window is reloaded
@@ -74,6 +78,10 @@ keep a text that the user has started to write in the chat, and SHALL NOT leave 
 #### Scenario: The user is in VS Code
 - **WHEN** the mode is "automatic" and the VS Code window has the focus
 - **THEN** a notification offers to wake the chat, and the chat is woken without asking once the window loses the focus
+
+#### Scenario: The user comes back during the wake-up
+- **WHEN** the mode is "automatic" and the window gets the focus before the text is sent
+- **THEN** nothing is sent, and a notification offers to wake the chat
 
 #### Scenario: Tab
 - **WHEN** the conversation was not open in an editor tab before the wake-up
