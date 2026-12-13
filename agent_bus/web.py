@@ -193,7 +193,8 @@ class WebPage:
     def _check_origin(headers: Message) -> None:
         """Refuse an action sent by another site that is open in the same browser."""
         origin = urlsplit(headers.get("Origin") or "")
-        if origin.scheme not in ("http", "https") or origin.netloc != headers.get("Host"):
+        schemes = ("https",) if headers.get("X-Forwarded-Proto") == "https" else ("http", "https")
+        if origin.scheme not in schemes or not origin.netloc or origin.netloc != headers.get("Host"):
             raise Refused(HTTPStatus.FORBIDDEN, "other_site")
 
     def _signed_in(self, headers: Message) -> str:

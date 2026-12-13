@@ -53,7 +53,8 @@ address bar. A code in the query string would be logged, and consumed by preview
   so that it survives a restart.
 - Cookie: `HttpOnly`, `SameSite=Strict`, `Path=/`, and `Secure` when `X-Forwarded-Proto` is `https`, as Tailscale Serve
   sets it.
-- Every action is a `POST` with a JSON body, whose `Origin` must have the same host and port as the `Host` header.
+- Every action is a `POST` with a JSON body, whose `Origin` must have the same host and port as the `Host` header, and
+  use HTTPS when the proxy says that the page does.
 
 ### 4. Updates by polling
 

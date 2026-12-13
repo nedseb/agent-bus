@@ -541,6 +541,7 @@ function signedOut(reason) {
   awaited = null;
   lostSince = null;
   resetView();
+  for (const kept of [cache, expanded, reported]) kept.clear();
   for (const id of ["feed", "views", "sessions", "pills"]) $(id).replaceChildren();
   showSignIn(reason && t(`error_${reason}`));
 }

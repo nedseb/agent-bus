@@ -191,10 +191,17 @@ agent-bus-open
 The command opens a link that works once, within five minutes. Your browser then stays signed in for
 30 days.
 
+To open the page on a phone, connect it to the same private network, then print a link with the address
+of the bus on that network:
+
+```bash
+agent-bus-open --print --url https://<host>.<tailnet>.ts.net:8765
+```
+
 | Option | Effect |
 | --- | --- |
-| `--print` | Print the link instead of opening it, for example to open it on a phone |
-| `--url <address>` | Use this address in the link, for example `https://<host>.<tailnet>.ts.net:8765` |
+| `--print` | Print the link instead of opening it |
+| `--url <address>` | Use this address in the link |
 | `--sign-out-all` | Sign every browser out |
 
 - **Waiting** lists the requests without a full answer. Those that need your approval come first, with

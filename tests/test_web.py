@@ -239,6 +239,16 @@ class SignInTest(WebTestCase):
         self.assertFalse(self.state(cookie)["messages"][0]["seen"])
         self.assertEqual(self.request("POST", "/web/login", {"code": code}).status, 200)
 
+    def test_the_origin_is_complete_and_uses_the_same_protocol(self) -> None:
+        cookie = self.sign_in()
+        for origin, headers in (
+            (f"http://{self.host}", {"X_Forwarded_Proto": "https"}),
+            ("http://", {"Host": ""}),
+        ):
+            with self.subTest(origin=origin):
+                reply = self.request("POST", "/web/seen", {"ids": []}, cookie=cookie, origin=origin, **headers)
+                self.assertEqual((reply.status, reply.json), (403, {"error": "other_site"}))
+
     def test_signing_out(self) -> None:
         first, second, third = self.sign_in(), self.sign_in(), self.sign_in()
         out = self.request("POST", "/web/logout", {}, cookie=first)
