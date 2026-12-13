@@ -1,0 +1,13 @@
+# Tool configuration only: agent-bus is run from a clone, it is not a pip package.
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM"]
+# The formatter handles code; long strings and SQL stay readable on one line.
+ignore = ["E501"]
+
+[tool.mypy]
+python_version = "3.11"
+packages = ["agent_bus"]

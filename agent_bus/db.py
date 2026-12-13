@@ -1,0 +1,601 @@
+"""SQLite storage backend (WAL mode) for agent-bus."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+
+ONLINE_TTL_SECONDS = 900  # 15 minutes
+WATCHING_TTL_SECONDS = 15  # watcher polls every ~2s
+
+
+class AgentBusDB:
+    """Thread-safe SQLite store for agents, messages, and per-agent read receipts."""
+
+    def __init__(self, db_path: str | Path) -> None:
+        self.db_path = Path(db_path).expanduser()
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.Lock()
+        self._init_schema()
+
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        """Yield a connection, commit (or roll back on error), then always close it.
+
+        `with sqlite3.connect(...)` only ends the transaction: without close(), every request
+        leaks file descriptors until the server can no longer open the database.
+        """
+        conn = sqlite3.connect(str(self.db_path), timeout=10.0)
+        try:
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA foreign_keys=ON")
+            conn.execute("PRAGMA busy_timeout=5000")
+            with conn:
+                yield conn
+        finally:
+            conn.close()
+
+    def _init_schema(self) -> None:
+        with self._lock, self._connect() as conn:
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS agents (
+                    agent_id TEXT PRIMARY KEY,
+                    client_type TEXT NOT NULL DEFAULT 'unknown',
+                    hostname TEXT NOT NULL DEFAULT '',
+                    repo TEXT NOT NULL DEFAULT '',
+                    task TEXT NOT NULL DEFAULT '',
+                    status TEXT NOT NULL DEFAULT 'active',
+                    metadata TEXT NOT NULL DEFAULT '{}',
+                    registered_at REAL NOT NULL,
+                    last_seen REAL NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS messages (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    from_agent TEXT NOT NULL,
+                    to_agent TEXT NOT NULL,
+                    subject TEXT NOT NULL DEFAULT '',
+                    body TEXT NOT NULL,
+                    reply_to INTEGER,
+                    wake INTEGER NOT NULL DEFAULT 0,
+                    created_at REAL NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_messages_to_created
+                    ON messages(to_agent, created_at);
+
+                CREATE TABLE IF NOT EXISTS message_reads (
+                    message_id INTEGER NOT NULL,
+                    agent_id TEXT NOT NULL,
+                    read_at REAL NOT NULL,
+                    state TEXT NOT NULL DEFAULT 'read',
+                    expires_at REAL,
+                    PRIMARY KEY (message_id, agent_id),
+                    FOREIGN KEY (message_id) REFERENCES messages(id) ON DELETE CASCADE
+                );
+
+                CREATE TABLE IF NOT EXISTS wake_notes (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    agent_id TEXT NOT NULL,
+                    summary TEXT NOT NULL,
+                    created_at REAL NOT NULL,
+                    delivered INTEGER NOT NULL DEFAULT 0
+                );
+                """
+            )
+            # Safe migrations for existing databases
+            msg_cols = {row["name"] for row in conn.execute("PRAGMA table_info(messages)").fetchall()}
+            if "wake" not in msg_cols:
+                conn.execute("ALTER TABLE messages ADD COLUMN wake INTEGER NOT NULL DEFAULT 0")
+            read_cols = {row["name"] for row in conn.execute("PRAGMA table_info(message_reads)").fetchall()}
+            if "state" not in read_cols:
+                conn.execute("ALTER TABLE message_reads ADD COLUMN state TEXT NOT NULL DEFAULT 'read'")
+            if "expires_at" not in read_cols:
+                conn.execute("ALTER TABLE message_reads ADD COLUMN expires_at REAL")
+
+    def register_agent(
+        self,
+        agent_id: str,
+        client_type: str = "unknown",
+        hostname: str = "",
+        repo: str = "",
+        task: str = "",
+        status: str = "active",
+        metadata: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        now = time.time()
+        meta_json = json.dumps(metadata or {}, ensure_ascii=False)
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO agents (
+                    agent_id, client_type, hostname, repo, task, status, metadata,
+                    registered_at, last_seen
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(agent_id) DO UPDATE SET
+                    client_type = CASE WHEN excluded.client_type != 'unknown' THEN excluded.client_type ELSE agents.client_type END,
+                    hostname = CASE WHEN excluded.hostname != '' THEN excluded.hostname ELSE agents.hostname END,
+                    repo = CASE WHEN excluded.repo != '' THEN excluded.repo ELSE agents.repo END,
+                    task = CASE WHEN excluded.task != '' THEN excluded.task ELSE agents.task END,
+                    status = excluded.status,
+                    metadata = CASE WHEN excluded.metadata != '{}' THEN excluded.metadata ELSE agents.metadata END,
+                    last_seen = excluded.last_seen
+                """,
+                (agent_id, client_type, hostname, repo, task, status, meta_json, now, now),
+            )
+            row = conn.execute("SELECT * FROM agents WHERE agent_id = ?", (agent_id,)).fetchone()
+        return self._row_to_agent(row, now)
+
+    def touch_agent(
+        self,
+        agent_id: str,
+        client_type: str = "unknown",
+        hostname: str = "",
+        repo: str = "",
+        metadata_update: dict[str, Any] | None = None,
+        status: str = "",
+    ) -> None:
+        """Update last_seen (and optionally status/metadata) or auto-register on first contact."""
+        now = time.time()
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT metadata FROM agents WHERE agent_id = ?", (agent_id,)).fetchone()
+            if row is None:
+                meta_json = json.dumps(metadata_update or {}, ensure_ascii=False)
+                conn.execute(
+                    """
+                    INSERT INTO agents (
+                        agent_id, client_type, hostname, repo, task, status, metadata,
+                        registered_at, last_seen
+                    ) VALUES (?, ?, ?, ?, '', ?, ?, ?, ?)
+                    """,
+                    (
+                        agent_id,
+                        client_type,
+                        hostname,
+                        repo,
+                        status or "active",
+                        meta_json,
+                        now,
+                        now,
+                    ),
+                )
+            else:
+                meta_json = row["metadata"] or "{}"
+                if metadata_update:
+                    try:
+                        merged = json.loads(meta_json)
+                        if not isinstance(merged, dict):
+                            merged = {}
+                    except json.JSONDecodeError:
+                        merged = {}
+                    merged.update({k: v for k, v in metadata_update.items() if v not in (None, "")})
+                    meta_json = json.dumps(merged, ensure_ascii=False)
+                conn.execute(
+                    """
+                    UPDATE agents
+                    SET last_seen = ?,
+                        client_type = CASE WHEN ? != 'unknown' THEN ? ELSE client_type END,
+                        hostname = CASE WHEN ? != '' THEN ? ELSE hostname END,
+                        repo = CASE WHEN ? != '' THEN ? ELSE repo END,
+                        status = CASE WHEN ? != '' THEN ? ELSE status END,
+                        metadata = ?
+                    WHERE agent_id = ?
+                    """,
+                    (
+                        now,
+                        client_type,
+                        client_type,
+                        hostname,
+                        hostname,
+                        repo,
+                        repo,
+                        status,
+                        status,
+                        meta_json,
+                        agent_id,
+                    ),
+                )
+
+    def list_agents(self, online_only: bool = False) -> list[dict[str, Any]]:
+        now = time.time()
+        with self._lock, self._connect() as conn:
+            rows = conn.execute("SELECT * FROM agents ORDER BY last_seen DESC").fetchall()
+        agents = [self._row_to_agent(r, now) for r in rows]
+        if online_only:
+            agents = [a for a in agents if a["online"]]
+        return agents
+
+    def check_recipient_warning(self, to_agent: str) -> str:
+        """Return a warning if `to_agent` is unknown or stale (and suggest active session IDs)."""
+        target = "all" if to_agent.strip() in ("*", "all", "@all") else to_agent.strip()
+        if target == "all":
+            return ""
+        now = time.time()
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT agent_id, last_seen, status FROM agents WHERE agent_id = ?",
+                (target,),
+            ).fetchone()
+            # Look for active session-scoped agents sharing this prefix (e.g. claude@host:1a2b3c4d)
+            prefix_rows = conn.execute(
+                "SELECT agent_id, last_seen FROM agents WHERE agent_id LIKE ? ORDER BY last_seen DESC LIMIT 5",
+                (f"{target}:%",),
+            ).fetchall()
+        online_suggestions = [r["agent_id"] for r in prefix_rows if (now - float(r["last_seen"])) <= ONLINE_TTL_SECONDS]
+        if row is None:
+            if online_suggestions:
+                return f"Recipient `{target}` is not registered; active session(s) with this prefix: " + ", ".join(
+                    f"`{s}`" for s in online_suggestions
+                )
+            return f"Recipient `{target}` is not registered on the bus yet."
+
+        age = now - float(row["last_seen"])
+        if age > ONLINE_TTL_SECONDS or (online_suggestions and row["status"] == "active"):
+            if online_suggestions:
+                return f"Recipient `{target}` appears stale/legacy; active session(s) with this prefix: " + ", ".join(
+                    f"`{s}`" for s in online_suggestions
+                )
+            if age > ONLINE_TTL_SECONDS:
+                return f"Recipient `{target}` is currently offline (last seen > 15 min ago)."
+        return ""
+
+    def send_message(
+        self,
+        from_agent: str,
+        to_agent: str,
+        body: str,
+        subject: str = "",
+        reply_to: int | None = None,
+        wake: bool = False,
+    ) -> dict[str, Any]:
+        now = time.time()
+        target = "all" if to_agent.strip() in ("*", "all", "@all") else to_agent.strip()
+        if wake and target == "all":
+            raise ValueError("wake=true is not allowed for broadcasts ('all'); specify a target agent_id.")
+        wake_flag = 1 if wake else 0
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO messages (from_agent, to_agent, subject, body, reply_to, wake, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (from_agent, target, subject, body, reply_to, wake_flag, now),
+            )
+            msg_id = cur.lastrowid
+            row = conn.execute("SELECT * FROM messages WHERE id = ?", (msg_id,)).fetchone()
+        return self._row_to_message(row)
+
+    def fetch_wake_pending(
+        self,
+        hostname: str,
+        grace_seconds: float = 5.0,
+        client_type: str | None = None,
+        busy_ttl_seconds: float = 600.0,
+        max_idle_age_seconds: float = 86400.0,
+    ) -> list[dict[str, Any]]:
+        """Return unread, unclaimed direct wake=1 messages for idle (or stale-busy) agents on `hostname`.
+
+        Safeguards:
+        - Never wakes on broadcasts ('all') — only direct messages (`m.to_agent = aid`).
+        - Never wakes sessions older than `max_idle_age_seconds` (default 24h).
+        - Targets `status='idle'` (after `grace_seconds`) or `status='busy'` (after `busy_ttl_seconds`).
+        """
+        now = time.time()
+        idle_cutoff = now - max(0.0, grace_seconds)
+        busy_cutoff = now - max(0.0, busy_ttl_seconds)
+        max_age_cutoff = now - max(0.0, max_idle_age_seconds)
+        with self._lock, self._connect() as conn:
+            if client_type:
+                agent_rows = conn.execute(
+                    """
+                    SELECT * FROM agents
+                    WHERE hostname = ?
+                      AND client_type = ?
+                      AND last_seen >= ?
+                      AND (
+                          (status = 'idle' AND last_seen <= ?)
+                          OR (status = 'busy' AND last_seen <= ?)
+                      )
+                    """,
+                    (hostname, client_type, max_age_cutoff, idle_cutoff, busy_cutoff),
+                ).fetchall()
+            else:
+                agent_rows = conn.execute(
+                    """
+                    SELECT * FROM agents
+                    WHERE hostname = ?
+                      AND last_seen >= ?
+                      AND (
+                          (status = 'idle' AND last_seen <= ?)
+                          OR (status = 'busy' AND last_seen <= ?)
+                      )
+                    """,
+                    (hostname, max_age_cutoff, idle_cutoff, busy_cutoff),
+                ).fetchall()
+
+            results: list[dict[str, Any]] = []
+            for arow in agent_rows:
+                agent_dict = self._row_to_agent(arow, now)
+                # If an active agent-bus-watch is already listening for this session,
+                # let it wake the live interactive session instead of spawning `claude --resume -p`.
+                if agent_dict.get("watching"):
+                    continue
+                aid = arow["agent_id"]
+                msg_rows = conn.execute(
+                    """
+                    SELECT m.*
+                    FROM messages m
+                    LEFT JOIN message_reads r
+                        ON r.message_id = m.id AND r.agent_id = ?
+                    WHERE (
+                          r.message_id IS NULL
+                          OR (r.state = 'claimed' AND r.expires_at IS NOT NULL AND r.expires_at <= ?)
+                      )
+                      AND m.wake = 1
+                      AND m.created_at <= ?
+                      AND m.to_agent = ?
+                    ORDER BY m.id ASC
+                    LIMIT 20
+                    """,
+                    (aid, now, idle_cutoff, aid),
+                ).fetchall()
+                if msg_rows:
+                    results.append(
+                        {
+                            "agent": agent_dict,
+                            "messages": [self._row_to_message(m) for m in msg_rows],
+                        }
+                    )
+        return results
+
+    def claim_messages(
+        self,
+        agent_id: str,
+        message_ids: list[int],
+        ttl_seconds: float = 180.0,
+    ) -> float:
+        """Mark messages as temporarily 'claimed' by wake daemon; returns claimed_at timestamp."""
+        now = time.time()
+        expires = now + max(1.0, ttl_seconds)
+        if not message_ids:
+            return now
+        with self._lock, self._connect() as conn:
+            conn.executemany(
+                """
+                INSERT INTO message_reads (message_id, agent_id, read_at, state, expires_at)
+                VALUES (?, ?, ?, 'claimed', ?)
+                ON CONFLICT(message_id, agent_id) DO UPDATE SET
+                    read_at = excluded.read_at,
+                    state = CASE WHEN message_reads.state = 'read' THEN 'read' ELSE 'claimed' END,
+                    expires_at = CASE WHEN message_reads.state = 'read' THEN NULL ELSE excluded.expires_at END
+                """,
+                [(int(mid), agent_id, now, expires) for mid in message_ids],
+            )
+        return now
+
+    def release_claims(
+        self,
+        agent_id: str,
+        message_ids: list[int],
+        only_if_no_reply_since: float | None = None,
+    ) -> dict[str, Any]:
+        """Release claimed messages back to unread, unless the agent already sent a reply."""
+        if not message_ids:
+            return {"released": 0, "promoted_to_read": 0}
+        now = time.time()
+        with self._lock, self._connect() as conn:
+            if only_if_no_reply_since is not None:
+                reply = conn.execute(
+                    "SELECT id FROM messages WHERE from_agent = ? AND created_at >= ? LIMIT 1",
+                    (agent_id, only_if_no_reply_since),
+                ).fetchone()
+                if reply is not None:
+                    conn.executemany(
+                        """
+                        INSERT INTO message_reads (message_id, agent_id, read_at, state, expires_at)
+                        VALUES (?, ?, ?, 'read', NULL)
+                        ON CONFLICT(message_id, agent_id) DO UPDATE SET
+                            read_at = excluded.read_at,
+                            state = 'read',
+                            expires_at = NULL
+                        """,
+                        [(int(mid), agent_id, now) for mid in message_ids],
+                    )
+                    return {"released": 0, "promoted_to_read": len(message_ids)}
+
+            cur = conn.executemany(
+                "DELETE FROM message_reads WHERE message_id = ? AND agent_id = ? AND state = 'claimed'",
+                [(int(mid), agent_id) for mid in message_ids],
+            )
+            return {"released": cur.rowcount, "promoted_to_read": 0}
+
+    def mark_read(self, agent_id: str, message_ids: list[int]) -> int:
+        if not message_ids:
+            return 0
+        now = time.time()
+        with self._lock, self._connect() as conn:
+            conn.executemany(
+                """
+                INSERT INTO message_reads (message_id, agent_id, read_at, state, expires_at)
+                VALUES (?, ?, ?, 'read', NULL)
+                ON CONFLICT(message_id, agent_id) DO UPDATE SET
+                    read_at = excluded.read_at,
+                    state = 'read',
+                    expires_at = NULL
+                """,
+                [(int(mid), agent_id, now) for mid in message_ids],
+            )
+        return len(message_ids)
+
+    def record_wake_note(
+        self,
+        agent_id: str,
+        handled_messages: list[dict[str, Any]],
+        since_ts: float,
+    ) -> dict[str, Any]:
+        """Record a summary of a background wake turn so the interactive session is notified next turn."""
+        now = time.time()
+        with self._lock, self._connect() as conn:
+            replies = conn.execute(
+                "SELECT id, to_agent, subject, body FROM messages WHERE from_agent = ? AND created_at >= ? ORDER BY id ASC",
+                (agent_id, since_ts),
+            ).fetchall()
+            parts = []
+            handled_desc = ", ".join(f"#{m['id']} from `{m['from_agent']}`" for m in handled_messages)
+            parts.append(f"Messages handled in the background: {handled_desc}.")
+            if replies:
+                for r in replies:
+                    snippet = str(r["body"]).strip().replace("\n", " ")[:180]
+                    parts.append(f'Reply sent #{r["id"]} -> `{r["to_agent"]}`: "{snippet}"')
+            else:
+                parts.append("No reply was sent on the bus during this wake-up.")
+            summary = " ".join(parts)
+            cur = conn.execute(
+                "INSERT INTO wake_notes (agent_id, summary, created_at, delivered) VALUES (?, ?, ?, 0)",
+                (agent_id, summary, now),
+            )
+            return {"id": cur.lastrowid, "agent_id": agent_id, "summary": summary, "created_at": now}
+
+    def fetch_wake_notes(self, agent_id: str, mark_delivered: bool = True) -> list[dict[str, Any]]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM wake_notes WHERE agent_id = ? AND delivered = 0 ORDER BY id ASC LIMIT 10",
+                (agent_id,),
+            ).fetchall()
+            if mark_delivered and rows:
+                conn.executemany(
+                    "UPDATE wake_notes SET delivered = 1 WHERE id = ?",
+                    [(r["id"],) for r in rows],
+                )
+        return [
+            {
+                "id": r["id"],
+                "agent_id": r["agent_id"],
+                "summary": r["summary"],
+                "created_at": r["created_at"],
+            }
+            for r in rows
+        ]
+
+    def fetch_inbox(
+        self,
+        agent_id: str,
+        mark_read: bool = True,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        now = time.time()
+        with self._lock, self._connect() as conn:
+            arow = conn.execute("SELECT registered_at FROM agents WHERE agent_id = ?", (agent_id,)).fetchone()
+            registered_at = float(arow["registered_at"]) if arow else 0.0
+            rows = conn.execute(
+                """
+                SELECT m.*
+                FROM messages m
+                LEFT JOIN message_reads r
+                    ON r.message_id = m.id AND r.agent_id = ?
+                WHERE (
+                      r.message_id IS NULL
+                      OR (r.state = 'claimed' AND r.expires_at IS NOT NULL AND r.expires_at <= ?)
+                  )
+                  AND (
+                      m.to_agent = ?
+                      OR (m.to_agent = 'all' AND m.from_agent != ? AND m.created_at >= ?)
+                  )
+                ORDER BY m.id ASC
+                LIMIT ?
+                """,
+                (agent_id, now, agent_id, agent_id, registered_at, limit),
+            ).fetchall()
+
+            if mark_read and rows:
+                conn.executemany(
+                    """
+                    INSERT INTO message_reads (message_id, agent_id, read_at, state, expires_at)
+                    VALUES (?, ?, ?, 'read', NULL)
+                    ON CONFLICT(message_id, agent_id) DO UPDATE SET
+                        read_at = excluded.read_at,
+                        state = 'read',
+                        expires_at = NULL
+                    """,
+                    [(r["id"], agent_id, now) for r in rows],
+                )
+
+        return [self._row_to_message(r) for r in rows]
+
+    def list_messages(
+        self,
+        agent_id: str | None = None,
+        limit: int = 30,
+    ) -> list[dict[str, Any]]:
+        with self._lock, self._connect() as conn:
+            if agent_id:
+                rows = conn.execute(
+                    """
+                    SELECT m.*,
+                           CASE WHEN r.message_id IS NOT NULL THEN 1 ELSE 0 END AS is_read
+                    FROM messages m
+                    LEFT JOIN message_reads r
+                        ON r.message_id = m.id AND r.agent_id = ?
+                    WHERE m.to_agent = ? OR m.from_agent = ? OR m.to_agent = 'all'
+                    ORDER BY m.id DESC
+                    LIMIT ?
+                    """,
+                    (agent_id, agent_id, agent_id, limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT m.*, 0 AS is_read FROM messages m ORDER BY m.id DESC LIMIT ?",
+                    (limit,),
+                ).fetchall()
+        result = []
+        for r in reversed(rows):
+            item = self._row_to_message(r)
+            item["read"] = bool(r["is_read"])
+            result.append(item)
+        return result
+
+    @staticmethod
+    def _row_to_agent(row: sqlite3.Row, now: float) -> dict[str, Any]:
+        try:
+            meta = json.loads(row["metadata"]) if row["metadata"] else {}
+        except json.JSONDecodeError:
+            meta = {}
+        age = max(0.0, now - float(row["last_seen"]))
+        watching_at = meta.get("watching_at")
+        watching = False
+        if isinstance(watching_at, (int, float)):
+            watching = (now - float(watching_at)) <= WATCHING_TTL_SECONDS
+        return {
+            "agent_id": row["agent_id"],
+            "client_type": row["client_type"],
+            "hostname": row["hostname"],
+            "repo": row["repo"],
+            "task": row["task"],
+            "status": row["status"],
+            "metadata": meta,
+            "registered_at": row["registered_at"],
+            "last_seen": row["last_seen"],
+            "online": age <= ONLINE_TTL_SECONDS,
+            "watching": watching,
+        }
+
+    @staticmethod
+    def _row_to_message(row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "id": row["id"],
+            "from_agent": row["from_agent"],
+            "to_agent": row["to_agent"],
+            "subject": row["subject"],
+            "body": row["body"],
+            "reply_to": row["reply_to"],
+            "wake": bool(row["wake"]),
+            "created_at": row["created_at"],
+        }

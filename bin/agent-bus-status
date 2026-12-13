@@ -1,0 +1,48 @@
+#!/usr/bin/env python3
+"""Quick CLI to inspect agent-bus agents and see which ones are actively watching."""
+
+import argparse
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from agent_bus.client import AgentBusClient, AgentBusError
+
+
+def _fmt_ts(ts: float) -> str:
+    return datetime.fromtimestamp(ts, tz=timezone.utc).astimezone().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Show agent-bus status and active watchers.")
+    parser.add_argument("--online-only", action="store_true", help="Only show online agents")
+    parser.add_argument("--config", default=None, help="Path to config.json")
+    args = parser.parse_args()
+
+    client = AgentBusClient(config_path=args.config)
+    try:
+        client.health()
+        agents = client.list_agents(online_only=args.online_only)
+    except AgentBusError as exc:
+        print(f"[agent-bus] ERROR: {exc}", file=sys.stderr)
+        sys.exit(1)
+
+    if not agents:
+        print("[agent-bus] No registered agent.")
+        return
+
+    print(f"[agent-bus] {len(agents)} agent(s) ({client.url}):")
+    for a in agents:
+        online = "online" if a.get("online") else "offline"
+        watch = "WATCHING" if a.get("watching") else "no-watch"
+        status = a.get("status") or "-"
+        repo = f" [{a['repo']}]" if a.get("repo") else ""
+        task = f" — {a['task']}" if a.get("task") else ""
+        print(
+            f"  - {a['agent_id']:<42} | {online:<7} | {status:<6} | {watch:<8} | {_fmt_ts(a['last_seen'])}{repo}{task}"
+        )
+
+
+if __name__ == "__main__":
+    main()
