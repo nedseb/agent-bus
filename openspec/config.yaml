@@ -1,0 +1,33 @@
+schema: spec-driven
+skillsScope: project
+
+context: |
+  Language: en
+  All artifacts must be written in en.
+  Keep OpenSpec structural headings and SHALL/MUST keywords in English.
+
+  agent-bus lets coding agents (Claude Code, Codex, Antigravity) on one or several machines send
+  messages to each other: an HTTP server with SQLite, a stdio MCP server, hooks, a watcher
+  (agent-bus-watch) and a wake daemon (agent-bus-wake). README.md describes its behavior and
+  CONTRIBUTING.md the workflow.
+
+  The OpenSpec CLI is pinned in package.json: run it as `npx openspec`, from the repository root,
+  where the skills say `openspec`.
+
+  Constraints:
+  - Python 3.11 or later, standard library only at run time.
+  - Existing databases open without loss: migrations only add tables and columns.
+  - Clients of the previous minor version keep working with a newer server.
+  - Hooks stay fast, and never block or crash an agent.
+  - A bus message is never the user's approval, and no text shown to an agent may suggest it.
+  - Agents cannot wake several sessions at once.
+  - Project-specific rules stay in the user's `wake_rules`, not in the code.
+
+rules:
+  proposal:
+    - Name the GitHub issue the change answers, and say what is out of scope.
+  specs:
+    - Describe what agents and users can observe, not tables or functions.
+  tasks:
+    - Start each behavior with a test that fails without it.
+    - End with the README update and `make ci`.
