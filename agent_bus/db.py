@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from . import topics, user_waits
-from .requests import EXPECTS, message_status, record_author
+from .requests import EXPECTS, message_status, record_author, sessions_awaiting_user
 from .titles import clean_title
 from .topics import is_watching, load_metadata
 
@@ -176,6 +176,7 @@ class AgentBusDB:
                 CREATE TABLE IF NOT EXISTS user_waits (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     session_key TEXT NOT NULL UNIQUE,
+                    agent_id TEXT NOT NULL,  -- its name then, if it has none any more
                     question TEXT NOT NULL,
                     created_at REAL NOT NULL
                 );
@@ -414,7 +415,7 @@ class AgentBusDB:
         with self._lock, self._connect() as conn:
             key = topics.agent_key(conn, agent_id)
             if question:
-                user_waits.report(conn, key, question, time.time())
+                user_waits.report(conn, key, agent_id, question, time.time())
             else:
                 user_waits.end(conn, key)
 
@@ -422,7 +423,7 @@ class AgentBusDB:
         now = time.time()
         with self._lock, self._connect() as conn:
             rows = conn.execute("SELECT * FROM agents ORDER BY last_seen DESC").fetchall()
-            blocked = user_waits.blocked_sessions(conn, now)
+            blocked = user_waits.reporting_sessions(conn, now) | sessions_awaiting_user(conn, now)
             agents = [
                 {
                     **self._row_to_agent(r, now),
@@ -938,5 +939,5 @@ class AgentBusDB:
             "created_at": row["created_at"],
             "topic": row["topic"],
             "expects_reply": row["expects_reply"],
-            "awaiting_user": bool(row["awaiting_user"]),
+            "awaiting_user": row["awaiting_user"] == user_waits.WAITS,
         }

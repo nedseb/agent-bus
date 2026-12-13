@@ -49,6 +49,9 @@ gives a different evidence:
 | Codex, Copilot | The prompt that the hook receives, unless it begins with `[agent-bus]`, as every wake-up does |
 | Antigravity, OpenCode | None: the hook runs before each call to the model, or receives no text. Only the agent or the user ends the wait |
 
+Codex marks a wake-up as written by the user in its own files, so the beginning of the text is all there is. A prompt
+that another automation of the user sends to Codex or Copilot is therefore taken for theirs.
+
 In doubt, the wait stays. The hook sends how long ago the user wrote, not at what time: the clocks of two machines can
 differ. The bus ends the wait when this is after the report.
 

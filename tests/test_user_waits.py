@@ -102,6 +102,22 @@ class ReportTest(WaitTestCase):
         self.bus.set_user_wait("codex@h:renamed", "", done=True)
         self.assertEqual(self.questions(), [])
 
+    def test_a_name_that_becomes_another_session_takes_no_wait(self) -> None:
+        self.session("codex@h:alias", SID, repo="")
+        self.session("claude@h:quiet", "quiet", repo="")
+        self.report("X")
+        self.report("Y", "claude@h:quiet")
+        self.db.touch_agent("codex@h:alias", "codex", metadata_update={"session_id": "quiet"})
+        self.assertEqual(self.questions(), ["X", "Y"])
+        self.assertEqual(self.waiting()["waits"][0]["agent"], self.agent)
+
+    def test_a_wait_keeps_a_readable_name_when_its_name_is_taken(self) -> None:
+        self.report("X")
+        self.report("Y", "claude@h:b")
+        self.db.touch_agent(self.agent, "codex", metadata_update={"session_id": OTHER})
+        self.assertEqual([(w["question"], w["agent"]) for w in self.waiting()["waits"]][0], ("X", self.agent))
+        self.assertEqual(self.questions(), ["X", "Y"])
+
     def test_a_wait_outlives_the_activity_of_its_session(self) -> None:
         self.report()
         self.age(3600)
@@ -122,7 +138,12 @@ class ReportTest(WaitTestCase):
             return next(bool(a["waits_for_user"]) for a in self.bus.list_agents() if a["agent_id"] == self.agent)
 
         self.assertFalse(blocked())
+        self.session("antigravity@h:c", "third")
+        self.bus.send_message(self.agent, "antigravity@h:c", "I ask", reply_to=request, awaiting_user=True)
+        self.assertFalse(blocked())  # the session that asked was not told
         self.bus.send_message(self.agent, "claude@h:b", "I ask", reply_to=request, awaiting_user=True)
+        self.assertTrue(blocked())
+        self.bus.send_message(self.agent, "antigravity@h:c", "By the way", reply_to=request)
         self.assertTrue(blocked())
         self.bus.send_message(self.agent, "claude@h:b", "Yes", reply_to=request)
         self.assertFalse(blocked())
@@ -195,6 +216,8 @@ class EndTest(WaitTestCase):
         self.assertEqual(self.waiting(), {"count": 1, "approvals": [], "waits": []})
         message = self.state(self.cookie, "waiting")["messages"][0]
         self.assertEqual((message["status"]["state"], message["status"]["read"]), ("waiting", 1))
+        self.assertNotIn('"awaiting_user": true', json.dumps(self.state(self.cookie)))
+        self.assertFalse(any(m["awaiting_user"] for m in self.bus.list_messages(self.agent)))
 
     def test_unexpected_files_and_values_end_nothing(self) -> None:
         self.assertIsNone(seconds_since_user_wrote("claude", "PostToolUse", {}))

@@ -17,7 +17,7 @@ MUST reserve it for decisions without which the work cannot go on.
 
 ### Requirement: A wait ends with the answer of the user
 A wait SHALL end when the user writes to the session or when the agent says that it is over. A turn started by a
-wake-up or by the client itself MUST NOT end it. When the bus cannot tell who started the turn, the wait MUST stay.
+wake-up or by the client itself MUST NOT end it. A client that gives no evidence of who started the turn MUST NOT end it.
 
 #### Scenario: The user answers
 - **WHEN** the user writes in the window of the session

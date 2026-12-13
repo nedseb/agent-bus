@@ -53,7 +53,7 @@ def _message(conn: sqlite3.Connection, row: Row, now: float, status: dict[str, A
         "reply_to": row["reply_to"],
         "created_at": row["created_at"],
         "expects_reply": row["expects_reply"],
-        "awaiting_user": bool(row["awaiting_user"]),
+        "awaiting_user": row["awaiting_user"] == user_waits.WAITS,
         "seen": conn.execute("SELECT 1 FROM user_seen WHERE message_id = ?", (row["id"],)).fetchone() is not None,
         "status": status or message_status(conn, row),
     }

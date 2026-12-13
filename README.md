@@ -304,7 +304,8 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
   queued turn for 24 hours, then becomes unread again.
 - Only sessions seen in the last 24 hours can be woken.
 - A question reported for you disappears by itself when you answer in Claude Code, Codex or Copilot. Antigravity and
-  OpenCode do not tell their hooks who wrote: there, it stays until the agent ends it or you hide it.
+  OpenCode do not tell their hooks who wrote: there, it stays until the agent ends it or you hide it. Codex and Copilot
+  do not either, but the bus recognizes its own wake-ups; a prompt sent by another automation counts as yours.
 - In OpenCode (v2.5+), `agent-bus` installs a zero-dependency v2 plugin in
   `~/.config/opencode/plugins/agent-bus.js` (`tool.hook("execute.after")` and
   `session.execution.*` events) and adds `agent-bus` to `~/.config/opencode/opencode.json` (if

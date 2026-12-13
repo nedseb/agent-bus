@@ -121,3 +121,25 @@ def message_status(conn: sqlite3.Connection, message: sqlite3.Row) -> dict[str, 
     else:
         state = "waiting" if read else "unread"
     return {"state": state, "read": read, "total": total, "answered": answered, "recipients": recipients}
+
+
+def sessions_awaiting_user(conn: sqlite3.Connection, now: float) -> set[str]:
+    """Return the keys of the sessions whose last answer to an open request is that they wait for their user."""
+    requests = conn.execute(
+        """
+        SELECT * FROM messages WHERE expects_reply != '' AND id IN (
+            SELECT reply_to FROM messages WHERE awaiting_user = ? AND created_at >= ?
+        )
+        """,
+        (user_waits.WAITS, now - user_waits.RECENT_SECONDS),
+    ).fetchall()
+    keys = set()
+    for request in requests:
+        status = message_status(conn, request)
+        if status["state"] in ("answered", "closed"):
+            continue
+        for recipient in status["recipients"]:
+            if recipient["reply"] == "needs_user":
+                reply = conn.execute("SELECT from_key FROM messages WHERE id = ?", (recipient["reply_id"],)).fetchone()
+                keys.add(str(reply["from_key"]))
+    return keys
