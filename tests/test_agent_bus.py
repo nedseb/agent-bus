@@ -1134,6 +1134,69 @@ class TestAgentBus(unittest.TestCase):
             assert listed is not None
             self.assertIn(f"Your ID: `{cid}`", listed["result"]["content"][0]["text"])
 
+    @unittest.skipUnless(Path("/proc/self/cmdline").is_file(), "requires /proc")
+    def test_two_copilot_cli_sessions_in_one_folder_keep_their_identities(self) -> None:
+        """Real processes: the name of the Copilot CLI process is not `copilot`, only its first argument is."""
+        from agent_bus import config as bus_config
+
+        root = Path(__file__).resolve().parent.parent
+        env = {k: v for k, v in os.environ.items() if not k.startswith("AGENT_BUS")}
+        env |= {"HOME": str(self.base), "AGENT_BUS_CONFIG": str(self.cfg_path)}
+        # Stands for the CLI: runs one command per line, and prints its output on one line.
+        cli = "import subprocess, sys\nfor c in sys.stdin: print(subprocess.getoutput(c), flush=True)"
+
+        def start() -> subprocess.Popen[str]:
+            process = subprocess.Popen(
+                ["copilot", "-c", cli],
+                executable=sys.executable,
+                cwd=self.base,
+                env=env,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                text=True,
+            )
+            self.addCleanup(process.communicate)
+            return process
+
+        def ask(process: subprocess.Popen[str], command: str) -> str:
+            assert process.stdin and process.stdout
+            process.stdin.write(command + "\n")
+            process.stdin.flush()
+            return process.stdout.readline().strip()
+
+        def hook(sid: str) -> str:
+            payload = json.dumps({"sessionId": sid, "cwd": str(self.base)})
+            script = root / "bin" / "agent-bus-hook"
+            return f"echo '{payload}' | {sys.executable} {script} --client copilot-cli --event userPromptSubmitted"
+
+        call = {"name": "bus_list_agents", "arguments": {}}
+        request = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": call})
+        mcp = f"echo '{request}' | {sys.executable} {root / 'bin' / 'agent-bus-mcp'} --client copilot-cli"
+
+        first, second = start(), start()
+        self.assertNotIn("copilot", bus_config._proc_parent_and_comm(first.pid)[1])
+        ask(first, hook("aaaa1111-0000"))
+        ask(second, hook("bbbb2222-0000"))
+        self.assertIn("aaaa1111`", ask(first, mcp).split("\\n")[0])
+        self.assertIn("bbbb2222`", ask(second, mcp).split("\\n")[0])
+
+    def test_copilot_cli_started_by_a_vscode_chat_is_not_vscode(self) -> None:
+        from unittest import mock
+
+        from agent_bus import config as bus_config
+
+        tree = {100: (50, "python3", "1"), 50: (20, "MainThread", "7"), 20: (1, "copilot-runtime", "1")}
+        arguments = {100: ["python3", "agent-bus-hook"], 20: ["/opt/copilot-runtime", "--headless"]}
+        for name, command in (("binary", ["/home/u/.local/bin/copilot"]), ("npm", ["node", "/usr/bin/copilot", "-p"])):
+            with (
+                self.subTest(name),
+                mock.patch.object(bus_config.os, "getpid", return_value=100),
+                mock.patch.object(bus_config, "_proc_parent_and_comm", side_effect=lambda p: tree[p]),
+                mock.patch.object(bus_config, "_proc_arguments", side_effect=lambda p, c=command: arguments.get(p, c)),
+            ):
+                self.assertEqual(bus_config.resolve_copilot_client("copilot-cli"), "copilot-cli")
+                self.assertEqual(detect_ancestor_scope("copilot-cli"), "pid_50_7")
+
     def test_watch_refuses_copilot_vscode_without_consuming_messages(self) -> None:
         sid = "vscw9999-0000-0000-0000-000000000000"
         cid = session_agent_id("copilot-vscode", sid)
