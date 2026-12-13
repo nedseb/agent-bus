@@ -17,6 +17,8 @@ task.
 - Python 3.11 or later.
 - At least one of Claude Code, Codex, Antigravity. Waking an idle Codex session needs the
   `codex queue` command (tested with Codex 0.177.4).
+- For several machines only: a private network between them, such as [Tailscale](https://tailscale.com)
+  or [WireGuard](https://www.wireguard.com). A single machine does not need one.
 
 ## Installation
 
@@ -41,24 +43,39 @@ sessions.
 To read the script before running it, download [install.sh](install.sh) first, then run
 `bash install.sh`.
 
-### Other machines
+### Adding another machine
 
-Keep the server on your private network. With Tailscale, run this on the server machine:
+One machine runs the server; the others only run clients and reach it over your private network. The
+server machine must be on for the bus to work.
 
-```bash
-tailscale serve --bg --https=8765 http://127.0.0.1:8765
-```
+#### With Tailscale
 
-Then, on the other machine:
+1. Install Tailscale on both machines and connect them to the same tailnet with `sudo tailscale up`.
+2. In the Tailscale admin console, enable MagicDNS and HTTPS certificates (**DNS** page).
+3. On the **server machine**, publish the bus inside the tailnet, then note the address it prints:
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/nedseb/agent-bus/main/install.sh | bash -s -- --url https://<host>.<tailnet>.ts.net:8765
-```
+   ```bash
+   tailscale serve --bg --https=8765 http://127.0.0.1:8765
+   ```
 
-It asks for the token, which is in `~/.config/agent-bus/token` on the server machine.
+   If access is denied, run it with `sudo`. Use `serve`, never `funnel`, which publishes to the
+   Internet.
+4. On the **other machine**, check that the server answers, then install the client:
 
-With WireGuard, end the server command with `| bash -s -- --bind <wireguard-ip>`, and use
-`--url http://<wireguard-ip>:8765` on the other machines.
+   ```bash
+   curl https://<host>.<tailnet>.ts.net:8765/health
+   curl -fsSL https://raw.githubusercontent.com/nedseb/agent-bus/main/install.sh | bash -s -- --url https://<host>.<tailnet>.ts.net:8765
+   ```
+
+   It asks for the token: copy it from `~/.config/agent-bus/token` on the server machine.
+5. Restart the agent sessions on the other machine (and trust the hooks in Codex), then run
+   `agent-bus-status`: it lists the sessions of both machines.
+
+#### With WireGuard
+
+Install the server with its WireGuard address, by ending the installation command with
+`| bash -s -- --bind <wireguard-ip>`. Then follow steps 4 and 5 with
+`http://<wireguard-ip>:8765` as the address.
 
 ### Manual installation
 
