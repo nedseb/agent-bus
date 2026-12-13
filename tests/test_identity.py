@@ -190,6 +190,33 @@ class EnvironmentTest(IdentityTestCase):
         self.assertEqual(name, session_agent_id("claude", A))
 
 
+class AutomaticNameTest(IdentityTestCase):
+    """Codex gives identifiers ordered by time: their first characters change every 65 seconds only."""
+
+    FIRST = "01a27120-aec5-7b40-bcce-8c7a1f85304a"
+    SECOND = "01a27120-f001-7abc-9def-0123456789ab"  # 17 seconds later
+
+    def test_two_codex_conversations_of_the_same_minute(self) -> None:
+        self.hook("codex", self.FIRST)
+        self.hook("codex", self.SECOND)
+        self.db.send_message("someone@x", session_agent_id("codex", self.FIRST), "for the first")
+        self.assertNotIn("for the first", json.dumps(self.hook("codex", self.SECOND)))
+        self.assertIn("for the first", json.dumps(self.hook("codex", self.FIRST)))
+
+    def test_a_conversation_named_by_the_previous_version_keeps_what_it_has(self) -> None:
+        old = f"codex@{short_hostname()}:01a27120"
+        self.db.touch_agent(old, "codex", metadata_update={"session_id": self.FIRST}, repo="folder")
+        self.db.join_topic(old, "shared", create=True)
+        self.db.send_message("someone@x", old, "direct")
+        self.db.send_message("someone@x", "#shared", "announcement")
+        received = json.dumps(self.hook("codex", self.FIRST))
+        self.assertIn("direct", received)
+        self.assertIn("announcement", received)
+        self.assertEqual(self.agents()[session_agent_id("codex", self.FIRST)]["topics"], ["shared"])
+        self.db.send_message("someone@x", old, "sent to the old name")
+        self.assertIn("sent to the old name", json.dumps(self.hook("codex", self.FIRST)))
+
+
 class ChosenNameTest(IdentityTestCase):
     def test_a_name_belongs_to_one_conversation(self) -> None:
         self.hook("codex", A)
