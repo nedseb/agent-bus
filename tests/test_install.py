@@ -1,0 +1,122 @@
+"""Tests for install.sh, in a temporary HOME with a fake systemctl and a local release repository."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
+
+
+class InstallTest(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        base = Path(tmp.name)
+        self.home = base / "home"
+        self.repo = base / "repo"
+        self.clone = self.home / ".local/share/agent-bus-src"
+        self.config = self.home / ".config/agent-bus/config.json"
+        self.token = self.home / ".config/agent-bus/token"
+        self.unit = self.home / ".config/systemd/user/agent-bus.service"
+        (self.home / ".claude").mkdir(parents=True)
+
+        stubs = base / "stubs"
+        stubs.mkdir()
+        self.calls = base / "systemctl.log"
+        (stubs / "systemctl").write_text(f'#!/bin/sh\necho "$@" >> "{self.calls}"\n')
+        (stubs / "systemctl").chmod(0o755)
+        for name in ("git", "python3"):
+            (stubs / name).symlink_to(str(shutil.which(name)))
+        self.env = {
+            "HOME": str(self.home),
+            "PATH": f"{stubs}:/usr/bin:/bin",
+            "AGENT_BUS_REPO": str(self.repo),
+            "GIT_CONFIG_GLOBAL": os.devnull,
+        }
+
+        self.repo.mkdir()
+        for name in ("agent_bus", "bin", "config", "scripts"):
+            shutil.copytree(ROOT / name, self.repo / name, ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copy(ROOT / ".gitignore", self.repo)
+        self.git("init", "-q", "-b", "main")
+        self.release("v1.9.0")
+
+    def git(self, *args: str) -> None:
+        subprocess.run([*GIT, *args], cwd=self.repo, check=True, capture_output=True)
+
+    def release(self, tag: str) -> None:
+        (self.repo / "RELEASE").write_text(tag)
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", tag)
+        self.git("tag", tag)
+
+    def install(self, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
+        # Piped into bash like `curl | bash`, without a terminal.
+        return subprocess.run(
+            ["bash", "-s", "--", *args],
+            input=(ROOT / "install.sh").read_text(),
+            env=self.env | env,
+            capture_output=True,
+            text=True,
+            start_new_session=True,
+            timeout=60,
+        )
+
+    def test_install_then_update_keeps_configuration(self) -> None:
+        first = self.install("--port", "1")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertEqual((self.clone / "RELEASE").read_text(), "v1.9.0")
+        self.assertEqual(json.loads(self.config.read_text())["url"], "http://127.0.0.1:1")
+        self.assertIn("--port 1", self.unit.read_text())
+        self.assertTrue((self.home / ".claude/settings.json").is_file())
+        self.assertFalse((self.home / ".codex").exists() or (self.home / ".gemini").exists())
+
+        token = self.token.read_text()
+        self.config.write_text(json.dumps(json.loads(self.config.read_text()) | {"wake_rules": {"all": ["x"]}}))
+        self.release("v1.10.0")
+        second = self.install()
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertEqual((self.clone / "RELEASE").read_text(), "v1.10.0")
+        self.assertEqual(self.token.read_text(), token)
+        self.assertIn("--port 1", self.unit.read_text())
+        config = json.loads(self.config.read_text())
+        self.assertEqual((config["url"], config["wake_rules"]), ("http://127.0.0.1:1", {"all": ["x"]}))
+
+    def test_client_only_machine_never_installs_a_server(self) -> None:
+        refused = self.install("--url", "http://127.0.0.1:1")
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("AGENT_BUS_TOKEN", refused.stderr)
+
+        first = self.install("--url", "http://127.0.0.1:1", AGENT_BUS_TOKEN="secret")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertNotIn("secret", first.stdout + first.stderr)
+        self.assertEqual(self.token.read_text(), "secret\n")
+        self.assertEqual(self.token.stat().st_mode & 0o777, 0o600)
+
+        second = self.install()
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertEqual(json.loads(self.config.read_text())["url"], "http://127.0.0.1:1")
+        self.assertFalse(self.unit.exists())
+
+    def test_refuses_to_touch_a_development_clone(self) -> None:
+        self.assertEqual(self.install("--port", "1").returncode, 0)
+        subprocess.run([*GIT, "switch", "-q", "-c", "feat/x"], cwd=self.clone, check=True)
+        on_branch = self.install()
+        self.assertNotEqual(on_branch.returncode, 0)
+        self.assertIn("on a branch", on_branch.stderr)
+
+        elsewhere = self.install(AGENT_BUS_DIR=str(self.home / "other"))
+        self.assertNotEqual(elsewhere.returncode, 0)
+        self.assertIn("already installed from", elsewhere.stderr)
+        self.assertFalse((self.home / "other").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
