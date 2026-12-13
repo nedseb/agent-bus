@@ -149,6 +149,17 @@ def change_key(conn: sqlite3.Connection, agent_id: str, old: str, new: str, know
         conn.execute("UPDATE agents SET session_key = ? WHERE agent_id = ?", (new, agent_id))
     else:
         conn.execute("UPDATE agents SET session_key = ? WHERE session_key = ?", (new, old))
+    # Messages that another name of the old session has read stay with it
+    conn.execute(
+        """
+        UPDATE OR IGNORE message_recipients SET session_key = ?
+        WHERE session_key = ? AND NOT EXISTS (
+            SELECT 1 FROM message_reads r JOIN agents a ON a.agent_id = r.agent_id
+            WHERE r.message_id = message_recipients.message_id AND a.session_key = ?
+        )
+        """,
+        (new, old, old),
+    )
     if conn.execute("SELECT 1 FROM agents WHERE session_key = ? LIMIT 1", (old,)).fetchone() is None:
         conn.execute("DELETE FROM topic_members WHERE session_key = ?", (old,))
 
@@ -174,6 +185,66 @@ def current_names(conn: sqlite3.Connection, now: float) -> dict[str, str]:
         (now - ACTIVE_SECONDS,),
     ).fetchall()
     return {str(r["session_key"]): str(r["agent_id"]) for r in rows}
+
+
+def recipients(conn: sqlite3.Connection, target: str, sender_key: str, now: float) -> dict[str, str]:
+    """Return {session_key: agent_id} for the active sessions that `#topic` or `all` reaches."""
+    names = current_names(conn, now)
+    names.pop(sender_key, None)
+    if target == "all":
+        return names
+    rows = conn.execute(
+        "SELECT session_key FROM topic_members WHERE topic = ? AND state = 'member'", (target.removeprefix("#"),)
+    ).fetchall()
+    members = {r["session_key"] for r in rows}
+    return {key: name for key, name in names.items() if key in members}
+
+
+def snapshot_recipients(conn: sqlite3.Connection, message_id: int, target: str, sender_key: str, now: float) -> int:
+    """Freeze who receives a message sent to several sessions; return how many they are."""
+    found = recipients(conn, target, sender_key, now)
+    conn.executemany(
+        "INSERT INTO message_recipients (message_id, session_key, agent_id) VALUES (?, ?, ?)",
+        [(message_id, key, name) for key, name in found.items()],
+    )
+    return len(found)
+
+
+def message_topic(conn: sqlite3.Connection, explicit: str, reply_to: int | None, sender_key: str, target: str) -> str:
+    """Return the topic a message is filed under, or ''. It never decides who receives the message."""
+    if target.startswith("#"):
+        return target[1:]
+    if explicit:
+        return require_topic(conn, explicit)
+    if reply_to is not None:
+        parent = conn.execute("SELECT topic FROM messages WHERE id = ?", (reply_to,)).fetchone()
+        if parent and parent["topic"]:
+            return str(parent["topic"])
+    if target == "all":
+        return ""
+    shared = set(member_topics(conn, sender_key)) & set(member_topics(conn, agent_key(conn, target)))
+    return shared.pop() if len(shared) == 1 else ""
+
+
+def missed_messages(conn: sqlite3.Connection, session_key: str, now: float) -> dict[str, int]:
+    """Count, per topic, the messages sent while this session was away for too long to receive them."""
+    row = conn.execute("SELECT MAX(last_seen) AS seen FROM agents WHERE session_key = ?", (session_key,)).fetchone()
+    if row["seen"] is None or row["seen"] >= now - ACTIVE_SECONDS:
+        return {}
+    rows = conn.execute(
+        """
+        SELECT m.topic, COUNT(*) AS missed
+        FROM messages m
+        JOIN topic_members t ON t.topic = m.topic AND t.session_key = ? AND t.state = 'member'
+        WHERE m.to_agent = '#' || m.topic AND m.created_at > ?
+          AND NOT EXISTS (
+              SELECT 1 FROM message_recipients r WHERE r.message_id = m.id AND r.session_key = t.session_key
+          )
+        GROUP BY m.topic ORDER BY m.topic
+        """,
+        (session_key, row["seen"]),
+    ).fetchall()
+    return {r["topic"]: r["missed"] for r in rows}
 
 
 def list_topics(conn: sqlite3.Connection, now: float) -> list[dict[str, Any]]:

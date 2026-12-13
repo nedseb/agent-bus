@@ -29,6 +29,14 @@ def _session_id(raw_metadata: str | None) -> str:
     return str(_load_metadata(raw_metadata).get("session_id") or "")
 
 
+def _normalize_target(to_agent: str) -> str:
+    """Return an agent_id, 'all', or '#topic' with the canonical topic name."""
+    target = to_agent.strip()
+    if target in ("*", "all", "@all"):
+        return "all"
+    return f"#{topics.normalize_topic(target)}" if target.startswith("#") else target
+
+
 class AgentBusDB:
     """Thread-safe SQLite store for agents, messages, and per-agent read receipts."""
 
@@ -119,6 +127,19 @@ class AgentBusDB:
                     updated_at REAL NOT NULL,
                     PRIMARY KEY (session_key, topic)
                 );
+
+                -- Sessions a message to a topic or to 'all' was sent to, fixed when it is sent
+                CREATE TABLE IF NOT EXISTS message_recipients (
+                    message_id INTEGER NOT NULL,
+                    session_key TEXT NOT NULL,
+                    agent_id TEXT NOT NULL,
+                    wake INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY (message_id, session_key),
+                    FOREIGN KEY (message_id) REFERENCES messages(id) ON DELETE CASCADE
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_recipients_session
+                    ON message_recipients(session_key, message_id);
                 """
             )
             # Safe migrations for existing databases
@@ -313,12 +334,27 @@ class AgentBusDB:
             topics.set_by_user(conn, key, topic, member, time.time())
             return topics.member_topics(conn, key)
 
-    def check_recipient_warning(self, to_agent: str) -> str:
-        """Return a warning if `to_agent` is unknown or stale (and suggest active session IDs)."""
-        target = "all" if to_agent.strip() in ("*", "all", "@all") else to_agent.strip()
+    def check_recipient_warning(self, to_agent: str, from_agent: str = "") -> str:
+        """Return a warning if `to_agent` is unknown or stale (and suggest active session IDs).
+
+        Invalid and unknown topics are left to `send_message`, which refuses them.
+        """
+        now = time.time()
+        try:
+            target = _normalize_target(to_agent)
+        except ValueError:
+            return ""
         if target == "all":
             return ""
-        now = time.time()
+        if target.startswith("#"):
+            with self._lock, self._connect() as conn:
+                try:
+                    topics.require_topic(conn, target)
+                except topics.UnknownTopic:
+                    return ""
+                if topics.recipients(conn, target, topics.agent_key(conn, from_agent), now):
+                    return ""
+            return f"Nobody is active in {target}: no session will receive this message."
         with self._lock, self._connect() as conn:
             row = conn.execute(
                 "SELECT agent_id, last_seen, status FROM agents WHERE agent_id = ?",
@@ -355,21 +391,29 @@ class AgentBusDB:
         subject: str = "",
         reply_to: int | None = None,
         wake: bool = False,
+        topic: str = "",
     ) -> dict[str, Any]:
         now = time.time()
-        target = "all" if to_agent.strip() in ("*", "all", "@all") else to_agent.strip()
-        if wake and target == "all":
-            raise ValueError("wake=true is not allowed for broadcasts ('all'); specify a target agent_id.")
+        target = _normalize_target(to_agent)
+        is_group = target == "all" or target.startswith("#")
+        if wake and is_group:
+            raise ValueError("wake=true is not allowed for topics and broadcasts ('all'); specify a target agent_id.")
         wake_flag = 1 if wake else 0
         with self._lock, self._connect() as conn:
+            if is_group and target != "all":
+                topics.require_topic(conn, target)
+            sender_key = topics.agent_key(conn, from_agent)
+            filed_under = topics.message_topic(conn, topic, reply_to, sender_key, target)
             cur = conn.execute(
                 """
-                INSERT INTO messages (from_agent, to_agent, subject, body, reply_to, wake, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO messages (from_agent, to_agent, subject, body, reply_to, wake, created_at, topic)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (from_agent, target, subject, body, reply_to, wake_flag, now),
+                (from_agent, target, subject, body, reply_to, wake_flag, now, filed_under),
             )
-            msg_id = cur.lastrowid
+            msg_id = cur.lastrowid or 0
+            if is_group:
+                topics.snapshot_recipients(conn, msg_id, target, sender_key, now)
             row = conn.execute("SELECT * FROM messages WHERE id = ?", (msg_id,)).fetchone()
         return self._row_to_message(row)
 
@@ -606,6 +650,7 @@ class AgentBusDB:
         with self._lock, self._connect() as conn:
             arow = conn.execute("SELECT registered_at FROM agents WHERE agent_id = ?", (agent_id,)).fetchone()
             registered_at = float(arow["registered_at"]) if arow else 0.0
+            key = topics.agent_key(conn, agent_id)
             rows = conn.execute(
                 """
                 SELECT m.*
@@ -619,11 +664,20 @@ class AgentBusDB:
                   AND (
                       m.to_agent = ?
                       OR (m.to_agent = 'all' AND m.from_agent != ? AND m.created_at >= ?)
+                      OR (
+                          m.to_agent LIKE '#%'
+                          AND m.id IN (SELECT message_id FROM message_recipients WHERE session_key = ?)
+                          AND NOT EXISTS (  -- already read, or reserved, under another name of this session
+                              SELECT 1 FROM message_reads o JOIN agents a ON a.agent_id = o.agent_id
+                              WHERE o.message_id = m.id AND a.session_key = ? AND o.agent_id != ?
+                                AND (o.state = 'read' OR o.expires_at > ?)
+                          )
+                      )
                   )
                 ORDER BY m.id ASC
                 LIMIT ?
                 """,
-                (agent_id, now, agent_id, agent_id, registered_at, limit),
+                (agent_id, now, agent_id, agent_id, registered_at, key, key, agent_id, now, limit),
             ).fetchall()
 
             if mark_read and rows:
@@ -641,31 +695,51 @@ class AgentBusDB:
 
         return [self._row_to_message(r) for r in rows]
 
+    def missed_messages(self, agent_id: str) -> dict[str, int]:
+        """Count the topic messages sent while this session was away. Call it before `touch_agent`."""
+        with self._lock, self._connect() as conn:
+            return topics.missed_messages(conn, topics.agent_key(conn, agent_id), time.time())
+
     def list_messages(
         self,
         agent_id: str | None = None,
         limit: int = 30,
+        topic: str = "",
     ) -> list[dict[str, Any]]:
+        """Return recent messages, oldest first.
+
+        With `agent_id`: those it sent or received. With `topic`: those filed under it. With both:
+        the announcements of the topic, and the direct messages of this agent.
+        """
+        where: list[str] = []
         with self._lock, self._connect() as conn:
+            params: dict[str, Any] = {"agent": agent_id or "", "limit": limit}
+            params["key"] = topics.agent_key(conn, agent_id) if agent_id else ""
+            if topic:
+                params["topic"] = topics.normalize_topic(topic)
+                where.append("m.topic = :topic")
             if agent_id:
-                rows = conn.execute(
-                    """
-                    SELECT m.*,
-                           CASE WHEN r.message_id IS NOT NULL THEN 1 ELSE 0 END AS is_read
-                    FROM messages m
-                    LEFT JOIN message_reads r
-                        ON r.message_id = m.id AND r.agent_id = ?
-                    WHERE m.to_agent = ? OR m.from_agent = ? OR m.to_agent = 'all'
-                    ORDER BY m.id DESC
-                    LIMIT ?
-                    """,
-                    (agent_id, agent_id, agent_id, limit),
-                ).fetchall()
-            else:
-                rows = conn.execute(
-                    "SELECT m.*, 0 AS is_read FROM messages m ORDER BY m.id DESC LIMIT ?",
-                    (limit,),
-                ).fetchall()
+                group = (
+                    "m.to_agent LIKE '#%'"
+                    if topic
+                    else "m.id IN (SELECT message_id FROM message_recipients WHERE session_key = :key)"
+                )
+                where.append(f"(m.to_agent = :agent OR m.from_agent = :agent OR m.to_agent = 'all' OR {group})")
+            rows = conn.execute(
+                f"""
+                SELECT m.*, EXISTS (
+                    SELECT 1 FROM message_reads r
+                    WHERE r.message_id = m.id AND (
+                        r.agent_id = :agent OR r.agent_id IN (SELECT agent_id FROM agents WHERE session_key = :key)
+                    )
+                ) AS is_read
+                FROM messages m
+                {"WHERE " + " AND ".join(where) if where else ""}
+                ORDER BY m.id DESC
+                LIMIT :limit
+                """,
+                params,
+            ).fetchall()
         result = []
         for r in reversed(rows):
             item = self._row_to_message(r)
@@ -706,4 +780,5 @@ class AgentBusDB:
             "reply_to": row["reply_to"],
             "wake": bool(row["wake"]),
             "created_at": row["created_at"],
+            "topic": row["topic"],
         }

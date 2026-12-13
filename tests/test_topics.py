@@ -233,5 +233,130 @@ class TopicMembershipTest(TopicTestCase):
         self.assertEqual(keys, {"claude@h:1": "s1", "codex@h": "codex@h"})
 
 
+class TopicDeliveryTest(TopicTestCase):
+    """a and b follow #wiki, c follows #cours."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        for agent_id, topic in (("a", "wiki"), ("b", "wiki"), ("c", "cours")):
+            self.session(agent_id, f"s-{agent_id}", repo="")
+            self.db.join_topic(agent_id, topic, create=True)
+
+    def absent(self, agent_id: str, hours: float) -> None:
+        self.execute("UPDATE agents SET last_seen = ? WHERE agent_id = ?", time.time() - hours * 3600, agent_id)
+
+    def test_topic_message_reaches_members_only(self) -> None:
+        msg = self.db.send_message("a", " #Wiki ", "hello")
+        self.assertEqual((msg["to_agent"], msg["topic"]), ("#wiki", "wiki"))
+        self.assertEqual([self.bodies(x) for x in ("a", "b", "c")], [[], ["hello"], []])
+        self.assertEqual(self.bodies("b"), [])
+
+    def test_recipients_are_frozen(self) -> None:
+        self.db.send_message("a", "#wiki", "before")
+        self.db.join_topic("c", "wiki")
+        self.db.leave_topic("b", "wiki")
+        self.assertEqual(self.bodies("c"), [])
+        self.assertEqual(self.bodies("b"), ["before"])
+
+    def test_direct_message_crosses_topics(self) -> None:
+        self.db.send_message("a", "c", "is the board free?")
+        self.assertEqual(self.bodies("c"), ["is the board free?"])
+
+    def test_topic_of_direct_messages(self) -> None:
+        self.assertEqual(self.db.send_message("a", "b", "x")["topic"], "wiki")  # only shared topic
+        self.assertEqual(self.db.send_message("a", "c", "x")["topic"], "")  # nothing shared
+        parent = self.db.send_message("a", "#wiki", "x")["id"]
+        self.assertEqual(self.db.send_message("c", "a", "x", reply_to=parent)["topic"], "wiki")
+        self.assertEqual(self.db.send_message("a", "b", "x", topic="cours")["topic"], "cours")
+        self.assertEqual(self.db.send_message("a", "b", "x", reply_to=9999)["topic"], "wiki")
+        self.db.join_topic("a", "cours")
+        self.db.join_topic("b", "cours")
+        self.assertEqual(self.db.send_message("a", "b", "x")["topic"], "")  # two shared topics
+
+    def test_rename_after_reading_does_not_deliver_twice(self) -> None:
+        self.db.send_message("a", "#wiki", "hello")
+        self.assertEqual(self.bodies("b"), ["hello"])
+        self.db.register_agent("b-docs", previous_id="b")
+        self.assertEqual(self.bodies("b-docs"), [])
+
+    def test_rename_before_reading_still_delivers(self) -> None:
+        self.db.send_message("a", "#wiki", "hello")
+        self.db.register_agent("b-docs", previous_id="b")
+        self.assertEqual(self.bodies("b-docs"), ["hello"])
+        self.assertEqual(self.bodies("b"), [])
+
+    def test_learning_or_changing_the_session_id_still_delivers_once(self) -> None:
+        self.session("d", repo="")
+        self.db.join_topic("d", "wiki")
+        self.db.send_message("a", "#wiki", "one")
+        self.session("d", "s-d1", repo="")  # the hook now reports the session id
+        self.assertEqual(self.bodies("d"), ["one"])
+        self.db.send_message("a", "#wiki", "two")
+        self.session("d", "s-d2", repo="")  # /clear gives the same window another id
+        self.assertEqual(self.bodies("d"), ["two"])
+
+    def test_resumed_session_leaves_its_own_messages_to_the_old_name(self) -> None:
+        self.db.register_agent("b-docs", previous_id="b")
+        self.db.send_message("a", "#wiki", "read")
+        self.assertEqual(self.bodies("b"), ["read"])
+        self.db.send_message("a", "#wiki", "unread")
+        self.session("b-docs", "s-new", repo="")
+        self.assertEqual(self.bodies("b-docs"), ["unread"])
+
+    def test_unknown_topic_and_wake_are_refused(self) -> None:
+        with self.assertRaises(UnknownTopic) as ctx:
+            self.db.send_message("a", "#wki", "x")
+        self.assertEqual(ctx.exception.topics, ["cours", "wiki"])
+        with self.assertRaises(UnknownTopic):
+            self.db.send_message("a", "b", "x", topic="wki")
+        with self.assertRaises(ValueError):
+            self.db.send_message("a", "#wiki", "x", wake=True)
+        self.assertEqual(self.db.list_messages(), [])
+
+    def test_empty_topic_warns(self) -> None:
+        warning = "Nobody is active in #wiki: no session will receive this message."
+        self.assertEqual(self.db.check_recipient_warning("#Wiki", from_agent="a"), "")
+        self.absent("b", 25)
+        self.assertEqual(self.db.check_recipient_warning("#Wiki", from_agent="a"), warning)
+        self.assertEqual(self.db.check_recipient_warning("#wki", from_agent="a"), "")  # refused when sent
+        self.db.send_message("a", "#wiki", "anyone?")
+        self.assertEqual(len(self.db.list_messages(topic="wiki")), 1)
+
+    def test_returning_session_learns_what_it_missed(self) -> None:
+        self.absent("b", 25)
+        self.db.send_message("a", "#wiki", "one")
+        self.db.send_message("a", "#wiki", "two")
+        self.assertEqual(self.db.missed_messages("b"), {"wiki": 2})
+        self.assertEqual(self.db.missed_messages("a"), {})
+        self.db.touch_agent("b")
+        self.assertEqual(self.db.missed_messages("b"), {})
+        self.assertEqual(self.bodies("b"), [])
+        self.assertEqual(len(self.db.list_messages(topic="wiki")), 2)
+
+    def test_delivered_messages_are_not_missed(self) -> None:
+        self.db.send_message("a", "#wiki", "before")
+        self.absent("b", 25)
+        self.db.send_message("a", "#wiki", "after")
+        self.assertEqual(self.db.missed_messages("b"), {"wiki": 1})
+        self.assertEqual(self.bodies("b"), ["before"])
+
+    def test_history_of_a_session_and_of_a_topic(self) -> None:
+        self.db.send_message("a", "#wiki", "announce")
+        self.db.send_message("a", "b", "direct")
+        texts = [
+            [m["body"] for m in self.db.list_messages(**kw)]
+            for kw in (
+                {"agent_id": "b"},
+                {"agent_id": "c"},
+                {"topic": "wiki"},
+                {"agent_id": "c", "topic": "#Wiki"},
+            )
+        ]
+        self.assertEqual(texts, [["announce", "direct"], [], ["announce", "direct"], ["announce"]])
+        self.assertEqual([m["read"] for m in self.db.list_messages("b")], [False, False])
+        self.bodies("b")
+        self.assertEqual([m["read"] for m in self.db.list_messages("b")], [True, True])
+
+
 if __name__ == "__main__":
     unittest.main()
