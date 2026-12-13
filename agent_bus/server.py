@@ -17,6 +17,7 @@ from .db import AgentBusDB
 from .titles import TITLE_HEADER
 from .topics import UnknownTopic
 from .user import is_user, refuse_reserved
+from .user_waits import USER_WROTE_HEADER, parse_seconds
 from .web import Response, WebPage
 
 MAX_BODY_BYTES = 1_048_576  # 1 MiB
@@ -64,6 +65,9 @@ class AgentBusHandler(BaseHTTPRequestHandler):
         """Return the title that the hook of a session sent, or None."""
         title = self.headers.get(TITLE_HEADER)
         return None if title is None else unquote(title)
+
+    def _user_wrote(self) -> float | None:
+        return parse_seconds(self.headers.get(USER_WROTE_HEADER))
 
     def _is_agent(self, identities: dict[str, Any]) -> bool:
         """Refuse a request made under the name reserved for the user."""
@@ -189,6 +193,7 @@ class AgentBusHandler(BaseHTTPRequestHandler):
                     metadata_update=meta_update or None,
                     status=status,
                     title=self._title(),
+                    user_wrote=self._user_wrote(),
                 )
             messages = self.server.db.fetch_inbox(agent_id, mark_read=mark_read, limit=limit)
             consume_meta = (
@@ -313,8 +318,30 @@ class AgentBusHandler(BaseHTTPRequestHandler):
                 metadata_update=meta,
                 status=status,
                 title=self._title(),
+                user_wrote=self._user_wrote(),
             )
             self._send_json(HTTPStatus.OK, {"agent_id": agent_id, "status": status})
+            return
+
+        if path == "/api/agents/wait":
+            agent_id = str(body.get("agent_id", "")).strip()
+            question = str(body.get("question") or "").strip()
+            done = bool(body.get("done", False))
+            if not agent_id or (not question and not done):
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "agent_id and question (or done) are required"})
+                return
+            self.server.db.touch_agent(
+                agent_id=agent_id,
+                client_type=str(body.get("client_type", "unknown")),
+                hostname=str(body.get("hostname", "")),
+                repo=str(body.get("repo", "")),
+            )
+            try:
+                self.server.db.set_user_wait(agent_id, "" if done else question)
+            except ValueError as exc:
+                self._send_refusal(exc)
+                return
+            self._send_json(HTTPStatus.OK, {"agent_id": agent_id, "waits_for_user": not done})
             return
 
         if path in ("/api/topics/join", "/api/topics/leave"):

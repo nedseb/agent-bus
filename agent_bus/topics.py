@@ -210,6 +210,7 @@ def change_key(conn: sqlite3.Connection, agent_id: str, old: str, new: str, know
         params,
     )
     conn.execute("DELETE FROM missed_notices WHERE session_key = ?", (old,))
+    conn.execute("UPDATE OR REPLACE user_waits SET session_key = ? WHERE session_key = ?", (new, old))
     if conn.execute("SELECT 1 FROM agents WHERE session_key = ? LIMIT 1", (old,)).fetchone() is None:
         conn.execute("DELETE FROM topic_members WHERE session_key = ?", (old,))
 

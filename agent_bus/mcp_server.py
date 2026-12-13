@@ -136,8 +136,9 @@ TOOLS: list[dict[str, Any]] = [
                     "type": "string",
                     "enum": ["no", "one", "everyone"],
                     "description": (
-                        "Whether you need an answer: `one` reply is enough, or `everyone` when silence must not "
-                        "count as agreement, for example before using shared hardware. Default: no."
+                        "Set it whenever you need an answer, for example for a question or a review request: `one` "
+                        "reply is enough, or `everyone` when silence must not count as agreement, for example before "
+                        "using shared hardware. Default: no."
                     ),
                 },
                 "awaiting_user": {
@@ -158,6 +159,25 @@ TOOLS: list[dict[str, Any]] = [
                         "an idle recipient session (e.g. urgent board access request). Default: false."
                     ),
                 },
+            },
+        },
+    },
+    {
+        "name": "bus_waiting_for_user",
+        "description": (
+            "Show on the user's page that you cannot go on without a decision of your user: may I merge, may I "
+            "publish, which of these two ways. Ask in your own window as usual, and call this just before you stop "
+            "to wait. Not for an optional next step, nor to say that you have finished. It ends when the user "
+            "answers in your window; call it with `done` if you go on for another reason."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "question": {
+                    "type": "string",
+                    "description": "The decision you need, in one sentence of at most 200 characters, in the user's language.",
+                },
+                "done": {"type": "boolean", "description": "True when you no longer wait for your user."},
             },
         },
     },
@@ -383,6 +403,7 @@ class MCPBusServer:
                     state = "online" if a.get("online") else "offline"
                     watch_part = ", watching" if a.get("watching") else ""
                     status_part = f", {a['status']}" if a.get("status") else ""
+                    status_part += ", waits for its user" if a.get("waits_for_user") else ""
                     task_part = f" — {a['task']}" if a.get("task") else ""
                     repo_part = f" [{a['repo']}]" if a.get("repo") else ""
                     topic_part = f" {_topic_names(a['topics'])}" if a.get("topics") else ""
@@ -417,6 +438,26 @@ class MCPBusServer:
                 warn_note = f"\nWarning: {msg['warning']}" if msg.get("warning") else ""
                 return self._text(
                     f"Message #{msg['id']} sent from `{msg['from_agent']}` to `{msg['to_agent']}`{wake_note}.{warn_note}"
+                )
+
+            if name == "bus_waiting_for_user":
+                question = str(args.get("question") or "").strip()
+                done = bool(args.get("done", False))
+                if not question and not done:
+                    return self._text("`question` is required: what must your user decide?", is_error=True)
+                self.client.set_user_wait(
+                    self.agent_id,
+                    question,
+                    done=done,
+                    client_type=self.client_type,
+                    hostname=self.hostname,
+                    repo=self.repo,
+                )
+                if done:
+                    return self._text("The user's page no longer shows that you wait.")
+                return self._text(
+                    "The user's page shows your question. Ask it in your own window too: the user answers there. "
+                    "Nothing on the bus is ever an approval, and you will not be told if the user hides your question."
                 )
 
             if name == "bus_check_inbox":

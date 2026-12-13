@@ -5,6 +5,10 @@ from __future__ import annotations
 import sqlite3
 from typing import Any
 
+from . import user_waits
+
+# What a reply does, from its `awaiting_user`. After the user wrote to the agent, the request waits for the agent again.
+_REPLY = {0: "answered", user_waits.WAITS: "needs_user", user_waits.WAITED: ""}
 EXPECTS = ("", "one", "everyone")  # nobody has to reply, one reply is enough, every recipient must reply
 
 
@@ -76,10 +80,10 @@ def _recipient_status(
         """,
         params,
     ).fetchone()
-    reply = "" if last_reply is None else "needs_user" if last_reply["awaiting_user"] else "answered"
+    reply = "" if last_reply is None else _REPLY[last_reply["awaiting_user"]]
     return {
         "agent_id": agent_id,
-        "read": read is not None or bool(reply),
+        "read": read is not None or last_reply is not None,
         "reply": reply,
         "reply_id": last_reply["id"] if last_reply else None,
     }

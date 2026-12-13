@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from . import feed, topics
+from . import feed, topics, user_waits
 from .db import AgentBusDB
 
 LINK_SECONDS = 300.0
@@ -163,6 +163,13 @@ class WebPage:
             numbers = _numbers(body.get("ids"))
             with self.db.transaction() as conn:
                 feed.mark_seen(conn, numbers, time.time())
+            return _json({})
+        if path == "/web/hide":
+            wait, reply = body.get("wait"), body.get("reply")
+            if [type(wait), type(reply)] not in ([int, type(None)], [type(None), int]):
+                raise Refused(HTTPStatus.BAD_REQUEST, "bad_request")
+            with self.db.transaction() as conn:
+                user_waits.hide(conn, wait, reply)
             return _json({})
         raise Refused(HTTPStatus.NOT_FOUND, "not_found")
 

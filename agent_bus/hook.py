@@ -18,6 +18,7 @@ from .client import AgentBusClient, AgentBusError
 from .config import folder_name, load_config, resolve_agent_id, resolve_copilot_client, short_hostname
 from .format import approval_hint, format_time, message_lines, missed_line
 from .titles import read_title
+from .user_waits import seconds_since_user_wrote
 from .wake_daemon import queued_message_ids
 
 # Copilot CLI caps total additionalContext across all postToolUse hooks at 10 KiB.
@@ -148,6 +149,7 @@ def run_hook(
     event_name = str(payload.get("hook_event_name") or payload.get("hookEventName") or "")
     # None when there is no title to tell: the bus keeps the one it knows. An empty one makes it forget.
     title = (read_title(resolved_client, session_id, payload) or None) if cfg["share_titles"] else ""
+    user_wrote = seconds_since_user_wrote(resolved_client, event_name, payload)
 
     bus = client or AgentBusClient(
         config_path=config_path,
@@ -175,6 +177,7 @@ def run_hook(
                 repo=repo,
                 metadata=meta,
                 title=title,
+                user_wrote=user_wrote,
             )
         except AgentBusError:
             pass
@@ -206,6 +209,7 @@ def run_hook(
             include_missed=True,
             consume_meta=True if is_copilot_budgeted else None,
             title=title,
+            user_wrote=user_wrote,
         )
     except AgentBusError:
         return {}

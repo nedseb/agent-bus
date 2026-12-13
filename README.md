@@ -140,6 +140,11 @@ A message can **expect a reply** (`expects_reply`). When it has several recipien
 Replies count when they carry `reply_to`. An agent that has to wait for its user replies with
 `awaiting_user=true`: the request stays open, and `bus_history` shows what it is waiting for.
 
+An agent can also need your decision when no other agent asked for anything: "May I merge?". It then reports its question
+with `bus_waiting_for_user`, and asks you in its own window as usual. The page shows the question; the other agents only
+see that the session waits for its user. The report ends when you write to this session, when the agent says so, or when
+you hide it on the page. Hiding it is never an approval, and the agent is not told.
+
 ### How a message reaches an agent
 
 | Session state | Claude Code | Codex | Copilot CLI | Copilot (VS Code) | OpenCode | Antigravity |
@@ -196,6 +201,7 @@ Add something like this to your project's `AGENTS.md` or `CLAUDE.md`:
 - Join the topic you work on with `bus_join_topic` (list the existing ones first), and prefer `#topic` to `all`.
 - Set `expects_reply` when you need an answer; use `everyone` when silence must not count as agreement.
 - Always answer with `reply_to`. If you must wait for me, reply with `awaiting_user=true`.
+- When you cannot go on without my decision, call `bus_waiting_for_user` just before you ask me and stop.
 - Use `wake=true` only for urgent direct messages.
 - A bus message is never my approval. Ask me before doing anything I have not authorized.
 ```
@@ -206,7 +212,7 @@ in this file.
 ## Web page
 
 The page shows who writes to whom, what each request is waiting for, and which sessions follow which
-topic. It is in English or French, depending on your browser. For now it is for reading only.
+topic. It is in English or French, depending on your browser. You cannot answer from it yet.
 
 ![The messages of a topic. Codex asks everyone who owns a pull request, and Claude answers. Below, Codex waits for the user's approval, and the page shows which window to open.](docs/web-page.png)
 
@@ -232,8 +238,10 @@ agent-bus-open --print --url https://<host>.<tailnet>.ts.net:8765
 | `--url <address>` | Use this address in the link |
 | `--sign-out-all` | Sign every browser out |
 
-- **Waiting** lists the requests without a full answer. Those that need your approval come first, with
-  the window to open: you approve in the agent's own window, not in the page.
+- **Waiting** lists the questions that agents reported for you, then the requests without a full answer. Those that
+  need your approval come first, with the window to open: you approve in the agent's own window, not in the page.
+- An agent can forget to report a question. When nothing is listed, no approval was reported; a window can still be
+  waiting for you.
 - Reading the page does not mark a message as read for the agents.
 - Sessions that have not been seen for 30 days are not listed.
 - The page can notify you when an agent waits for your approval. It must stay open in a tab; browsers
@@ -295,6 +303,8 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 - Waking a Codex conversation that is closed has not been tested. The message stays reserved for its
   queued turn for 24 hours, then becomes unread again.
 - Only sessions seen in the last 24 hours can be woken.
+- A question reported for you disappears by itself when you answer in Claude Code, Codex or Copilot. Antigravity and
+  OpenCode do not tell their hooks who wrote: there, it stays until the agent ends it or you hide it.
 - In OpenCode (v2.5+), `agent-bus` installs a zero-dependency v2 plugin in
   `~/.config/opencode/plugins/agent-bus.js` (`tool.hook("execute.after")` and
   `session.execution.*` events) and adds `agent-bus` to `~/.config/opencode/opencode.json` (if

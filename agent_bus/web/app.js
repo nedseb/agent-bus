@@ -3,15 +3,17 @@
 import {
   arrange,
   arrangeWaiting,
+  decisionsAwaited,
   describe,
   firstLines,
   isGroup,
   linkify,
   clientName,
   merge,
-  newApprovals,
+  newDecisions,
   pickLanguage,
   sessionNames,
+  sessionsAwaiting,
 } from "./logic.js";
 import { translator } from "./texts.js";
 
@@ -36,7 +38,7 @@ let messages = new Map(); // loaded messages of the view
 let hasOlder = false;
 let etag = "";
 let opened = false; // the view was shown once
-let awaited = null; // replies whose approval was already known
+let awaited = null; // decisions of the user that were already known
 let lostSince = null;
 let timer = 0;
 let request = null; // current poll, aborted when the view changes
@@ -125,6 +127,48 @@ const agentFacts = (id) => {
   ];
 };
 
+// Decisions of the user
+
+/** Say where the user answers, and offer to hide what is settled. `body` says what to hide. */
+function decisionBox(id, body) {
+  const hide = async (event) => {
+    event.target.disabled = true;
+    try {
+      await call("/web/hide", body);
+    } catch (error) {
+      if (!(error instanceof Refusal)) throw error;
+      event.target.disabled = false;
+    }
+    poll();
+  };
+  return h(
+    "div",
+    { class: "box" },
+    h("p", {}, t("approvalTitle")),
+    h("p", {}, t("approvalWhere")),
+    h("div", {}, h("strong", {}, clientName(clientOf(id))), facts(...agentFacts(id))),
+    h("button", { type: "button", title: t("hideHelp"), onclick: hide }, t("hide")),
+  );
+}
+
+function waitElement(wait) {
+  const date = new Date(wait.created_at * 1000);
+  return keep(`wait ${wait.id}`, [wait, nameOf(wait.agent), data.agents[wait.agent]], () =>
+    h(
+      "article",
+      { class: "message approval wait", "data-wait": wait.id },
+      h(
+        "div",
+        { class: "head" },
+        person(wait.agent),
+        h("time", { datetime: date.toISOString(), title: formats.full.format(date) }, formats.short.format(date)),
+      ),
+      h("p", { class: "subject" }, withLinks(wait.question)),
+      decisionBox(wait.agent, { wait: wait.id }),
+    ),
+  );
+}
+
 // Messages
 
 function messageElement(message, { orphan, dated }) {
@@ -157,14 +201,8 @@ function messageElement(message, { orphan, dated }) {
     message.subject && h("p", { class: "subject" }, withLinks(message.subject)),
     h("p", { class: "body" }, withLinks(short ?? message.body)),
     long && h("button", { type: "button", "aria-expanded": String(short === null), onclick: toggle }, t(short === null ? "showLess" : "showMore")),
-    approvals.length > 0 &&
-      h(
-        "div",
-        { class: "box" },
-        h("p", {}, t("approvalTitle")),
-        h("p", {}, t("approvalWhere")),
-        approvals.map((r) => h("div", {}, h("strong", {}, clientName(clientOf(r.agent_id))), facts(...agentFacts(r.agent_id)))),
-      ),
+    // Several sessions can wait in one request: each is hidden on its own
+    approvals.map((r) => decisionBox(r.agent_id, { reply: r.reply_id })),
     h(
       "details",
       { class: "state" },
@@ -200,12 +238,15 @@ function feedContent() {
   const list = [...messages.values()];
   if (view.kind === "waiting") {
     const { current, older } = arrangeWaiting(list);
-    const content = current.map((thread) => threadElement(thread, true));
-    if (!current.length) content.push(keep("empty waiting", null, () => h("p", { class: "empty" }, t("emptyWaiting"))));
-    if (older.length) {
+    const { waits } = data.waiting;
+    const content = waits.filter((wait) => !wait.older).map(waitElement);
+    const oldWaits = waits.filter((wait) => wait.older).map(waitElement);
+    content.push(...current.map((thread) => threadElement(thread, true)));
+    if (!content.length) content.push(keep("empty waiting", null, () => h("p", { class: "empty" }, t("emptyWaiting"))));
+    if (older.length + oldWaits.length) {
       const group = keep("older", null, () => h("details", { class: "older" }, h("summary"), h("div")));
-      group.firstChild.textContent = t("older", { n: older.length });
-      sync(group.lastChild, older.map((thread) => threadElement(thread, true)));
+      group.firstChild.textContent = t("older", { n: older.length + oldWaits.length });
+      sync(group.lastChild, [...oldWaits, ...older.map((thread) => threadElement(thread, true))]);
       content.push(group);
     }
     return content;
@@ -266,7 +307,7 @@ function renderSide() {
   sync($("views"), [
     viewLink("#waiting", t("waiting"), waiting.count, "waitingCount", {
       current: view.kind === "waiting",
-      user: waiting.approvals.length > 0,
+      user: decisionsAwaited(waiting).length > 0,
     }),
     viewLink("#all", t("everything"), data.unseen, "unseen", { current: view.kind === "all" }),
     keep("caption topics", null, () => h("h2", { class: "caption" }, t("topics"))),
@@ -339,7 +380,8 @@ async function reportSeen() {
   }
 }
 
-const elementOf = (id) => feed.querySelector(`[data-id="${Number(id)}"]`);
+/** Find a message by its number, or the card of a wait ("wait 12"). */
+const elementOf = (id) => feed.querySelector(typeof id === "string" ? `[data-wait="${CSS.escape(id.slice(5))}"]` : `[data-id="${Number(id)}"]`);
 
 function show(id) {
   const element = elementOf(id);
@@ -379,7 +421,7 @@ function render(fresh = []) {
 
   const heading = { all: t("everything"), waiting: t("waiting"), topic: `# ${view.topic}` }[view.kind];
   $("title").textContent = heading;
-  const approvals = data.waiting.approvals.length;
+  const approvals = sessionsAwaiting(decisionsAwaited(data.waiting), data.agents);
   document.title = `${approvals ? `(${approvals}) ` : ""}${heading} · agent-bus`;
   $("waiting-shortcut").replaceChildren(
     t("waiting"),
@@ -570,14 +612,14 @@ async function start() {
 const wantsNotifications = () => localStorage.getItem("notify") === "on" && "Notification" in window && Notification.permission === "granted";
 
 function notifyApprovals() {
-  const { approvals } = data.waiting;
-  const found = newApprovals(awaited, approvals);
+  const decisions = decisionsAwaited(data.waiting);
+  const found = newDecisions(awaited, decisions);
   awaited ??= new Set();
-  approvals.forEach((approval) => awaited.add(approval.reply));
+  decisions.forEach((decision) => awaited.add(decision.key));
   if (!wantsNotifications() || (document.visibilityState === "visible" && document.hasFocus())) return;
-  for (const approval of found) {
-    notify(t("notifyTitle", { name: nameOf(approval.agent) }), `approval-${approval.reply}`, () => {
-      target = approval.request;
+  for (const decision of found) {
+    notify(t("notifyTitle", { name: nameOf(decision.agent) }), `approval-${decision.key}`, () => {
+      target = decision.target;
       if (view.kind === "waiting") render();
       else location.hash = "#waiting";
     });

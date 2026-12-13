@@ -148,9 +148,20 @@ export function firstLines(text) {
   return cut.trimEnd();
 }
 
-/** Return the approvals that were not there before; `known` is null when the page opens. */
-export function newApprovals(known, approvals) {
-  return known === null ? [] : approvals.filter((approval) => !known.has(approval.reply));
+/** Return the decisions that the user must take now, said in a reply or reported alone. `target` is what to show. */
+export function decisionsAwaited({ approvals, waits }) {
+  return [
+    ...approvals.map(({ request, reply, agent }) => ({ key: `reply ${reply}`, agent, target: request })),
+    ...waits.filter((wait) => !wait.older).map(({ id, agent }) => ({ key: `wait ${id}`, agent, target: `wait ${id}` })),
+  ];
+}
+
+/** Count the sessions that wait for the user: one of them can do it in two ways. */
+export const sessionsAwaiting = (decisions, agents) => new Set(decisions.map(({ agent }) => agents[agent]?.session ?? agent)).size;
+
+/** Return the decisions that were not there before; `known` is null when the page opens. */
+export function newDecisions(known, decisions) {
+  return known === null ? [] : decisions.filter((decision) => !known.has(decision.key));
 }
 
 /**

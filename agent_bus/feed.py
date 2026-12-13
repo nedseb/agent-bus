@@ -11,7 +11,7 @@ import time
 from collections.abc import Iterable
 from typing import Any
 
-from . import topics
+from . import topics, user_waits
 from .requests import message_status
 
 PAGE_SIZE = 200
@@ -187,6 +187,7 @@ def state(conn: sqlite3.Connection, view: str, topic: str) -> dict[str, Any]:
     }
     recent = _recent_requests(conn, now)
     agents, sessions = _sessions(conn, now)
+    waits = user_waits.shown(conn, now)
     content = (
         {"messages": _waiting_view(conn, recent, now), "has_older": False}
         if view == "waiting"
@@ -198,13 +199,14 @@ def state(conn: sqlite3.Connection, view: str, topic: str) -> dict[str, Any]:
         "topics": [{"name": t["name"], "unseen": unseen.get(t["name"], 0)} for t in topics.list_topics(conn, now)],
         "unseen": sum(unseen.values()),
         "waiting": {
-            "count": len(recent),
+            "count": len(recent) + sum(not wait["older"] for wait in waits),
             "approvals": [
                 {"request": row["id"], "reply": recipient["reply_id"], "agent": recipient["agent_id"]}
                 for row, status in recent
                 for recipient in status["recipients"]
                 if recipient["reply"] == "needs_user"
             ],
+            "waits": waits,
         },
         **content,
     }
