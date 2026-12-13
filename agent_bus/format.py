@@ -19,7 +19,8 @@ def _audience(message: dict[str, Any]) -> str:
     return f" (everyone in {target})" if target.startswith("#") else ""
 
 
-def _reply_hint(message: dict[str, Any]) -> str:
+def reply_hint(message: dict[str, Any]) -> str:
+    """Return the line that tells a recipient whether, and how, to reply."""
     expects = message.get("expects_reply")
     if not expects:
         return ""
@@ -44,7 +45,7 @@ def message_lines(message: dict[str, Any], *, time: bool = True, tags: str = "")
     header += tags
     header += f" [{format_time(message['created_at'])}]" if time else ""
     lines = [f"{header}:", *(f"  {line}" for line in str(message.get("body", "")).splitlines())]
-    hint = _reply_hint(message)
+    hint = reply_hint(message)
     return [*lines, f"  {hint}"] if hint else lines
 
 

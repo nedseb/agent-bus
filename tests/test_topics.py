@@ -17,6 +17,7 @@ from agent_bus.config import folder_name, short_hostname
 from agent_bus.db import AgentBusDB
 from agent_bus.format import message_lines, missed_line
 from agent_bus.hook import run_hook
+from agent_bus.mcp_server import MCPBusServer
 from agent_bus.server import AgentBusHTTPServer
 from agent_bus.topics import UnknownTopic, normalize_topic, wakeable
 from agent_bus.wake_daemon import build_wake_prompt, queued_message_ids
@@ -757,6 +758,91 @@ class MessageTextTest(TopicServerTestCase):
         self.assertIn(
             "If you must wait for the user's approval, reply to the sender with `awaiting_user=true`.", prompt
         )
+
+
+class TopicToolsTest(TopicServerTestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.a = self.mcp("claude", "scope-a", "claude@h:a")
+        self.b = self.mcp("codex", "scope-b", "codex@h:b")
+
+    def mcp(self, client_type: str, scope: str, name: str) -> MCPBusServer:
+        server = MCPBusServer(client_type=client_type, config_path=str(self.config), scope_key=scope)
+        server.repo = "steamicc"
+        self.call(server, "bus_register", name=name)
+        return server
+
+    def result(self, server: MCPBusServer, tool: str, **arguments: Any) -> dict[str, Any]:
+        params = {"name": tool, "arguments": arguments}
+        response = server.handle_request({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params})
+        assert response is not None
+        return dict(response["result"])
+
+    def call(self, server: MCPBusServer, tool: str, **arguments: Any) -> str:
+        result = self.result(server, tool, **arguments)
+        text = str(result["content"][0]["text"])
+        self.assertFalse(result.get("isError", False), text)
+        return text
+
+    def refused(self, server: MCPBusServer, tool: str, **arguments: Any) -> str:
+        result = self.result(server, tool, **arguments)
+        self.assertTrue(result.get("isError"))
+        return str(result["content"][0]["text"])
+
+    def test_tools_are_listed(self) -> None:
+        response = self.a.handle_request({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+        assert response is not None
+        names = {t["name"] for t in response["result"]["tools"]}
+        self.assertLessEqual({"bus_list_topics", "bus_join_topic", "bus_leave_topic"}, names)
+
+    def test_join_unknown_then_create(self) -> None:
+        self.assertEqual(
+            self.refused(self.a, "bus_join_topic", topic="wki"),
+            "Unknown topic #wki. Existing topics: #steamicc. Join one of them, or set create=true.",
+        )
+        self.assertEqual(self.call(self.a, "bus_join_topic", topic="wiki", create=True), "You now follow: #wiki.")
+        self.assertEqual(self.call(self.a, "bus_leave_topic", topic="wiki"), "You follow no topic.")
+        self.assertIn("required", self.refused(self.a, "bus_join_topic"))
+
+    def test_send_to_unknown_topic(self) -> None:
+        self.assertEqual(
+            self.refused(self.a, "bus_send_message", to="#wki", body="x"),
+            "Unknown topic #wki. Existing topics: #steamicc. Use one of them, or create yours with bus_join_topic.",
+        )
+
+    def test_list_topics(self) -> None:
+        self.call(self.b, "bus_join_topic", topic="wiki", create=True)
+        self.assertEqual(self.call(self.a, "bus_list_topics"), "- #steamicc: `claude@h:a` (you)\n- #wiki: `codex@h:b`")
+        self.assertIn("#wiki", self.call(self.a, "bus_list_agents"))
+
+    def test_request_to_topic_round_trip(self) -> None:
+        c = self.mcp("claude", "scope-c", "claude@h:c")
+        self.call(self.a, "bus_send_message", to="#steamicc", body="Is the board free?", expects_reply="everyone")
+        self.assertIn("[Every recipient must reply: use reply_to=1.]", self.call(self.b, "bus_check_inbox"))
+        self.call(self.b, "bus_send_message", to="claude@h:a", body="free", reply_to=1)
+        self.assertIn("[waiting: 1/2 answered]", self.call(self.a, "bus_history", topic="steamicc"))
+        self.call(c, "bus_send_message", to="claude@h:a", body="asking", reply_to=1, awaiting_user=True)
+        self.assertIn("[waiting for a user's approval: 1/2 answered]", self.call(self.a, "bus_history"))
+        self.call(c, "bus_send_message", to="claude@h:a", body="free", reply_to=1)
+        self.assertIn("[answered]", self.call(self.a, "bus_history"))
+
+    def test_boolean_expects_reply(self) -> None:
+        for value, stored in ((True, "one"), (False, ""), ("no", ""), ("one", "one"), (None, "")):
+            self.call(self.a, "bus_send_message", to="codex@h:b", body="x", expects_reply=value)
+            self.assertEqual(self.db.list_messages()[-1]["expects_reply"], stored)
+        self.refused(self.a, "bus_send_message", to="codex@h:b", body="x", expects_reply="maybe")
+
+    def test_rename_keeps_topic(self) -> None:
+        self.call(self.a, "bus_join_topic", topic="wiki", create=True)
+        answer = self.call(self.a, "bus_register", name="claude@h:docs")
+        self.assertIn("Topics: #wiki. Use bus_join_topic to follow the topic you work on.", answer)
+        self.assertIn("- #wiki: `claude@h:docs` (you)", self.call(self.a, "bus_list_topics"))
+
+    def test_inbox_reports_missed_messages(self) -> None:
+        self.execute("UPDATE agents SET last_seen = ? WHERE agent_id = 'codex@h:b'", time.time() - 25 * 3600)
+        self.call(self.a, "bus_send_message", to="#steamicc", body="x")
+        self.assertIn("You missed 1 message(s) in #steamicc", self.call(self.b, "bus_check_inbox"))
+        self.assertIn("### #1 from", self.call(self.b, "bus_history", topic="#steamicc"))
 
 
 if __name__ == "__main__":

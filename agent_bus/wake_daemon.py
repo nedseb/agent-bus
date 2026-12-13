@@ -23,6 +23,7 @@ from typing import Any
 from .client import AgentBusClient, AgentBusError
 from .config import load_config, short_hostname
 from .format import APPROVAL_HINT, message_lines
+from .topics import WAKEABLE_CLIENTS
 
 DEFAULT_ALLOWED_TOOLS = (
     "mcp__agent-bus__bus_send_message,"
@@ -31,9 +32,6 @@ DEFAULT_ALLOWED_TOOLS = (
     "mcp__agent-bus__bus_history,"
     "mcp__agent-bus__bus_register"
 )
-
-
-WAKEABLE_CLIENTS = ("claude", "codex")
 
 
 # As long as a session can be woken: after that, an unstarted message goes back to unread.
