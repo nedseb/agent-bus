@@ -261,8 +261,9 @@ class SendTitleTest(TitleFiles):
         self.hook()
         self.execute("UPDATE agents SET last_seen = 0")
         self.session("codex@h:b", OTHER)
-        self.db.register_agent(self.agent, "codex", "h", previous_id="codex@h:b")
+        agent = self.db.register_agent(self.agent, "codex", "h", previous_id="codex@h:b")
         self.assertEqual(self.known(), "")
+        self.assertEqual(agent["metadata"], {"session_id": OTHER})  # nor its folder
 
     def test_a_session_keeps_its_title_when_it_takes_an_old_name_back(self) -> None:
         self.title("First")
