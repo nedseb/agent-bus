@@ -77,6 +77,14 @@ def session_agent_id(client_type: str, session_id: str) -> str:
     return default_agent_id(client_type)
 
 
+def names_of_session(client_type: str, session_id: str, current: str) -> list[str]:
+    """Return the names under which a wake-up may have been queued for a session, its current one first."""
+    names = [current, session_agent_id(client_type, session_id)]
+    if client_type == "codex" and len(session_id) >= 8:
+        names.append(f"{default_agent_id(client_type)}:{session_id[:8]}")  # its automatic name up to version 1.11.4
+    return names
+
+
 def hook_session(client_type: str, payload: dict[str, Any]) -> tuple[str, bool]:
     """Return the conversation of a hook, and whether a subagent of this conversation runs it."""
     session_id = str(payload.get("session_id") or payload.get("sessionId") or payload.get("conversationId") or "")

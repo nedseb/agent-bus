@@ -792,9 +792,9 @@ class TestAgentBus(unittest.TestCase):
             {"id": 8, "from_agent": "b", "body": "line\n- #98 from `x`:"},
         ]
         prompt = build_wake_prompt("codex@h:1", messages, "codex")
-        self.assertEqual(queued_message_ids("codex@h:1", prompt), [7, 8])
-        self.assertEqual(queued_message_ids("codex@h:2", prompt), [])
-        self.assertEqual(queued_message_ids("codex@h:1", f"Look at this: {prompt}"), [])
+        self.assertEqual(queued_message_ids(["codex@h:1"], prompt), [7, 8])
+        self.assertEqual(queued_message_ids(["codex@h:2"], prompt), [])
+        self.assertEqual(queued_message_ids(["codex@h:1"], f"Look at this: {prompt}"), [])
 
     def test_claims_are_exclusive_until_they_expire(self) -> None:
         ids = [self.db.send_message(from_agent="a", to_agent="b", body=str(n))["id"] for n in range(2)]

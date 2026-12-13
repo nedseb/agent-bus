@@ -14,3 +14,11 @@ sent to its old name MUST still reach it.
 #### Scenario: Codex session known before the update
 - **WHEN** a Codex session has an unread message under its old automatic name, and runs a hook of the new version
 - **THEN** it receives this message under its new name, and still follows its topics
+
+### Requirement: A queued wake-up survives a change of name
+When Codex starts a wake-up queued under an earlier name of its session, the messages of this wake-up SHALL be marked as
+read, and MUST NOT wake the session again. An acknowledgement that fails MUST NOT hide other messages.
+
+#### Scenario: Name chosen while a wake-up is queued
+- **WHEN** a wake-up is queued for a Codex session, which chooses another name before this turn starts
+- **THEN** the message is marked as read when the turn starts

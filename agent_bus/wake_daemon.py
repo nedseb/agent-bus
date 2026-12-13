@@ -16,7 +16,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
@@ -43,9 +43,9 @@ DEFAULT_ALLOWED_TOOLS = (
 CODEX_QUEUE_TTL_SECONDS = 86400.0
 
 
-def queued_message_ids(agent_id: str, prompt: str) -> list[int]:
-    """Return the message ids announced by a wake-up prompt for this agent, or [] for any other prompt."""
-    if not prompt.startswith(f"[agent-bus] Automatic wake-up for `{agent_id}`"):
+def queued_message_ids(names: Iterable[str], prompt: str) -> list[int]:
+    """Return the message ids announced by a wake-up prompt for a session with these names, or []."""
+    if not prompt.startswith(tuple(f"[agent-bus] Automatic wake-up for `{name}`" for name in names)):
         return []
     # Message bodies are indented, so they cannot add ids
     return [int(mid) for mid in re.findall(r"^- #(\d+) from `", prompt, flags=re.MULTILINE)]

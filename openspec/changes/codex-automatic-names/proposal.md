@@ -10,6 +10,7 @@ time. Two conversations started within 65 seconds can get the same name, and rec
 ## What Changes
 
 - The automatic name of a Codex session ends with the last 8 characters of its identifier, as for OpenCode.
+- A wake-up that Codex queued under another name of the session is marked as read when its turn starts.
 
 ## Capabilities
 
