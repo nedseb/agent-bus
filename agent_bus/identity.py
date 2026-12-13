@@ -44,11 +44,15 @@ _ENDED_PROCESS_SECONDS = 86400.0
 
 @dataclass(frozen=True)
 class Identity:
-    """`session_id` is empty when it is not known. `identified` is false when it could be one of several."""
+    """`session_id` is empty when it is not known. `identified` is false when it could be one of several.
+
+    `chosen` says that this conversation chose its name with `bus_register`.
+    """
 
     agent_id: str
     session_id: str = ""
     identified: bool = True
+    chosen: bool = False
 
 
 def default_agent_id(client_type: str = "agent") -> str:
@@ -125,8 +129,8 @@ def identify_caller(
     if cfg.get("agent_id"):
         return Identity(str(cfg["agent_id"]), session_id)
     if session_id:
-        name = _chosen_name(client_type, cfg, session_id) or session_agent_id(client_type, session_id)
-        return Identity(name, session_id)
+        chosen = _chosen_name(client_type, cfg, session_id)
+        return Identity(chosen or session_agent_id(client_type, session_id), session_id, chosen=bool(chosen))
     if not identified:
         return Identity(default_agent_id(client_type), identified=False)
     return Identity(process.name() or default_agent_id(client_type))
@@ -146,6 +150,17 @@ def choose_name(
         _write(_name_file(client_type, cfg, caller.session_id), name)
     else:
         _Process(client_type, cfg, cwd, scope_key).rename(name)
+
+
+def has_chosen_name(client_type: str, cfg: dict[str, Any], session_id: str) -> bool:
+    """Tell whether a conversation uses a name that it chose, which belongs to no other."""
+    return bool(session_id) and not cfg.get("agent_id") and bool(_chosen_name(client_type, cfg, session_id))
+
+
+def forget_name(client_type: str, cfg: dict[str, Any], session_id: str) -> None:
+    """Give a conversation its automatic name again, because another session took the one that it had chosen."""
+    with contextlib.suppress(OSError):
+        _name_file(client_type, cfg, session_id).unlink()
 
 
 def _caller_session(client_type: str, process: _Process, call_meta: object) -> tuple[str, bool]:

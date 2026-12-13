@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TypeVar
 
-from .client import AgentBusClient, AgentBusError, UnknownTopicError
+from .client import AgentBusClient, AgentBusError, NameTakenError, UnknownTopicError
 from .config import (
     detect_ancestor_scope,
     folder_name,
@@ -22,7 +22,7 @@ from .config import (
     short_hostname,
 )
 from .format import approval_hint, hints, missed_line, state_text
-from .identity import Identity, choose_name, identify_caller
+from .identity import Identity, choose_name, forget_name, identify_caller
 from .version import get_version
 
 PROTOCOL_VERSION = "2024-11-05"
@@ -414,7 +414,7 @@ class MCPBusServer:
                         cwd=self.cwd or None,
                         scope_key=self.scope_key,
                     )
-                    self.caller = replace(self.caller, agent_id=chosen)
+                    self.caller = replace(self.caller, agent_id=chosen, chosen=True)
                 followed = _topic_names(agent.get("topics", [])) or "none"
                 return self._text(
                     f"Registered as `{agent['agent_id']}` (host={agent['hostname']}, repo={agent['repo']}, status={agent['status']}).\n"
@@ -513,6 +513,7 @@ class MCPBusServer:
                     hostname=self.hostname,
                     repo=self.repo,
                     session_id=self.caller.session_id,
+                    chosen=self.caller.chosen,
                     include_missed=True,
                 )
                 msgs = inbox.get("messages", [])
@@ -534,6 +535,7 @@ class MCPBusServer:
                         hostname=self.hostname,
                         repo=self.repo,
                         session_id=self.caller.session_id,
+                        chosen=self.caller.chosen,
                         include_missed=not expected_from,
                     )
                     msgs = inbox.get("messages", [])
@@ -567,6 +569,10 @@ class MCPBusServer:
                 "bus_send_message": "Use one of them, or create yours with bus_join_topic.",
             }.get(name, "")
             return self._text(f"{exc} {existing} {advice}".strip(), is_error=True)
+        except NameTakenError as exc:
+            forget_name(self.client_type, self.cfg, self.caller.session_id)
+            self.caller = self._identify(call_meta)
+            return self._text(f"{exc} This session is now `{self.agent_id}`: call the tool again.", is_error=True)
         except AgentBusError as exc:
             return self._text(f"agent-bus error: {exc}", is_error=True)
         except BadArgumentError as exc:

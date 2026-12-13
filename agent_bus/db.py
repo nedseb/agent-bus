@@ -33,6 +33,15 @@ _TAKEN = """(EXISTS (
 ) OR (m.from_key = 'user' AND m.closed_at IS NOT NULL))"""
 
 
+# A direct message for the session `:key` using the name `:agent`. The name alone is enough only when nobody had it
+# when the message was sent: another session may have had it since.
+_FOR_SESSION = "(m.to_key = :key OR (m.to_agent = :agent AND m.to_key = :agent))"
+
+
+class NameTaken(ValueError):
+    """Another session took this name while the one that had chosen it was away."""
+
+
 def _normalize_target(to_agent: str) -> str:
     """Return an agent_id, 'all', or '#topic' with the canonical topic name."""
     target = to_agent.strip()
@@ -271,8 +280,7 @@ class AgentBusDB:
                         raise ValueError(
                             f"The name `{agent_id}` is used by another active session. Choose another name."
                         )
-                    # What the bus knew under this name describes another session
-                    conn.execute("DELETE FROM agents WHERE agent_id = ?", (agent_id,))
+                    self._free_name(conn, before)
                     before = None
             topics.note_absence(conn, agent_id if previous is None else previous_id, now)
             previous_session = _session_id(previous["metadata"]) if previous else ""
@@ -312,6 +320,23 @@ class AgentBusDB:
         return agent
 
     @staticmethod
+    def _is_of_another(conn: sqlite3.Connection, owner: sqlite3.Row, session_id: str) -> bool:
+        """Tell whether a name belongs to another session than the one that chose it."""
+        if owner["session_key"] != owner["agent_id"]:
+            return bool(owner["session_key"] != session_id)
+        # Its owner gave no identifier. It is this session before its first hook, unless the bus already knew it
+        return topics.is_known(conn, session_id)
+
+    @staticmethod
+    def _free_name(conn: sqlite3.Connection, owner: sqlite3.Row) -> None:
+        """Forget what the bus knew under the name of a session that is gone: another one takes this name."""
+        name = owner["agent_id"]
+        if owner["session_key"] == name:
+            topics.retire_key(conn, name)
+        conn.execute("DELETE FROM agents WHERE agent_id = ?", (name,))
+        conn.execute("UPDATE wake_notes SET delivered = 1 WHERE agent_id = ?", (name,))
+
+    @staticmethod
     def _sync_session(
         conn: sqlite3.Connection, agent_id: str, before: sqlite3.Row | None, repo: str, now: float
     ) -> None:
@@ -338,16 +363,24 @@ class AgentBusDB:
         status: str = "",
         title: str | None = None,
         user_wrote: float | None = None,
+        chosen: bool = False,
     ) -> None:
         """Update last_seen (and optionally status/metadata/title) or auto-register on first contact.
 
         An empty `title` makes the bus forget the title of the session. `user_wrote` says how many seconds ago the
-        user wrote to it: what it was waiting for then ends.
+        user wrote to it: what it was waiting for then ends. `chosen` says that the session of `metadata_update` chose
+        this name for itself only: raise NameTaken if another session has it now.
         """
         now = time.time()
         with self._lock, self._connect() as conn:
-            topics.note_absence(conn, agent_id, now)
             row = conn.execute("SELECT * FROM agents WHERE agent_id = ?", (agent_id,)).fetchone()
+            session_id = str((metadata_update or {}).get("session_id") or "")
+            if chosen and session_id and row is not None and self._is_of_another(conn, row, session_id):
+                if SessionState.of(row, now).reachable:
+                    raise NameTaken(f"Another session took the name `{agent_id}`.")
+                self._free_name(conn, row)
+                row = None
+            topics.note_absence(conn, agent_id, now)
             if row is None:
                 meta_json = json.dumps(metadata_update or {}, ensure_ascii=False)
                 conn.execute(
@@ -640,7 +673,7 @@ class AgentBusDB:
                     WHERE NOT {_TAKEN}
                       AND m.created_at <= :idle_cutoff
                       AND (
-                          (m.wake = 1 AND (m.to_agent = :agent OR m.to_key = :key))
+                          (m.wake = 1 AND {_FOR_SESSION})
                           OR m.id IN (SELECT message_id FROM message_recipients WHERE session_key = :key AND wake = 1)
                       )
                     ORDER BY m.id ASC
@@ -820,8 +853,7 @@ class AgentBusDB:
                 SELECT m.* FROM messages m
                 WHERE NOT {_TAKEN}
                   AND (
-                      m.to_agent = :agent
-                      OR m.to_key = :key
+                      {_FOR_SESSION}
                       OR (m.to_agent = 'all' AND m.from_agent != :agent AND m.created_at >= :registered_at)
                       OR m.id IN (SELECT message_id FROM message_recipients WHERE session_key = :key)
                   )
@@ -870,10 +902,11 @@ class AgentBusDB:
                     if topic
                     else "m.id IN (SELECT message_id FROM message_recipients WHERE session_key = :key)"
                 )
-                where.append(
-                    f"(m.to_agent = :agent OR m.from_agent = :agent OR m.to_key = :key OR m.from_key = :key"
-                    f" OR m.to_agent = 'all' OR {group})"
-                )
+                # Before its registration, the name may have been the one of another session
+                sent = "m.from_key = :key OR (m.from_agent = :agent AND m.created_at >= :registered_at)"
+                where.append(f"({_FOR_SESSION} OR {sent} OR m.to_agent = 'all' OR {group})")
+                row = conn.execute("SELECT registered_at FROM agents WHERE agent_id = ?", (agent_id,)).fetchone()
+                params["registered_at"] = row["registered_at"] if row else 0.0
             rows = conn.execute(
                 f"""
                 SELECT m.*, EXISTS (

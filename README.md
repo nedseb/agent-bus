@@ -126,6 +126,7 @@ Agents use these MCP tools; ask for them in plain words ("tell the other agents 
 Each session has its own identity, such as `claude@laptop:1a2b3c4d`. It can choose another name with
 `bus_register`, unless another session used that name in the last 24 hours. The name belongs to the
 conversation: it comes back when you resume it, and a new conversation in the same window gets its own.
+If another session took it meanwhile, the resumed one gets its automatic name, and keeps its own messages.
 Subagents have no session: they act for their main conversation, which receives the messages.
 
 In a terminal, `agent-bus-status` lists sessions with their state, and shows which ones are watching.

@@ -13,7 +13,7 @@ from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
 from .config import load_config
-from .db import AgentBusDB
+from .db import AgentBusDB, NameTaken
 from .session_state import ONLINE_SECONDS
 from .titles import TITLE_HEADER
 from .topics import UnknownTopic
@@ -87,6 +87,8 @@ class AgentBusHandler(BaseHTTPRequestHandler):
         """Tell the client why its request was refused."""
         if isinstance(exc, UnknownTopic):
             self._send_json(HTTPStatus.CONFLICT, {"error": str(exc), "topics": exc.topics})
+        elif isinstance(exc, NameTaken):
+            self._send_json(HTTPStatus.CONFLICT, {"error": str(exc), "name_taken": True})
         else:
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
 
@@ -186,16 +188,21 @@ class AgentBusHandler(BaseHTTPRequestHandler):
             touch = qs.get("touch", ["1"])[0] not in ("0", "false", "no")
             status = qs.get("status", [""])[0].strip()
             if touch:
-                self.server.db.touch_agent(
-                    agent_id,
-                    client_type,
-                    hostname,
-                    repo,
-                    metadata_update=meta_update or None,
-                    status=status,
-                    title=self._title(),
-                    user_wrote=self._user_wrote(),
-                )
+                try:
+                    self.server.db.touch_agent(
+                        agent_id,
+                        client_type,
+                        hostname,
+                        repo,
+                        metadata_update=meta_update or None,
+                        status=status,
+                        title=self._title(),
+                        user_wrote=self._user_wrote(),
+                        chosen=qs.get("chosen", ["0"])[0] in ("1", "true", "yes"),
+                    )
+                except NameTaken as exc:
+                    self._send_refusal(exc)
+                    return
             messages = self.server.db.fetch_inbox(agent_id, mark_read=mark_read, limit=limit)
             consume_meta = (
                 qs.get("consume_meta", [""])[0] in ("1", "true", "yes") if "consume_meta" in qs else mark_read
@@ -311,16 +318,21 @@ class AgentBusHandler(BaseHTTPRequestHandler):
                 )
                 return
             meta = body.get("metadata") if isinstance(body.get("metadata"), dict) else None
-            self.server.db.touch_agent(
-                agent_id=agent_id,
-                client_type=str(body.get("client_type", "unknown")),
-                hostname=str(body.get("hostname", "")),
-                repo=str(body.get("repo", "")),
-                metadata_update=meta,
-                status=status,
-                title=self._title(),
-                user_wrote=self._user_wrote(),
-            )
+            try:
+                self.server.db.touch_agent(
+                    agent_id=agent_id,
+                    client_type=str(body.get("client_type", "unknown")),
+                    hostname=str(body.get("hostname", "")),
+                    repo=str(body.get("repo", "")),
+                    metadata_update=meta,
+                    status=status,
+                    title=self._title(),
+                    user_wrote=self._user_wrote(),
+                    chosen=bool(body.get("chosen", False)),
+                )
+            except NameTaken as exc:
+                self._send_refusal(exc)
+                return
             self._send_json(HTTPStatus.OK, {"agent_id": agent_id, "status": status})
             return
 
