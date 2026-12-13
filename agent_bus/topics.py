@@ -211,6 +211,8 @@ def change_key(conn: sqlite3.Connection, agent_id: str, old: str, new: str, know
     )
     conn.execute("DELETE FROM missed_notices WHERE session_key = ?", (old,))
     if conn.execute("SELECT 1 FROM agents WHERE session_key = ? LIMIT 1", (old,)).fetchone() is None:
+        # In doubt, each keeps its own: a question that stays costs a click, a lost one hides a blocked session
+        conn.execute("UPDATE OR IGNORE user_waits SET session_key = ? WHERE session_key = ?", (new, old))
         conn.execute("DELETE FROM topic_members WHERE session_key = ?", (old,))
 
 

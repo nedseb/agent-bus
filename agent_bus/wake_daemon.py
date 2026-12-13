@@ -33,7 +33,8 @@ DEFAULT_ALLOWED_TOOLS = (
     "mcp__agent-bus__bus_register,"
     "mcp__agent-bus__bus_list_topics,"
     "mcp__agent-bus__bus_join_topic,"
-    "mcp__agent-bus__bus_leave_topic"
+    "mcp__agent-bus__bus_leave_topic,"
+    "mcp__agent-bus__bus_waiting_for_user"
 )
 
 

@@ -11,6 +11,7 @@ from typing import Any
 
 from .config import load_config
 from .titles import TITLE_HEADER
+from .user_waits import USER_WROTE_HEADER
 
 
 class AgentBusError(RuntimeError):
@@ -38,9 +39,14 @@ def _refusal(detail: str) -> AgentBusError | None:
     return AgentBusError(str(data["error"]))
 
 
-def _title_header(title: str | None) -> dict[str, str]:
-    """Send a title in a header, because servers and proxies write addresses in their logs."""
-    return {} if title is None else {TITLE_HEADER: urllib.parse.quote(title)}
+def _session_headers(title: str | None, user_wrote: float | None) -> dict[str, str]:
+    """Say what a hook knows of its session in headers, because servers and proxies write addresses in their logs."""
+    headers = {}
+    if title is not None:
+        headers[TITLE_HEADER] = urllib.parse.quote(title)
+    if user_wrote is not None:
+        headers[USER_WROTE_HEADER] = f"{user_wrote:.3f}"
+    return headers
 
 
 class AgentBusClient:
@@ -148,6 +154,20 @@ class AgentBusClient:
         )
         return res.get("agent", res)
 
+    def set_user_wait(
+        self,
+        agent_id: str,
+        question: str,
+        done: bool = False,
+        client_type: str = "unknown",
+        hostname: str = "",
+        repo: str = "",
+    ) -> None:
+        """Report the decision of its user that blocks a session, or that it is over."""
+        body = {"agent_id": agent_id, "question": question, "done": done}
+        body |= {"client_type": client_type, "hostname": hostname, "repo": repo}
+        self._request("POST", "/api/agents/wait", body=body)
+
     def list_topics(self) -> list[dict[str, Any]]:
         return self._request("GET", "/api/topics").get("topics", [])
 
@@ -222,6 +242,7 @@ class AgentBusClient:
         include_missed: bool = False,
         consume_meta: bool | None = None,
         title: str | None = None,
+        user_wrote: float | None = None,
     ) -> dict[str, Any]:
         """Return the whole response: `messages`, `wake_notes`, and `missed` after a long absence.
 
@@ -245,7 +266,7 @@ class AgentBusClient:
         }
         if consume_meta is not None:
             params["consume_meta"] = "1" if consume_meta else "0"
-        return self._request("GET", "/api/inbox", params=params, headers=_title_header(title))
+        return self._request("GET", "/api/inbox", params=params, headers=_session_headers(title, user_wrote))
 
     def fetch_inbox_with_notes(
         self,
@@ -317,6 +338,7 @@ class AgentBusClient:
         repo: str = "",
         metadata: dict[str, Any] | None = None,
         title: str | None = None,
+        user_wrote: float | None = None,
     ) -> dict[str, Any]:
         return self._request(
             "POST",
@@ -329,7 +351,7 @@ class AgentBusClient:
                 "repo": repo,
                 "metadata": metadata or {},
             },
-            headers=_title_header(title),
+            headers=_session_headers(title, user_wrote),
         )
 
     def fetch_wake_pending(

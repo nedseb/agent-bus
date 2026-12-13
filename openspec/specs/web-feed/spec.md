@@ -155,8 +155,9 @@ demand. Unfolding a message MUST NOT be undone by an update.
 - **THEN** the feed shows its first lines and a button that shows the rest
 
 ### Requirement: The user is told when an approval is awaited
-The title of the tab SHALL show the number of requests waiting for the user's approval. The page SHALL offer browser
-notifications, off until the user turns them on, for each new one. Exchanges between agents MUST NOT notify.
+The title of the tab SHALL show how many sessions wait for the user, whether they reported it or said so in a reply.
+The page SHALL offer browser notifications, off until the user turns them on, for each new one. A notification names
+the client and the session, and MUST NOT show the question. Exchanges between agents MUST NOT notify.
 
 #### Scenario: Hidden tab
 - **WHEN** notifications are on, the tab is hidden and a session replies that it waits for its user
@@ -173,6 +174,10 @@ notifications, off until the user turns them on, for each new one. Exchanges bet
 #### Scenario: Notifications unavailable
 - **WHEN** the browser refuses or does not support notifications
 - **THEN** the page says so, and the number in the title still works
+
+#### Scenario: Shared screen
+- **WHEN** a session reports that it waits for its user, with a question
+- **THEN** the notification names the session and does not contain the question
 
 ### Requirement: The page speaks French and English
 The page SHALL use French when it is the browser's preferred language of the two, and English otherwise. Messages,

@@ -6,13 +6,15 @@ import { test } from "node:test";
 import {
   arrange,
   arrangeWaiting,
+  decisionsAwaited,
   describe,
   firstLines,
   linkify,
   merge,
-  newApprovals,
+  newDecisions,
   pickLanguage,
   sessionNames,
+  sessionsAwaiting,
 } from "../../agent_bus/web/logic.js";
 import { TEXTS, translator } from "../../agent_bus/web/texts.js";
 
@@ -197,10 +199,30 @@ test("long messages are cut at a line or a word", () => {
   assert.equal(firstLines("a\nb\nc\nd\ne\nf\ng"), null); // hiding a single line would not help
 });
 
-test("only new approvals notify, and not those found when the page opens", () => {
-  const approval = (reply) => ({ request: 1, reply, agent: "codex@pc:b" });
-  assert.deepEqual(newApprovals(null, [approval(2)]), []);
-  assert.deepEqual(newApprovals(new Set([2]), [approval(2), approval(5)]), [approval(5)]);
+test("what waits for the user comes from replies and from reports", () => {
+  const waiting = {
+    approvals: [{ request: 1, reply: 2, agent: "codex@pc:a" }],
+    waits: [
+      { id: 2, agent: "codex@pc:new", question: "Merge?", older: false, gone: false, session: "s1" },
+      { id: 3, agent: "codex@pc:a", question: "Publish?", older: false, gone: true, session: "s2" },
+      { id: 4, agent: "claude@pc:c", question: "Old?", older: true },
+    ],
+  };
+  const decisions = decisionsAwaited(waiting);
+  assert.deepEqual(decisions, [
+    { key: "reply 2", agent: "codex@pc:a", gone: false, session: undefined, target: 1 },
+    { key: "wait 2", agent: "codex@pc:new", gone: false, session: "s1", target: "wait 2" },
+    { key: "wait 3", agent: "codex@pc:a", gone: true, session: "s2", target: "wait 3" },
+  ]);
+  const agents = { "codex@pc:a": agent("codex", "s1"), "codex@pc:new": agent("codex", "s1") };
+  assert.equal(sessionsAwaiting(decisions, agents), 2);
+  assert.equal(sessionsAwaiting(decisions, {}), 3);
+});
+
+test("only decisions that were not known are new, and none when the page opens", () => {
+  const decision = (key) => ({ key, agent: "a", target: 1 });
+  assert.deepEqual(newDecisions(null, [decision("wait 2")]), []);
+  assert.deepEqual(newDecisions(new Set(["wait 2"]), [decision("wait 2"), decision("reply 2")]), [decision("reply 2")]);
 });
 
 test("new pages are merged, and a hole in the history starts again", () => {

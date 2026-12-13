@@ -25,13 +25,17 @@ _SESSION_ID = re.compile(r"[A-Za-z0-9_-]+")
 _DIRECTION = {*"؜‎‏", *map(chr, range(0x202A, 0x202F)), *map(chr, range(0x2066, 0x206A))}
 
 
-def clean_title(value: object) -> str:
-    """Return a title on one line, without control characters, of at most MAX_TITLE characters."""
+def one_line(value: object, limit: int) -> str:
+    """Return a text on one line, without control characters, of at most `limit` characters."""
     if not isinstance(value, str):
         return ""
-    line = " ".join(value[: MAX_TITLE * 20].split())
-    title = "".join(c for c in line if unicodedata.category(c) not in ("Cc", "Cs") and c not in _DIRECTION).strip()
-    return title if len(title) <= MAX_TITLE else title[: MAX_TITLE - 1].rstrip() + "…"
+    line = " ".join(value[: limit * 20].split())
+    text = "".join(c for c in line if unicodedata.category(c) not in ("Cc", "Cs") and c not in _DIRECTION).strip()
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
+def clean_title(value: object) -> str:
+    return one_line(value, MAX_TITLE)
 
 
 def read_title(client_type: str, session_id: str, payload: dict[str, Any]) -> str:
@@ -58,7 +62,7 @@ def _open(path: Path) -> BinaryIO:
     return os.fdopen(descriptor, "rb")
 
 
-def _last_entries(path: Path, marker: str) -> list[dict[str, Any]]:
+def last_entries(path: Path, marker: str) -> list[dict[str, Any]]:
     """Return the JSON objects that contain a text, from the last one, in the last lines of a file."""
     with _open(path) as file:
         size = file.seek(0, os.SEEK_END)
@@ -78,7 +82,7 @@ def _last_entries(path: Path, marker: str) -> list[dict[str, Any]]:
 
 
 def _claude(session_id: str, payload: dict[str, Any]) -> object:
-    entries = _last_entries(Path(payload["transcript_path"]), "-title")
+    entries = last_entries(Path(payload["transcript_path"]), "-title")
     # Claude Code repeats both titles near the end of the file; the one that the user chose wins
     for kind, field in (("custom-title", "customTitle"), ("ai-title", "aiTitle")):
         for entry in entries:
@@ -88,7 +92,7 @@ def _claude(session_id: str, payload: dict[str, Any]) -> object:
 
 
 def _codex(session_id: str, payload: dict[str, Any]) -> object:
-    for entry in _last_entries(_home("CODEX_HOME", ".codex") / "session_index.jsonl", session_id):
+    for entry in last_entries(_home("CODEX_HOME", ".codex") / "session_index.jsonl", session_id):
         if entry.get("id") == session_id:
             return entry.get("thread_name")
     return ""

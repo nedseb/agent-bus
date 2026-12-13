@@ -11,8 +11,8 @@ from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from typing import Any
 
-from . import topics
-from .requests import EXPECTS, message_status, record_author
+from . import topics, user_waits
+from .requests import EXPECTS, message_status, record_author, sessions_awaiting_user
 from .titles import clean_title
 from .topics import is_watching, load_metadata
 
@@ -172,6 +172,15 @@ class AgentBusDB:
                     title TEXT NOT NULL
                 );
 
+                -- Decisions of the user that block a session, one per session
+                CREATE TABLE IF NOT EXISTS user_waits (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    session_key TEXT NOT NULL UNIQUE,
+                    agent_id TEXT NOT NULL,  -- its name then, if it has none any more
+                    question TEXT NOT NULL,
+                    created_at REAL NOT NULL
+                );
+
                 -- Browsers signed in to the web page: only a hash of their secret is kept
                 CREATE TABLE IF NOT EXISTS web_sessions (
                     secret_hash TEXT PRIMARY KEY,
@@ -327,10 +336,12 @@ class AgentBusDB:
         metadata_update: dict[str, Any] | None = None,
         status: str = "",
         title: str | None = None,
+        user_wrote: float | None = None,
     ) -> None:
         """Update last_seen (and optionally status/metadata/title) or auto-register on first contact.
 
-        An empty `title` makes the bus forget the title of the session.
+        An empty `title` makes the bus forget the title of the session. `user_wrote` says how many seconds ago the
+        user wrote to it: what it was waiting for then ends.
         """
         now = time.time()
         with self._lock, self._connect() as conn:
@@ -388,6 +399,8 @@ class AgentBusDB:
                     ),
                 )
             self._sync_session(conn, agent_id, row, repo, now)
+            if user_wrote is not None:
+                user_waits.user_wrote(conn, topics.agent_key(conn, agent_id), now - user_wrote)
             if title is not None:
                 key = topics.agent_key(conn, agent_id)
                 if title := clean_title(title):
@@ -397,12 +410,27 @@ class AgentBusDB:
                 else:
                     conn.execute("DELETE FROM session_titles WHERE session_key = ?", (key,))
 
+    def set_user_wait(self, agent_id: str, question: str) -> None:
+        """Report the decision of its user that blocks a known session, or end the report with an empty question."""
+        with self._lock, self._connect() as conn:
+            key = topics.agent_key(conn, agent_id)
+            if question:
+                user_waits.report(conn, key, agent_id, question, time.time())
+            else:
+                user_waits.end(conn, key)
+
     def list_agents(self, online_only: bool = False) -> list[dict[str, Any]]:
         now = time.time()
         with self._lock, self._connect() as conn:
             rows = conn.execute("SELECT * FROM agents ORDER BY last_seen DESC").fetchall()
+            blocked = user_waits.reporting_sessions(conn, now) | sessions_awaiting_user(conn, now)
             agents = [
-                {**self._row_to_agent(r, now), "topics": topics.member_topics(conn, r["session_key"])} for r in rows
+                {
+                    **self._row_to_agent(r, now),
+                    "topics": topics.member_topics(conn, r["session_key"]),
+                    "waits_for_user": r["session_key"] in blocked,
+                }
+                for r in rows
             ]
         if online_only:
             agents = [a for a in agents if a["online"]]
@@ -911,5 +939,5 @@ class AgentBusDB:
             "created_at": row["created_at"],
             "topic": row["topic"],
             "expects_reply": row["expects_reply"],
-            "awaiting_user": bool(row["awaiting_user"]),
+            "awaiting_user": row["awaiting_user"] == user_waits.WAITS,
         }
