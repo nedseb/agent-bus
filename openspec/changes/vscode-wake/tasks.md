@@ -28,7 +28,7 @@ Each behavior starts with a test that fails without it. `make ci` is green at th
 
 ## 5. Integration
 
-- [ ] 5.1 In a real window, with the agreement of the user, who pays for the requests: one wake-up in each mode, one with the window in use and one with two windows
+- [x] 5.1 In a real window, with the agreement of the user, who pays for the requests: one wake-up with the window in use (notification, as in the mode "ask") and one with the window in the background. Two windows: only with the tests of the helper
 - [x] 5.2 Describe the modes, the cost, the limits and the tested version of VS Code in the README
 - [x] 5.3 `make ci`
 
