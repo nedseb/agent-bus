@@ -88,13 +88,31 @@ def _proc_parent_and_comm(pid: int) -> tuple[int, str, str]:
         return 0, "", ""
 
 
+def _proc_arguments(pid: int) -> list[str]:
+    """Read the command line of a process from /proc/<pid>/cmdline on Linux."""
+    try:
+        return Path(f"/proc/{pid}/cmdline").read_text(encoding="utf-8", errors="replace").split("\0")
+    except OSError:
+        return []
+
+
+def _is_copilot_cli(pid: int, comm: str) -> bool:
+    """Tell whether a process is the Copilot CLI, named `MainThread` in `/proc/<pid>/stat`.
+
+    Only its command line says `copilot` (or `node …/copilot` when the CLI comes from npm).
+    """
+    if comm.lower() == "copilot":
+        return True
+    names = [os.path.basename(argument) for argument in _proc_arguments(pid)[:2]]
+    return names[:1] == ["copilot"] or names == ["node", "copilot"]
+
+
 def is_launched_by_vscode() -> bool:
     """Return True when the current process was spawned by VS Code's `copilot-runtime`.
 
     VS Code 1.150+ loads the unified `~/.copilot/mcp-config.json` and `~/.copilot/hooks/` files
-    under a `copilot-runtime` process. Standalone Copilot CLI reports `MainThread` in
-    `/proc/<pid>/stat` (and `copilot` only in `cmdline`), so checking for `copilot-runtime`
-    cleanly distinguishes VS Code Copilot from standalone Copilot CLI.
+    under a `copilot-runtime` process. A Copilot CLI started from a VS Code chat also has that
+    process among its ancestors, so the closest of the two decides.
     """
     pid = os.getpid()
     visited: set[int] = set()
@@ -105,6 +123,8 @@ def is_launched_by_vscode() -> bool:
         ppid, comm, _ = _proc_parent_and_comm(pid)
         if comm.lower() == "copilot-runtime":
             return True
+        if _is_copilot_cli(pid, comm):
+            return False
         pid = ppid
     return False
 
@@ -132,7 +152,7 @@ def detect_ancestor_scope(client_type: str) -> str:
     elif client_type == "codex":
         targets = ("codex",)
     elif client_type == "copilot-cli":
-        targets = ("copilot",)
+        targets = ()  # recognised by its command line, see _is_copilot_cli
     elif client_type == "copilot-vscode":
         targets = ("copilot-runtime",)
     else:
@@ -146,10 +166,8 @@ def detect_ancestor_scope(client_type: str) -> str:
         visited.add(pid)
         ppid, comm, starttime = _proc_parent_and_comm(pid)
         comm_low = comm.lower()
-        if client_type == "copilot-cli" and comm_low == "copilot-runtime":
-            pid = ppid
-            continue
-        if any(t in comm_low for t in targets) and "agent-bus" not in comm_low:
+        found = any(t in comm_low for t in targets) and "agent-bus" not in comm_low
+        if found or (client_type == "copilot-cli" and _is_copilot_cli(pid, comm)):
             return f"pid_{pid}_{starttime}" if starttime else f"pid_{pid}"
         pid = ppid
     return ""
