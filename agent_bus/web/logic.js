@@ -71,7 +71,8 @@ export function sessionNames(agents, when) {
     const agent = agents[id];
     if (agent.task || agent.title) names.set(id, `${name} (${when(agent.since)})`);
   }
-  for (const [id] of shared()) names.set(id, id);
+  // An identifier can be the name of another session: repeat until each has its own
+  for (let left = shared(); left.length; left = shared()) for (const [id] of left) names.set(id, id);
   return names;
 }
 

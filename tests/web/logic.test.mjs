@@ -120,6 +120,14 @@ test("two sessions never share a name, but two names of a session can", () => {
   });
 });
 
+test("a name chosen by a session never hides another one", () => {
+  const names = sessionNames(
+    { "Codex · docs": agent("claude", "s1"), b: agent("claude", "s2"), c: agent("codex", "s3", "docs") },
+    at,
+  );
+  assert.deepEqual([...names.values()], ["Codex · docs", "b", "c"]);
+});
+
 test("replies go under their question, whatever their depth", () => {
   const list = [message(1), message(2), message(3, { reply_to: 1 }), message(4, { reply_to: 3 }), message(5, { reply_to: 2 })];
   assert.deepEqual(ids(arrange(list)), [[1, 3, 4], [2, 5]]);

@@ -13,9 +13,10 @@ import sqlite3
 import unicodedata
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 MAX_TITLE = 80
+TITLE_HEADER = "X-Agent-Bus-Title"
 _READ_BYTES = 256 * 1024
 _LOCK_SECONDS = 0.02
 _SESSION_ID = re.compile(r"[A-Za-z0-9_-]+")
@@ -47,9 +48,16 @@ def _home(variable: str, default: str) -> Path:
     return Path(os.environ.get(variable) or Path.home() / default)
 
 
+def _open(path: Path) -> BinaryIO:
+    """Open a regular file: opening a pipe, for example, could wait forever."""
+    if not path.is_file():
+        raise FileNotFoundError(path)
+    return path.open("rb")
+
+
 def _last_entries(path: Path, marker: str) -> list[dict[str, Any]]:
     """Return the JSON objects that contain a text, from the last one, in the last lines of a file."""
-    with path.open("rb") as file:
+    with _open(path) as file:
         size = file.seek(0, os.SEEK_END)
         file.seek(max(0, size - _READ_BYTES))
         lines = file.read(_READ_BYTES).decode("utf-8", errors="replace").split("\n")
@@ -84,6 +92,8 @@ def _codex(session_id: str, payload: dict[str, Any]) -> object:
 
 
 def _query(path: Path, sql: str, session_id: str) -> object:
+    if not path.is_file():
+        return ""
     conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=_LOCK_SECONDS)
     try:
         row = conn.execute(sql, (session_id,)).fetchone()
@@ -96,7 +106,7 @@ def _antigravity(session_id: str, payload: dict[str, Any]) -> object:
     sql = "SELECT title FROM conversation_summaries WHERE conversation_id = ?"
     for application in ("antigravity", "antigravity-cli"):
         path = Path.home() / ".gemini" / application / "conversation_summaries.db"
-        if path.is_file() and (title := _query(path, sql, session_id)):
+        if title := _query(path, sql, session_id):
             return title
     return ""
 
@@ -109,7 +119,7 @@ def _opencode(session_id: str, payload: dict[str, Any]) -> object:
 def _copilot(session_id: str, payload: dict[str, Any]) -> object:
     """Read the `name` of `workspace.yaml`: text as is, between quotes, or in a block, on one or more lines."""
     path = _home("COPILOT_HOME", ".copilot") / "session-state" / session_id / "workspace.yaml"
-    with path.open("rb") as file:
+    with _open(path) as file:
         text = file.read(_READ_BYTES).decode("utf-8", errors="replace")
     found = re.search(r"^name:(.*(?:\n(?:[ \t].*)?)*)", text, re.MULTILINE)
     value = " ".join(found[1].split()) if found else ""

@@ -10,10 +10,11 @@ import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from .config import load_config
 from .db import AgentBusDB
+from .titles import TITLE_HEADER
 from .topics import UnknownTopic
 from .user import is_user, refuse_reserved
 from .web import Response, WebPage
@@ -170,8 +171,8 @@ class AgentBusHandler(BaseHTTPRequestHandler):
                 meta_update["session_id"] = session_id
             if cwd:
                 meta_update["cwd"] = cwd
-            if "title" in qs or "forget_title" in qs:
-                meta_update["title"] = qs.get("title", [""])[0]
+            if (title := self.headers.get(TITLE_HEADER)) is not None:
+                meta_update["title"] = unquote(title)
             if qs.get("watching", ["0"])[0] in ("1", "true", "yes"):
                 meta_update["watching_at"] = time.time()
             touch = qs.get("touch", ["1"])[0] not in ("0", "false", "no")

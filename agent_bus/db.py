@@ -259,6 +259,8 @@ class AgentBusDB:
             if previous_session:
                 known = metadata or (load_metadata(before["metadata"]) if before else {})
                 metadata = {**known, "session_id": previous_session}
+                if before is not None and before["session_key"] != previous_session:
+                    metadata.pop("title", None)  # it was the title of another session
             meta_json = json.dumps(metadata or {}, ensure_ascii=False)
             conn.execute(
                 """
@@ -322,10 +324,10 @@ class AgentBusDB:
         An empty `title` in the metadata makes the bus forget the title of the session.
         """
         now = time.time()
-        forget_title = False
+        title: str | None = None
         if metadata_update and "title" in metadata_update:
-            metadata_update = {**metadata_update, "title": clean_title(metadata_update["title"])}
-            forget_title = not metadata_update["title"]
+            title = clean_title(metadata_update["title"])
+            metadata_update = {**metadata_update, "title": title}
         with self._lock, self._connect() as conn:
             topics.note_absence(conn, agent_id, now)
             row = conn.execute("SELECT * FROM agents WHERE agent_id = ?", (agent_id,)).fetchone()
@@ -383,14 +385,15 @@ class AgentBusDB:
                     ),
                 )
             self._sync_session(conn, agent_id, row, repo, now)
-            if forget_title:
+            if title is not None:  # a session has one title, kept under the name it uses now
                 conn.execute(
                     """
                     UPDATE agents SET metadata = json_remove(metadata, '$.title')
                     WHERE session_key = (SELECT session_key FROM agents WHERE agent_id = ?)
+                      AND (agent_id != ? OR ? = '')
                       AND metadata LIKE '%"title"%' AND json_valid(metadata)
                     """,
-                    (agent_id,),
+                    (agent_id, agent_id, title),
                 )
 
     def list_agents(self, online_only: bool = False) -> list[dict[str, Any]]:

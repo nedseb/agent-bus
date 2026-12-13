@@ -34,7 +34,12 @@ on one line. On the files of one real machine, the slowest read took 18 ms.
 
 A title that cannot be read is not sent, and the bus keeps the one it knows: a client that is writing must not make the
 name change. `share_titles: false` in `config.json` says explicitly to forget, under every name of the session. A title
-also goes away when another session takes the name. The list of agents that other agents read leaves titles out.
+also goes away when another session takes the name. The list of agents that other agents read leaves titles out, to keep it short and neutral. It is not a
+protection: whoever has the shared token can create a link to the page. A separate token for the user would be another
+change.
+
+The title travels in a header of the request, never in its address, because servers and proxies write addresses in their
+logs.
 
 Asking agents to declare a title was rejected: the `task` field already allows it, and almost no session fills it.
 When a session did declare a task, the page prefers it, because a title can describe the beginning of a long

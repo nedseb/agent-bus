@@ -27,12 +27,25 @@ and the agent sees no error.
 - **WHEN** the bus knows the title of a session and its hook cannot read it any more
 - **THEN** the session keeps the title that the bus knows
 
-### Requirement: Agents do not see titles
-The bus SHALL give titles to the page of the user only.
+### Requirement: Titles stay out of lists and logs
+The bus SHALL leave titles out of the list of agents that it gives to agents, and out of its log. This keeps them out of
+the way; it does not protect them from a program that has the shared token.
 
 #### Scenario: List of agents
 - **WHEN** an agent lists the agents of the bus
 - **THEN** it gets no title
+
+#### Scenario: Log of the server
+- **WHEN** a hook sends a title
+- **THEN** the log of the server does not contain it
+
+### Requirement: A title belongs to one session
+The bus MUST NOT show the title of a session for another session that takes over its name, and MUST show the latest title
+of a session under every name that it had.
+
+#### Scenario: Name taken over
+- **WHEN** a session takes a name that another titled session no longer uses
+- **THEN** it does not get the title of that session
 
 ### Requirement: The user can keep titles private
 The hooks SHALL NOT send titles when the user turned this off in the configuration, and the bus MUST then forget the

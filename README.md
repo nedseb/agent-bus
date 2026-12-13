@@ -253,8 +253,9 @@ agent-bus-open --print --url https://<host>.<tailnet>.ts.net:8765
 | `wake_rules` | Extra instructions added to every wake-up prompt |
 
 The web page names a session by its task, or else by the title that the client gave to the conversation. This title
-often summarizes your first request, and every browser signed in to the bus can read it; agents do not see it. With
-`share_titles` set to `false`, the bus forgets the title of each session at its next activity.
+often summarizes your first request. Every browser signed in to the bus can read it. The list that agents read leaves it
+out, but this is not a protection: whoever has the shared token can open the page. With `share_titles` set to `false`,
+the bus forgets the title of each session at its next activity.
 
 Use `wake_rules` for rules that must hold even when an agent is woken without you:
 

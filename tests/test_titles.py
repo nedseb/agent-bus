@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -149,6 +150,23 @@ class ReadTitleTest(TitleFiles):
         self.assertEqual(read_title("unknown", SID, {}), "")
         self.assertEqual(read_title("opencode", "", {}), "")
 
+    def test_what_is_not_a_file_never_blocks(self) -> None:
+        os.mkfifo(self.transcript)
+        (self.home / ".codex").mkdir()
+        os.mkfifo(self.home / ".codex/session_index.jsonl")
+        folder = self.home / ".copilot/session-state" / SID
+        folder.mkdir(parents=True)
+        os.mkfifo(folder / "workspace.yaml")
+        results: list[str] = []
+
+        def read() -> None:
+            results.extend([self.claude(), read_title("codex", SID, {}), read_title("copilot-cli", SID, {})])
+
+        thread = threading.Thread(target=read, daemon=True)
+        thread.start()
+        thread.join(2)
+        self.assertEqual(results, ["", "", ""])
+
     def test_a_locked_database_is_no_title(self) -> None:
         file = self.database(".local/share/opencode/opencode.db", "session_v2", "id", ("ses_1", "Parser"))
         conn = sqlite3.connect(file, isolation_level=None)
@@ -228,6 +246,42 @@ class SendTitleTest(TitleFiles):
         self.hook()
         self.hook(sid=OTHER)
         self.assertEqual(self.known(), "")
+
+    def test_a_name_taken_over_does_not_bring_its_title(self) -> None:
+        self.title("First")
+        self.hook()
+        self.execute("UPDATE agents SET last_seen = 0")
+        self.session("codex@h:b", OTHER)
+        self.db.register_agent(self.agent, "codex", "h", previous_id="codex@h:b")
+        self.assertEqual(self.known(), "")
+
+    def test_a_session_keeps_its_title_when_it_takes_an_old_name_back(self) -> None:
+        self.title("First")
+        self.hook()
+        self.db.register_agent("codex@h:new", "codex", "h", previous_id=self.agent)
+        self.db.register_agent(self.agent, "codex", "h", previous_id="codex@h:new")
+        self.assertEqual(self.known(), "First")
+
+    def test_an_old_name_does_not_bring_an_old_title_back(self) -> None:
+        self.title("Old")
+        self.hook()
+        old, self.agent = self.agent, "codex@h:new"
+        self.db.register_agent(self.agent, "codex", "h", previous_id=old)
+        self.title("New")
+        self.hook()
+        self.db.touch_agent(old, "codex")
+        self.assertEqual((self.known(), self.known(old)), ("New", "New"))
+
+    def test_titles_stay_out_of_the_log(self) -> None:
+        self.title("Privé")
+        self.hook()
+        self.hook("Stop")
+        self.assertEqual(self.known(), "Privé")
+        self.title("Privé → 100%25")
+        self.hook()
+        self.assertEqual(self.known(), "Privé → 100%25")
+        self.assertIn("/api/inbox", self.log.getvalue())
+        self.assertNotIn("Priv", self.log.getvalue())
 
     def test_the_server_shortens_a_title_too(self) -> None:
         self.db.touch_agent(self.agent, "codex", metadata_update={"session_id": SID, "title": "a\nb" * 500})

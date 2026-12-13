@@ -10,6 +10,7 @@ import urllib.request
 from typing import Any
 
 from .config import load_config
+from .titles import TITLE_HEADER
 
 
 class AgentBusError(RuntimeError):
@@ -66,6 +67,7 @@ class AgentBusClient:
         path: str,
         params: dict[str, Any] | None = None,
         body: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         full_url = f"{self.url}{path}"
         if params:
@@ -73,7 +75,7 @@ class AgentBusClient:
             if filtered:
                 full_url += "?" + urllib.parse.urlencode(filtered)
 
-        headers = {"Accept": "application/json"}
+        headers = {**(headers or {}), "Accept": "application/json"}
         if self.token:
             headers["Authorization"] = f"Bearer {self.token}"
 
@@ -238,10 +240,9 @@ class AgentBusClient:
         }
         if consume_meta is not None:
             params["consume_meta"] = "1" if consume_meta else "0"
-        if title is not None:
-            params["title"] = title
-            params["forget_title"] = "" if title else "1"
-        return self._request("GET", "/api/inbox", params=params)
+        # In a header: servers and proxies write addresses in their logs
+        headers = None if title is None else {TITLE_HEADER: urllib.parse.quote(title)}
+        return self._request("GET", "/api/inbox", params=params, headers=headers)
 
     def fetch_inbox_with_notes(
         self,

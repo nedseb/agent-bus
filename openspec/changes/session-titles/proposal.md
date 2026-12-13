@@ -31,7 +31,7 @@ its history, and cannot tell two sessions of one client apart in the same folder
 ## Impact
 
 - **Privacy**: a title often summarizes the user's first request. It becomes visible to every browser signed in to the
-  bus. Titles are on by default.
+  bus, and to any program that has the shared token. Titles are on by default.
 - **Maintenance**: titles come from files that the clients do not document. An update can make them unavailable; the
   page then uses the client, the folder and the time when the bus first saw the session.
 - **Hooks**: one more short local read per call, and never an error for the agent.
