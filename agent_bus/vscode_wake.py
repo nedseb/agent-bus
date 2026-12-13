@@ -2,9 +2,9 @@
 
 The extension starts one helper per window. They exchange JSON lines:
 
-- helper: `pending` (the complete list, each time it changes), `claimed` (answer to `claim`),
+- helper: `pending` (the complete list, each time it changes), `claimed` and `released` (answers),
   `unconfirmed` (no sign of the conversation after a wake-up);
-- extension: `claim`, then `done`; or `decline`.
+- extension: `claim`, `release` before the text is sent or when giving up, `sent`; or `decline`.
 
 The helper ends when its standard input closes. VS Code documents neither its database nor the address
 of a conversation: when anything differs from what is expected, a conversation has no address and is not woken.
@@ -98,6 +98,7 @@ class VSCodeWake:
         self._sent: list[dict[str, Any]] | None = []  # last list given to the extension; None: give it again
         self._used: set[tuple[str, int]] = set()  # a message never wakes twice
         self._claims: dict[str, dict[str, Any]] = {}
+        self._last_activity: dict[str, float] = {}  # before the claim: a hook can be faster than `sent`
         self._unconfirmed: dict[str, tuple[float, float]] = {}  # agent: deadline, last activity before the wake-up
         self._bus_down = False
 
@@ -174,8 +175,10 @@ class VSCodeWake:
         elif kind == "decline":
             self._use(agent, [int(i) for i in command.get("ids", [])])
             self.poll()
-        elif kind == "done":
-            self._done(agent, sent=bool(command.get("sent")))
+        elif kind == "release":
+            self._send({"type": "released", "agent": agent, "ok": self._give_back(agent)})
+        elif kind == "sent":
+            self._unconfirmed[agent] = (self._clock() + CONFIRM_SECONDS, self._last_activity.pop(agent, 0.0))
 
     def _use(self, agent: str, ids: list[int]) -> None:
         self._used.update((agent, i) for i in ids)
@@ -193,22 +196,24 @@ class VSCodeWake:
         if not claimed:
             return None
         self._claims[agent] = {**wake, "ids": claimed}
+        self._last_activity[agent] = float(wake["last_seen"])
         return self._claims[agent]
 
-    def _done(self, agent: str, sent: bool) -> None:
+    def _give_back(self, agent: str) -> bool:
+        """Make the messages readable again: the hooks of the conversation read them as soon as its turn starts."""
         claim = self._claims.pop(agent, None)
         if claim is None:
-            return
+            return False
         self._use(agent, claim["ids"])
-        if sent:
-            self._unconfirmed[agent] = (self._clock() + CONFIRM_SECONDS, float(claim["last_seen"]))
-        self._release(agent, claim["ids"])
+        return self._release(agent, claim["ids"])
 
-    def _release(self, agent: str, ids: list[int]) -> None:
-        try:  # The messages are then delivered by the hooks or by bus_check_inbox
+    def _release(self, agent: str, ids: list[int]) -> bool:
+        try:
             self.client.release_claims(agent, ids)
+            return True
         except AgentBusError as exc:
             sys.stderr.write(f"release failed, the messages come back in {CLAIM_SECONDS:.0f} s: {exc}\n")
+            return False
 
     def _last_seen(self, agent: str) -> float:
         agents = self.client.list_agents(online_only=False)

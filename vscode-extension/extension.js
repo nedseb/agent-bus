@@ -8,16 +8,27 @@ const { Waker } = require("./wake.js");
 
 const HELPER = path.join(os.homedir(), ".local", "bin", "agent-bus-vscode-wake");
 const RESTART_MS = 60_000;
-const CLAIM_MS = 15_000;
+const ANSWER_MS = 15_000;
 
 const mode = () => vscode.workspace.getConfiguration("agentBus").get("wakeCopilot", "off");
 const activeTab = () => vscode.window.tabGroups.activeTabGroup.activeTab;
 
+// VS Code has no public type for the tab of a chat: it is one that it describes with none of these
+const PUBLIC_TABS = [
+  vscode.TabInputText,
+  vscode.TabInputTextDiff,
+  vscode.TabInputCustom,
+  vscode.TabInputWebview,
+  vscode.TabInputNotebook,
+  vscode.TabInputNotebookDiff,
+  vscode.TabInputTerminal,
+];
+const isChat = (tab) => tab.input !== undefined && !PUBLIC_TABS.some((type) => tab.input instanceof type);
+
 const ui = {
-  // VS Code does not describe chat tabs to extensions: they are those without a known kind
   activeTab: () => {
     const tab = activeTab();
-    return tab && { label: tab.label, chat: tab.input === undefined };
+    return tab && { label: tab.label, chat: isChat(tab) };
   },
   tabCount: () => vscode.window.tabGroups.all.reduce((count, group) => count + group.tabs.length, 0),
   open: (uri) => vscode.commands.executeCommand("vscode.open", vscode.Uri.parse(uri, true), { preview: false }),
@@ -32,7 +43,7 @@ const ui = {
 /** The helper process, which talks to the bus and reads the database of VS Code. */
 class Helper {
   constructor(database, folders, log) {
-    Object.assign(this, { database, folders, log, claims: new Map() });
+    Object.assign(this, { database, folders, log, answers: new Map() });
   }
 
   start(waker) {
@@ -45,12 +56,13 @@ class Helper {
     readline.createInterface({ input: child.stdout }).on("line", (line) => {
       const event = JSON.parse(line);
       if (event.type === "pending") waker.pending(event.wakes).catch((error) => this.log(String(error)));
-      else if (event.type === "claimed") this.answer(event.agent, event.wake);
+      else if (event.type === "claimed") this.answer(`claim ${event.agent}`, event.wake);
+      else if (event.type === "released") this.answer(`release ${event.agent}`, event.ok);
       else if (event.type === "unconfirmed") waker.unconfirmed(event.agent);
     });
     child.on("close", () => {
       if (this.child !== child) return; // stopped on purpose
-      for (const agent of [...this.claims.keys()]) this.answer(agent, null);
+      for (const key of [...this.answers.keys()]) this.answer(key, null);
       void waker.pending([]);
       this.timer = setTimeout(() => this.start(waker), RESTART_MS);
     });
@@ -67,21 +79,31 @@ class Helper {
     if (this.child?.stdin.writable) this.child.stdin.write(`${JSON.stringify(command)}\n`);
   }
 
-  answer(agent, wake) {
-    this.claims.get(agent)?.(wake);
-    this.claims.delete(agent);
+  answer(key, value) {
+    this.answers.get(key)?.(value);
+    this.answers.delete(key);
   }
 
-  claim(agent) {
+  /** Write a command and wait for its answer; null if the helper does not answer. */
+  request(type, agent) {
+    const key = `${type} ${agent}`;
     return new Promise((resolve) => {
-      this.claims.set(agent, resolve);
-      setTimeout(() => this.claims.get(agent) === resolve && this.answer(agent, null), CLAIM_MS);
-      this.write({ type: "claim", agent });
+      this.answers.set(key, resolve);
+      setTimeout(() => this.answers.get(key) === resolve && this.answer(key, null), ANSWER_MS);
+      this.write({ type, agent });
     });
   }
 
-  done(agent, sent) {
-    this.write({ type: "done", agent, sent });
+  claim(agent) {
+    return this.request("claim", agent);
+  }
+
+  release(agent) {
+    return this.request("release", agent);
+  }
+
+  sent(agent) {
+    this.write({ type: "sent", agent });
   }
 
   decline(agent, ids) {

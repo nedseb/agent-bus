@@ -9,28 +9,28 @@ Each behavior starts with a test that fails without it. `make ci` is green at th
 
 ## 2. Helper
 
-- [ ] 2.1 Find the VS Code session of a bus session; verify with a sample database, a missing file, a missing table, a locked file and an unknown session
-- [ ] 2.2 List the wake-ups for the folders of a window; verify that ordinary messages, group messages, other folders, other clients and working sessions are left out
-- [ ] 2.3 Claim, release and remember; verify two windows at the same time, several messages, and a message still unread after the turn
-- [ ] 2.4 Tell when the recipient shows no activity after a wake-up; verify with and without a hook
-- [ ] 2.5 Stay silent when the bus is stopped, and end with its window; verify both
+- [x] 2.1 Find the VS Code session of a bus session; verify with a sample database, a missing file, a missing table, a locked file and an unknown session
+- [x] 2.2 List the wake-ups for the folders of a window; verify that ordinary messages, group messages, other folders, other clients and working sessions are left out
+- [x] 2.3 Claim, release and remember; verify two windows at the same time, several messages, and a message still unread after the turn
+- [x] 2.4 Tell when the recipient shows no activity after a wake-up; verify with and without a hook
+- [x] 2.5 Stay silent when the bus is stopped, and end with its window; verify both
 
 ## 3. Extension
 
-- [ ] 3.1 Separate the decisions from the VS Code calls, and test them with Node: the three modes, focus, refusal, tab changed, tab in error
-- [ ] 3.2 Open, check, send and put the tab away; verify with a fake `vscode` module that every failure sends nothing
-- [ ] 3.3 Fixed text; verify that it contains no text from the message
+- [x] 3.1 Separate the decisions from the VS Code calls, and test them with Node: the three modes, focus, refusal, tab changed, tab in error
+- [x] 3.2 Open, check, send and put the tab away; verify with a fake window that every failure sends nothing, and the VS Code calls in an isolated VS Code
+- [x] 3.3 Fixed text; verify that it contains no text from the message
 
 ## 4. Installation
 
-- [ ] 4.1 Build and install the extension from `install-client.sh`, with the version of agent-bus; verify in an isolated home, with and without `code`, and twice in a row
-- [ ] 4.2 Check the JavaScript files in `make lint`
+- [x] 4.1 Build and install the extension from `install-client.sh`, with the version of agent-bus; verify in an isolated home, with and without `code`, and twice in a row
+- [x] 4.2 Check the JavaScript files in `make lint`
 
 ## 5. Integration
 
 - [ ] 5.1 In a real window, with the agreement of the user, who pays for the requests: one wake-up in each mode, one with the window in use and one with two windows
-- [ ] 5.2 Describe the modes, the cost, the limits and the tested version of VS Code in the README
-- [ ] 5.3 `make ci`
+- [x] 5.2 Describe the modes, the cost, the limits and the tested version of VS Code in the README
+- [x] 5.3 `make ci`
 
 ## Workflow follow-up
 

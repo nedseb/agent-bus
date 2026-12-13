@@ -54,11 +54,13 @@ The helper uses `GET /api/wake/pending` with `client_type=copilot-vscode`, which
 sessions, and keeps only messages addressed to one session. `copilot-vscode` stays out of `WAKEABLE_CLIENTS`:
 `agent-bus-wake` cannot reach a VS Code window, and messages to a group must not wake a chat.
 
-### 3. Claim, send, release
+### 3. Claim, release, send
 
 The helper claims the messages just before the window opens the conversation, so that two windows do not wake it twice,
-and releases them right after the text is sent or refused. They are then read by the hooks or by `bus_check_inbox`, as
-in any turn. The helper remembers the messages it has already used for a wake-up: a second one would cost a request for
+and releases them just before the text is sent: the hooks of the conversation read them as soon as the turn starts, and
+would find nothing if they were still claimed. The tab is checked before and after the release. Two windows can only
+share a conversation when their folders are nested, and a double wake-up would then need both to act in the same
+instant. The helper remembers the messages it has already used for a wake-up: a second one would cost a request for
 nothing. After a restart of VS Code, one more attempt is possible.
 
 ### 4. A fixed text

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import sqlite3
@@ -210,18 +212,27 @@ class VSCodeWakeTest(unittest.TestCase):
         self.assertEqual(events_one[-1]["wake"]["ids"], [sent])
         self.assertIsNone(events_two[-1]["wake"])
 
-    def test_messages_come_back_to_the_inbox_after_the_text_is_sent_or_refused(self) -> None:
-        for result in (True, False):
-            with self.subTest(sent=result):
-                sent = self.message()
-                helper, events = self.helper()
-                helper.handle({"type": "claim", "agent": AGENT})
-                self.assertNotIn(sent, self.unread())
-                helper.handle({"type": "done", "agent": AGENT, "sent": result})
-                self.assertIn(sent, self.unread())
-                helper.poll()
-                self.assertFalse([w for e in events if e["type"] == "pending" for w in e["wakes"] if sent in w["ids"]])
-                self.client.fetch_inbox(AGENT, mark_read=True)
+    def test_messages_are_readable_before_the_text_is_sent_and_do_not_wake_again(self) -> None:
+        sent = self.message()
+        helper, events = self.helper()
+        helper.handle({"type": "claim", "agent": AGENT})
+        self.assertNotIn(sent, self.unread())
+        helper.handle({"type": "release", "agent": AGENT})
+        self.assertEqual(events[-1], {"type": "released", "agent": AGENT, "ok": True})
+        self.assertIn(sent, self.unread())
+        helper.poll()
+        self.assertFalse([w for e in events if e["type"] == "pending" for w in e["wakes"]])
+        helper.handle({"type": "release", "agent": AGENT})
+        self.assertFalse(events[-1]["ok"])
+
+    def test_tells_when_the_messages_cannot_be_released(self) -> None:
+        self.message()
+        helper, events = self.helper()
+        helper.handle({"type": "claim", "agent": AGENT})
+        self.stop_bus()
+        with contextlib.redirect_stderr(io.StringIO()):
+            helper.handle({"type": "release", "agent": AGENT})
+        self.assertFalse(events[-1]["ok"])
 
     def test_a_declined_message_does_not_come_back_but_a_new_one_does(self) -> None:
         declined = self.message()
@@ -240,11 +251,12 @@ class VSCodeWakeTest(unittest.TestCase):
                 self.message()
                 helper, events = self.helper()
                 helper.handle({"type": "claim", "agent": AGENT})
+                helper.handle({"type": "release", "agent": AGENT})
                 if hook_runs:
                     # The hook can be faster than the extension
                     time.sleep(0.01)
                     self.session(status="busy")
-                helper.handle({"type": "done", "agent": AGENT, "sent": True})
+                helper.handle({"type": "sent", "agent": AGENT})
                 helper.poll()
                 self.now = CONFIRM_SECONDS + 1
                 helper.poll()

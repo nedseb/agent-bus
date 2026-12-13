@@ -11,8 +11,8 @@ const SETTLE_MS = 500;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const plain = (text) => String(text).replace(/\s+/g, " ").trim();
-// VS Code turns links into clickable ones in its notifications
-const readable = (name) => String(name).replace(/[^\w@:.-]/g, "");
+// VS Code makes the links of a notification clickable: leave none
+const readable = (text) => plain(text).replace(/[[\]()<>]/g, "");
 
 class Waker {
   /**
@@ -59,7 +59,7 @@ class Waker {
     if (this.asking.has(wake.agent)) return;
     this.asking.add(wake.agent);
     const accepted = await this.ui.ask(
-      `${wake.senders.map(readable).join(", ")} is waiting for the Copilot chat “${readable(wake.agent)}”. Wake it? This sends a request to the model.`,
+      `${wake.senders.map(readable).join(", ")} is waiting for the Copilot chat “${readable(wake.title)}”. Wake it? This sends a request to the model.`,
     );
     this.asking.delete(wake.agent);
     if (accepted) return this.run(wake);
@@ -85,9 +85,8 @@ class Waker {
         sent = await this.deliver(wake);
       } catch (error) {
         this.log(`${agent}: ${error}`);
-      } finally {
-        this.helper.done(agent, sent);
       }
+      if (!sent) await this.helper.release(agent);
       this.log(`${agent}: ${sent ? "woken" : "not woken, the message stays unread"}`);
     } finally {
       this.working = false;
@@ -96,7 +95,7 @@ class Waker {
   }
 
   /** Send the text to the conversation, only if its tab is in front. Returns whether it was sent. */
-  async deliver({ uri, title }) {
+  async deliver({ agent, uri, title }) {
     const inFront = () => {
       const tab = this.ui.activeTab();
       return Boolean(tab?.chat) && plain(tab.label) === plain(title);
@@ -107,13 +106,15 @@ class Waker {
     await this.wait(SETTLE_MS);
 
     const opened = this.ui.tabCount() > before;
-    if (!inFront()) {
-      this.log("the conversation did not come to the front");
+    // The chat reads its messages as soon as its turn starts: release them before, then check the tab again
+    if (!inFront() || !(await this.helper.release(agent)) || !inFront()) {
+      this.log("the conversation did not stay in front, or the bus does not answer");
       // A tab in error; never a tab that the user has chosen meanwhile
       if (opened && this.ui.activeTab()?.chat) await this.ui.closeActiveTab();
       return false;
     }
     await this.ui.send(WAKE_TEXT);
+    this.helper.sent(agent);
     if (opened) await this.putAway(inFront, before).catch((error) => this.log(`tab left open: ${error}`));
     return true;
   }
