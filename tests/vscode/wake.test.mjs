@@ -172,8 +172,8 @@ test("two open chats with the same title: nothing is sent", async () => {
 
 test("only a chat with the same title was open, and the right one does not open: nothing is sent", async () => {
   const other = { ...CHAT };
-  const state = setup({ tabs: [other], opens: other });
-  await state.waker.pending([{ ...WAKE, shared: true }]);
+  const state = setup({ tabs: [other], opens: other, claim: (wake) => ({ ...wake, shared: true }) });
+  await state.waker.pending([WAKE]);
   assert.deepEqual(state.names(), ["claim", "open"]);
   assert.deepEqual(state.tabs, [other]);
 });
