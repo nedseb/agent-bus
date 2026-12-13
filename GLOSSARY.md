@@ -45,5 +45,5 @@ A watcher listens for the session, and gives it a new message within seconds.
 _Avoid_: Listening, waiting
 
 **Wakeable**:
-Said of a session at rest, reachable and without a watcher, whose client can be started again to read a message.
+Said of a session at rest, reachable and without a watcher, in which a message can start a new turn.
 _Avoid_: Available
