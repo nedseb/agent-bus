@@ -12,12 +12,12 @@ Nobody pushes directly to `main`.
 
 ## Setup
 
-You need Linux, Python 3.11 or later, Node.js 24.10 or later (commit checks only), `make` and
+You need Linux, Python 3.11 or later, Node.js 24.10 or later (commit checks and OpenSpec only), `make` and
 `shellcheck`.
 
 ```bash
 make setup    # tools in .venv and node_modules, plus the git hooks
-make ci       # lint, types, shell scripts, workflows and tests: same checks as the CI
+make ci       # lint, types, shell scripts, workflows, specs and tests: same checks as the CI
 make format   # fix formatting
 ```
 
@@ -26,6 +26,25 @@ commands are symlinks, so editing the installed clone changes your running agent
 
 The tests use temporary directories and fake agent commands. They do not touch your configuration and
 do not call any model.
+
+## Specifications
+
+A change of behavior is described with [OpenSpec](https://github.com/Fission-AI/OpenSpec) before it is
+coded. A bug fix, a refactoring or a documentation change does not need it.
+
+1. **Propose**: ask your agent for `/openspec-propose "<idea>"` (Codex: `$openspec-propose`). It writes
+   the proposal, the specifications, the design and the tasks in `openspec/changes/<name>/`.
+2. **Review** these files and correct them before any code is written.
+3. **Apply**: `/openspec-apply-change` works through the tasks, on the branch of the issue.
+4. **Archive**: `/openspec-archive-change`, as the last commit of the pull request. It moves the change
+   to `openspec/changes/archive/` and updates `openspec/specs/`, which describe the current behavior.
+
+`openspec/specs/` starts empty: each change adds the behavior it touches. `openspec/config.yaml` holds
+the context and rules given to agents.
+
+The CLI is pinned in `package.json`: run it as `npx openspec`. After changing its version, run
+`npx openspec update` and commit the skills it rewrites in `.agents/skills/` (`.claude/skills/` links to
+them). Do not edit these files by hand.
 
 ## Code
 
