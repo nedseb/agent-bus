@@ -6,6 +6,7 @@ user's corrections, when it changes its name with `bus_register`.
 
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 import time
@@ -15,6 +16,8 @@ from typing import Any
 ACTIVE_SECONDS = 86400.0  # sessions never sign off: past this delay they no longer count
 LISTED_SECONDS = 30 * 86400.0  # a topic without active member stays listed this long after its last message
 MAX_NAME_LENGTH = 40
+WATCHING_TTL_SECONDS = 15  # watcher polls every ~2s
+WAKEABLE_CLIENTS = ("claude", "codex")
 
 
 class UnknownTopic(ValueError):
@@ -23,6 +26,20 @@ class UnknownTopic(ValueError):
     def __init__(self, name: str, topics: list[str]) -> None:
         super().__init__(f"Unknown topic #{name}.")
         self.topics = topics
+
+
+def load_metadata(raw: str | None) -> dict[str, Any]:
+    try:
+        meta = json.loads(raw) if raw else {}
+    except json.JSONDecodeError:
+        return {}
+    return meta if isinstance(meta, dict) else {}
+
+
+def is_watching(metadata: dict[str, Any], now: float) -> bool:
+    """Tell whether an `agent-bus-watch` polled for this agent in the last seconds."""
+    watching_at = metadata.get("watching_at")
+    return isinstance(watching_at, (int, float)) and now - float(watching_at) <= WATCHING_TTL_SECONDS
 
 
 def normalize_topic(name: str) -> str:
@@ -208,6 +225,18 @@ def snapshot_recipients(conn: sqlite3.Connection, message_id: int, target: str, 
         [(message_id, key, name) for key, name in found.items()],
     )
     return len(found)
+
+
+def wakeable(conn: sqlite3.Connection, message_target: str, sender_key: str, now: float) -> list[str]:
+    """Return the recipients of a group message that the wake daemon can wake now: idle, without a watcher."""
+    names = set(recipients(conn, message_target, sender_key, now).values())
+    found = []
+    for row in conn.execute("SELECT agent_id, client_type, metadata FROM agents WHERE status = 'idle'").fetchall():
+        if row["agent_id"] not in names or row["client_type"] not in WAKEABLE_CLIENTS:
+            continue
+        if not is_watching(load_metadata(row["metadata"]), now):
+            found.append(str(row["agent_id"]))
+    return sorted(found)
 
 
 def message_topic(conn: sqlite3.Connection, explicit: str, reply_to: int | None, sender_key: str, target: str) -> str:

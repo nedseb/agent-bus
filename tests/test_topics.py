@@ -13,7 +13,7 @@ from unittest import mock
 
 from agent_bus.config import folder_name
 from agent_bus.db import AgentBusDB
-from agent_bus.topics import UnknownTopic, normalize_topic
+from agent_bus.topics import UnknownTopic, normalize_topic, wakeable
 
 DAY = 86400.0
 
@@ -463,6 +463,65 @@ class RequestStatusTest(TopicTestCase):
         with self.assertRaises(ValueError):
             self.send("a", "b", expects_reply="maybe")
         self.assertEqual(self.db.list_messages(), [])
+
+
+class GroupWakeTest(TopicTestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        for agent_id, status in (
+            ("claude@h:sender", "busy"),
+            ("claude@h:idle", "idle"),
+            ("codex@h:idle", "idle"),
+            ("claude@h:busy", "busy"),
+            ("claude@h:watched", "idle"),
+            ("antigravity@h:idle", "idle"),
+        ):
+            self.session(agent_id, f"s-{agent_id}", repo="wiki", status=status)
+        self.db.touch_agent("claude@h:watched", metadata_update={"watching_at": time.time()})
+
+    def wakeable(self, target: str) -> list[str]:
+        with self.db._connect() as conn:
+            return wakeable(conn, target, "s-claude@h:sender", time.time())
+
+    def pending(self) -> list[str]:
+        return sorted(p["agent"]["agent_id"] for p in self.db.fetch_wake_pending("h", grace_seconds=0.0))
+
+    def send(self, target: str = "#wiki", **options: Any) -> int:
+        return int(self.db.send_message("claude@h:sender", target, "x", **options)["id"])
+
+    def test_only_announced_sessions_are_woken(self) -> None:
+        for target in ("#wiki", "all"):
+            self.assertEqual(self.wakeable(target), ["claude@h:idle", "codex@h:idle"])
+        self.send(expects_reply="one", wake_idle=True)
+        self.session("claude@h:busy", status="idle")  # becomes idle afterwards
+        self.assertEqual(self.pending(), ["claude@h:idle", "codex@h:idle"])
+
+    def test_everyone_can_be_woken(self) -> None:
+        self.send("all", wake_idle=True)
+        self.assertEqual(self.pending(), ["claude@h:idle", "codex@h:idle"])
+
+    def test_group_wake_is_claimed_once(self) -> None:
+        q = self.send(wake_idle=True)
+        self.assertEqual(self.db.claim_messages("claude@h:idle", [q])[1], [q])
+        self.assertEqual(self.db.claim_messages("claude@h:idle", [q])[1], [])
+        self.assertEqual(self.pending(), ["codex@h:idle"])
+        self.assertEqual(self.db.release_claims("claude@h:idle", [q])["released"], 1)
+        self.assertEqual(self.pending(), ["claude@h:idle", "codex@h:idle"])
+
+    def test_renamed_session_is_woken_once(self) -> None:
+        self.send(wake_idle=True)
+        self.db.register_agent("claude@h:docs", "claude", "h", status="idle", previous_id="claude@h:idle")
+        self.assertEqual(self.pending(), ["claude@h:docs", "codex@h:idle"])
+        self.bodies("claude@h:docs")
+        self.assertEqual(self.pending(), ["codex@h:idle"])
+
+    def test_plain_topic_message_wakes_nobody(self) -> None:
+        self.send(expects_reply="everyone")
+        self.assertEqual(self.pending(), [])
+
+    def test_wake_idle_is_for_groups(self) -> None:
+        with self.assertRaises(ValueError):
+            self.send("codex@h:idle", wake_idle=True)
 
 
 if __name__ == "__main__":

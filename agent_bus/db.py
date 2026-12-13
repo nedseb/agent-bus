@@ -13,21 +13,13 @@ from typing import Any
 
 from . import topics
 from .requests import EXPECTS, message_status
+from .topics import is_watching, load_metadata
 
 ONLINE_TTL_SECONDS = 900  # 15 minutes
-WATCHING_TTL_SECONDS = 15  # watcher polls every ~2s
-
-
-def _load_metadata(raw: str | None) -> dict[str, Any]:
-    try:
-        meta = json.loads(raw) if raw else {}
-    except json.JSONDecodeError:
-        return {}
-    return meta if isinstance(meta, dict) else {}
 
 
 def _session_id(raw_metadata: str | None) -> str:
-    return str(_load_metadata(raw_metadata).get("session_id") or "")
+    return str(load_metadata(raw_metadata).get("session_id") or "")
 
 
 def _normalize_target(to_agent: str) -> str:
@@ -195,7 +187,7 @@ class AgentBusDB:
                 previous = conn.execute("SELECT * FROM agents WHERE agent_id = ?", (previous_id,)).fetchone()
             previous_session = _session_id(previous["metadata"]) if previous else ""
             if previous_session:
-                known = metadata or (_load_metadata(before["metadata"]) if before else {})
+                known = metadata or (load_metadata(before["metadata"]) if before else {})
                 metadata = {**known, "session_id": previous_session}
             meta_json = json.dumps(metadata or {}, ensure_ascii=False)
             conn.execute(
@@ -280,7 +272,7 @@ class AgentBusDB:
             else:
                 meta_json = row["metadata"] or "{}"
                 if metadata_update:
-                    merged = _load_metadata(meta_json)
+                    merged = load_metadata(meta_json)
                     merged.update({k: v for k, v in metadata_update.items() if v not in (None, "")})
                     meta_json = json.dumps(merged, ensure_ascii=False)
                 conn.execute(
@@ -405,17 +397,21 @@ class AgentBusDB:
         topic: str = "",
         expects_reply: str = "",
         awaiting_user: bool = False,
+        wake_idle: bool = False,
     ) -> dict[str, Any]:
         """Store a message for an agent, for a topic (`#name`) or for everyone (`all`).
 
         `expects_reply` makes it a request: 'one' (one reply is enough) or 'everyone'. `awaiting_user`
         marks a reply that does not answer yet, because its author waits for the user's approval.
+        `wake_idle` wakes the idle recipients of a topic or of 'all': it is for the user, never for agents.
         """
         now = time.time()
         target = _normalize_target(to_agent)
         is_group = target == "all" or target.startswith("#")
         if wake and is_group:
             raise ValueError("wake=true is not allowed for topics and broadcasts ('all'); specify a target agent_id.")
+        if wake_idle and not is_group:
+            raise ValueError("wake_idle is for topics and 'all'; use wake for a single agent.")
         if expects_reply not in EXPECTS:
             raise ValueError("expects_reply must be 'one' or 'everyone' (or empty).")
         if expects_reply and not is_group:
@@ -451,6 +447,11 @@ class AgentBusDB:
             msg_id = cur.lastrowid or 0
             if is_group:
                 topics.snapshot_recipients(conn, msg_id, target, sender_key, now)
+            if wake_idle:
+                conn.executemany(
+                    "UPDATE message_recipients SET wake = 1 WHERE message_id = ? AND agent_id = ?",
+                    [(msg_id, name) for name in topics.wakeable(conn, target, sender_key, now)],
+                )
             row = conn.execute("SELECT * FROM messages WHERE id = ?", (msg_id,)).fetchone()
         return self._row_to_message(row)
 
@@ -470,10 +471,11 @@ class AgentBusDB:
         busy_ttl_seconds: float = 600.0,
         max_idle_age_seconds: float = 86400.0,
     ) -> list[dict[str, Any]]:
-        """Return unread, unclaimed direct wake=1 messages for idle (or stale-busy) agents on `hostname`.
+        """Return the unread, unclaimed messages that must wake idle (or stale-busy) agents on `hostname`.
 
         Safeguards:
-        - Never wakes on broadcasts ('all') — only direct messages (`m.to_agent = aid`).
+        - Wakes on direct messages sent with wake=1, and on group messages only for the recipients
+          marked when the user sent them (`wake_idle`). A session is woken under its latest name only.
         - Never wakes sessions older than `max_idle_age_seconds` (default 24h).
         - Targets `status='idle'` (after `grace_seconds`) or `status='busy'` (after `busy_ttl_seconds`).
         """
@@ -510,6 +512,7 @@ class AgentBusDB:
                     (hostname, max_age_cutoff, idle_cutoff, busy_cutoff),
                 ).fetchall()
 
+            names = topics.current_names(conn, now)
             results: list[dict[str, Any]] = []
             for arow in agent_rows:
                 agent_dict = self._row_to_agent(arow, now)
@@ -518,6 +521,7 @@ class AgentBusDB:
                 if agent_dict.get("watching"):
                     continue
                 aid = arow["agent_id"]
+                key = arow["session_key"]
                 msg_rows = conn.execute(
                     """
                     SELECT m.*
@@ -528,13 +532,24 @@ class AgentBusDB:
                           r.message_id IS NULL
                           OR (r.state = 'claimed' AND r.expires_at IS NOT NULL AND r.expires_at <= ?)
                       )
-                      AND m.wake = 1
                       AND m.created_at <= ?
-                      AND m.to_agent = ?
+                      AND (
+                          (m.wake = 1 AND m.to_agent = ?)
+                          OR (
+                              ? AND m.id IN (
+                                  SELECT message_id FROM message_recipients WHERE session_key = ? AND wake = 1
+                              )
+                              AND NOT EXISTS (
+                                  SELECT 1 FROM message_reads o JOIN agents a ON a.agent_id = o.agent_id
+                                  WHERE o.message_id = m.id AND a.session_key = ? AND o.agent_id != ?
+                                    AND (o.state = 'read' OR o.expires_at > ?)
+                              )
+                          )
+                      )
                     ORDER BY m.id ASC
                     LIMIT 20
                     """,
-                    (aid, now, idle_cutoff, aid),
+                    (aid, now, idle_cutoff, aid, names.get(key) == aid, key, key, aid, now),
                 ).fetchall()
                 if msg_rows:
                     results.append(
@@ -792,12 +807,8 @@ class AgentBusDB:
 
     @staticmethod
     def _row_to_agent(row: sqlite3.Row, now: float) -> dict[str, Any]:
-        meta = _load_metadata(row["metadata"])
+        meta = load_metadata(row["metadata"])
         age = max(0.0, now - float(row["last_seen"]))
-        watching_at = meta.get("watching_at")
-        watching = False
-        if isinstance(watching_at, (int, float)):
-            watching = (now - float(watching_at)) <= WATCHING_TTL_SECONDS
         return {
             "agent_id": row["agent_id"],
             "client_type": row["client_type"],
@@ -809,7 +820,7 @@ class AgentBusDB:
             "registered_at": row["registered_at"],
             "last_seen": row["last_seen"],
             "online": age <= ONLINE_TTL_SECONDS,
-            "watching": watching,
+            "watching": is_watching(meta, now),
         }
 
     @staticmethod
