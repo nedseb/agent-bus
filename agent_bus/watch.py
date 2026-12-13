@@ -54,14 +54,17 @@ def _is_agent_bus_watch_process(pid: int, agent_id: str | None = None) -> bool:
     return True
 
 
-def _terminate_previous_watcher(pid_file: Path, agent_id: str, wait_seconds: float = 2.0) -> int | None:
-    """Terminate an older `agent-bus-watch` recorded in `pid_file`, if it is still running."""
+def _read_pid(pid_file: Path) -> int | None:
     try:
-        raw = pid_file.read_text(encoding="utf-8").strip()
-        old_pid = int(raw)
+        pid = int(pid_file.read_text(encoding="utf-8").strip())
     except (OSError, ValueError):
         return None
-    if old_pid <= 0 or old_pid == os.getpid():
+    return pid if pid > 0 else None
+
+
+def _terminate_watcher_pid(old_pid: int | None, agent_id: str, wait_seconds: float = 2.0) -> int | None:
+    """Terminate an older `agent-bus-watch` with `old_pid`, if it is still running."""
+    if old_pid is None or old_pid == os.getpid():
         return None
     if not _is_agent_bus_watch_process(old_pid, agent_id=agent_id):
         return None
@@ -77,6 +80,12 @@ def _terminate_previous_watcher(pid_file: Path, agent_id: str, wait_seconds: flo
     return old_pid
 
 
+def _has_live_successor(pid_file: Path, agent_id: str) -> bool:
+    """Return True when another live `agent-bus-watch` for `agent_id` now owns `pid_file`."""
+    other_pid = _read_pid(pid_file)
+    return other_pid is not None and other_pid != os.getpid() and _is_agent_bus_watch_process(other_pid, agent_id)
+
+
 @contextmanager
 def _claim_watcher_slot(agent_id: str, config_dir: str | Path) -> Iterator[Path]:
     """Ensure at most one `agent-bus-watch` runs per `agent_id` by replacing any stale watcher."""
@@ -84,12 +93,15 @@ def _claim_watcher_slot(agent_id: str, config_dir: str | Path) -> Iterator[Path]
     lock_file = pid_file.with_suffix(".lock")
     my_pid = str(os.getpid())
     claimed = False
+    old_pid: int | None = None
     try:
         pid_file.parent.mkdir(parents=True, exist_ok=True)
         with lock_file.open("a+", encoding="utf-8") as lock_fh:
             fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
             try:
-                _terminate_previous_watcher(pid_file, agent_id)
+                old_pid = _read_pid(pid_file)
+                # Write our PID before signaling `old_pid` so the exiting watcher can distinguish
+                # a real replacement from an external SIGTERM (e.g. editor reload).
                 tmp_file = pid_file.with_name(f".{pid_file.name}.{my_pid}.tmp")
                 tmp_file.write_text(f"{my_pid}\n", encoding="utf-8")
                 os.replace(tmp_file, pid_file)
@@ -98,6 +110,8 @@ def _claim_watcher_slot(agent_id: str, config_dir: str | Path) -> Iterator[Path]
                 fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
     except OSError:
         pass
+
+    _terminate_watcher_pid(old_pid, agent_id)
 
     try:
         yield pid_file
@@ -239,7 +253,7 @@ def main() -> None:
 
     signal.signal(signal.SIGTERM, _handle_sigterm)
     try:
-        with _claim_watcher_slot(resolved_id, cfg["config_dir"]):
+        with _claim_watcher_slot(resolved_id, cfg["config_dir"]) as pid_file:
             msgs = watch_once(
                 client_type=inferred_client,
                 agent_id=resolved_id,
@@ -256,7 +270,10 @@ def main() -> None:
     if msgs:
         print(format_messages(resolved_id, msgs))
     elif stop_event.is_set():
-        print("[agent-bus-watch] Replaced by a newer watcher of this session: do not start another one.")
+        if _has_live_successor(pid_file, resolved_id):
+            print("[agent-bus-watch] Replaced by a newer watcher of this session: do not start another one.")
+        else:
+            print("[agent-bus-watch] Stopped: start it again to stay reachable.")
     elif not missed:
         print(f"[agent-bus-watch] no message for `{resolved_id}` before the timeout.")
 

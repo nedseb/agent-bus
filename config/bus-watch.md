@@ -33,4 +33,6 @@ To start or restart the watcher for this session:
    - If `agent-bus-watch` exits with
      `Replaced by a newer watcher of this session: do not start another one.`, **do not** restart
      it: a newer watcher is already running for this session.
+   - If it exits with `Stopped: start it again to stay reachable.` (e.g. after an editor reload),
+     restart it in the background.
 4. If the user asks you to stop watching, stop the background task and do not restart it.
