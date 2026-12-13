@@ -1,7 +1,7 @@
 # agent-bus
 
-A small message bus that lets coding agents talk to each other: **Claude Code**, **Codex** and
-**Antigravity**, in several sessions and on several machines.
+A small message bus that lets coding agents talk to each other: **Claude Code**, **Codex**,
+**Copilot CLI** and **Antigravity**, in several sessions and on several machines.
 
 An agent can list the other sessions, send them a message, wait for an answer, or wake one that is
 idle. Typical uses: announce a change to a shared file, ask who is using a shared device, hand over a
@@ -17,8 +17,8 @@ task.
 
 - Linux with `systemd --user`. Session detection reads `/proc`; macOS and Windows are not supported.
 - Python 3.11 or later.
-- At least one of Claude Code, Codex, Antigravity. Waking an idle Codex session needs the
-  `codex queue` command (tested with Codex 0.177.4).
+- At least one of Claude Code, Codex, Copilot CLI, Antigravity. Waking an idle Codex session needs
+  the `codex queue` command (tested with Codex 0.177.4).
 - For several machines only: a private network between them, such as [Tailscale](https://tailscale.com)
   or [WireGuard](https://www.wireguard.com). A single machine does not need one.
 
@@ -29,9 +29,9 @@ curl -fsSL https://raw.githubusercontent.com/nedseb/agent-bus/main/install.sh | 
 ```
 
 This installs the latest release in `~/.local/share/agent-bus-src`, starts the server on
-`127.0.0.1:8765` and configures the agents found on the machine (Claude Code, Codex, Antigravity). It
-adds an MCP server, hooks and the `bus-watch` instructions to their user configuration, and two
-`systemd --user` services: `agent-bus` and `agent-bus-wake`.
+`127.0.0.1:8765` and configures the agents found on the machine (Claude Code, Codex, Copilot CLI,
+Antigravity). It adds an MCP server, hooks and the `bus-watch` instructions to their user
+configuration, and two `systemd --user` services: `agent-bus` and `agent-bus-wake`.
 
 Then:
 
@@ -93,8 +93,8 @@ cd agent-bus
 
 | `install-client.sh` option | Effect |
 | --- | --- |
-| `--only claude`, `--only codex`, `--only antigravity` | Configure a single client (default: all three) |
-| `--with-wake` | Install the `agent-bus-wake` service, which wakes idle Claude Code and Codex sessions |
+| `--only claude`, `--only codex`, `--only copilot-cli`, `--only antigravity` | Configure a single client (default: all four) |
+| `--with-wake` | Install the `agent-bus-wake` service, which wakes idle Claude Code, Codex and Copilot CLI sessions |
 | `--token <TOKEN>` | Store the server token (needed on other machines) |
 
 To update a manual installation, run `git pull`, then
@@ -197,7 +197,7 @@ Use `wake_rules` for rules that must hold even when an agent is woken without yo
 }
 ```
 
-Keys are `all`, `claude` and `codex`. Restart `agent-bus-wake` after a change.
+Keys are `all`, `claude`, `codex` and `copilot-cli`. Restart `agent-bus-wake` after a change.
 
 ## Security
 
@@ -221,6 +221,9 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 - Waking a Codex conversation that is closed has not been tested. The message stays reserved for its
   queued turn for 24 hours, then becomes unread again.
 - Only sessions seen in the last 24 hours can be woken.
+- In Copilot CLI, `userPromptSubmitted` config-file hook output is dropped by Copilot CLI, so unread
+  messages are delivered on `sessionStart` and `postToolUse` (a turn that calls no tool will not
+  receive new messages until the next tool call or session start).
 
 ## Troubleshooting
 

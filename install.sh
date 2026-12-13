@@ -77,12 +77,12 @@ configure_clients() {
   local client wake=() found=()
   if command -v claude >/dev/null || [[ -d "$HOME/.claude" ]]; then found+=(claude); fi
   if command -v codex >/dev/null || [[ -d "$HOME/.codex" ]]; then found+=(codex); fi
-  if command -v copilot >/dev/null || [[ -d "$HOME/.copilot" ]]; then found+=(copilot-cli); fi
+  if command -v copilot >/dev/null || [[ -d "${COPILOT_HOME:-$HOME/.copilot}" ]]; then found+=(copilot-cli); fi
   if command -v agy >/dev/null || compgen -G "$HOME/.gemini/antigravity*" >/dev/null; then found+=(antigravity); fi
   ((${#found[@]})) || die "no supported agent found (Claude Code, Codex, Copilot CLI or Antigravity)."
 
   for client in "${found[@]}"; do
-    # The wake service handles Claude Code and Codex only.
+    # The wake service handles Claude Code, Codex and Copilot CLI.
     wake=(--with-wake)
     [[ "$client" == antigravity ]] && wake=()
     "$DIR/scripts/install-client.sh" --only "$client" "${wake[@]}" "$@"

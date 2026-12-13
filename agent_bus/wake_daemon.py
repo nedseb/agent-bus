@@ -261,11 +261,11 @@ class WakeDaemon:
                 # current turn if busy, or when the conversation is next opened.
                 cmd = [self.codex_bin, "queue", "--thread", session_id, "--message", prompt]
             elif client_type == "copilot-cli":
-                # Allow only agent-bus MCP tools; never pass --allow-all-tools.
+                # Allow only agent-bus MCP tools; deny shell, file write/read and URL fetch.
+                # Use --resume=<id> because --resume takes an optional value in copilot CLI.
                 cmd = [
                     self.copilot_bin,
-                    "--resume",
-                    session_id,
+                    f"--resume={session_id}",
                     "-p",
                     prompt,
                     "--allow-tool",
@@ -274,6 +274,10 @@ class WakeDaemon:
                     "shell",
                     "--deny-tool",
                     "write",
+                    "--deny-tool",
+                    "read",
+                    "--deny-tool",
+                    "url",
                 ]
             else:
                 cmd = [

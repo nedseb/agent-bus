@@ -67,7 +67,7 @@ fi
 # Install systemd --user unit
 cat > "$SYSTEMD_DIR/agent-bus.service" <<EOF
 [Unit]
-Description=agent-bus central messaging server (Antigravity, Claude Code and Codex)
+Description=agent-bus central messaging server (Antigravity, Claude Code, Codex and Copilot CLI)
 After=network-online.target
 
 [Service]

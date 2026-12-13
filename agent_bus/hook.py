@@ -8,6 +8,7 @@ exact hook response schema expected by the host agent.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import sys
@@ -17,6 +18,67 @@ from .client import AgentBusClient, AgentBusError
 from .config import folder_name, load_config, resolve_agent_id, short_hostname
 from .format import approval_hint, format_time, message_lines, missed_line
 from .wake_daemon import queued_message_ids
+
+# Copilot CLI caps total additionalContext across all postToolUse hooks at 10 KiB.
+# Keep a 2 KiB margin for other hooks.
+COPILOT_MAX_CONTEXT_BYTES = 8192
+TRUNCATED_HINT = "\n[truncated — use `bus_history` to read the full message]"
+
+
+def _utf8_len(text: str) -> int:
+    return len(text.encode("utf-8"))
+
+
+def _truncate_utf8(text: str, max_bytes: int) -> str:
+    if max_bytes <= 0:
+        return ""
+    encoded = text.encode("utf-8")
+    if len(encoded) <= max_bytes:
+        return text
+    return encoded[:max_bytes].decode("utf-8", errors="ignore")
+
+
+def _fit_messages_for_budget(
+    agent_id: str,
+    messages: list[dict[str, Any]],
+    wake_notes: list[dict[str, Any]] | None,
+    missed: dict[str, int] | None,
+    max_bytes: int,
+) -> tuple[list[dict[str, Any]], str]:
+    """Select whole messages that fit within `max_bytes` UTF-8; truncate only if the first alone exceeds it."""
+    if not messages:
+        notice = format_injected_notice(agent_id, [], wake_notes=wake_notes, missed=missed)
+        return [], _truncate_utf8(notice, max_bytes)
+
+    selected: list[dict[str, Any]] = []
+    last_notice = ""
+    for msg in messages:
+        candidate = [*selected, msg]
+        notice = format_injected_notice(agent_id, candidate, wake_notes=wake_notes, missed=missed)
+        if _utf8_len(notice) <= max_bytes:
+            selected = candidate
+            last_notice = notice
+            continue
+        if selected:
+            break
+        # Single message exceeds budget on its own: truncate its body so it fits and is not stuck forever.
+        trimmed = dict(msg)
+        overhead = _utf8_len(
+            format_injected_notice(
+                agent_id,
+                [{**msg, "body": TRUNCATED_HINT}],
+                wake_notes=wake_notes,
+                missed=missed,
+            )
+        )
+        body_budget = max(0, max_bytes - overhead)
+        trimmed["body"] = _truncate_utf8(str(msg.get("body", "")), body_budget) + TRUNCATED_HINT
+        selected = [trimmed]
+        last_notice = format_injected_notice(agent_id, selected, wake_notes=wake_notes, missed=missed)
+        if _utf8_len(last_notice) > max_bytes:
+            last_notice = _truncate_utf8(last_notice, max_bytes)
+        break
+    return selected, last_notice
 
 
 def format_injected_notice(
@@ -89,8 +151,13 @@ def run_hook(
         timeout=min(float(cfg.get("timeout", 3.0)), 1.5),
     )
 
-    # Stop / agentStop hook: simply mark the session as idle (do not inject messages into a stopped turn)
-    if event_name in ("Stop", "agentStop"):
+    # Stop / agentStop hook: mark the session as idle (do not inject messages into a stopped turn).
+    # Copilot CLI userPromptSubmitted: config-file hook output is dropped by Copilot CLI, so only
+    # mark the session as busy without reading or marking messages read; sessionStart and postToolUse
+    # deliver messages via additionalContext.
+    if event_name in ("Stop", "agentStop") or (
+        resolved_client == "copilot-cli" and event_name == "userPromptSubmitted"
+    ):
         try:
             meta: dict[str, Any] = {}
             if session_id:
@@ -99,7 +166,7 @@ def run_hook(
                 meta["cwd"] = cwd
             bus.set_status(
                 agent_id=agent_id,
-                status="idle",
+                status="idle" if event_name in ("Stop", "agentStop") else "busy",
                 client_type=resolved_client,
                 hostname=hostname,
                 repo=repo,
@@ -109,12 +176,9 @@ def run_hook(
             pass
         return {}
 
-    status = (
-        "busy"
-        if event_name in ("UserPromptSubmit", "PostToolUse", "PreInvocation", "userPromptSubmitted", "postToolUse")
-        else ""
-    )
+    status = "busy" if event_name in ("UserPromptSubmit", "PostToolUse", "PreInvocation", "postToolUse") else ""
     in_wake = os.environ.get("AGENT_BUS_IN_WAKE") == "1"
+    is_copilot_budgeted = resolved_client == "copilot-cli" and event_name in ("sessionStart", "postToolUse", "")
     try:
         if resolved_client == "codex" and event_name == "UserPromptSubmit":
             queued = queued_message_ids(agent_id, str(payload.get("prompt") or ""))
@@ -122,7 +186,7 @@ def run_hook(
                 bus.ack_messages(agent_id, queued)
         inbox = bus.fetch_inbox_full(
             agent_id=agent_id,
-            mark_read=True,
+            mark_read=not is_copilot_budgeted,
             limit=20,
             client_type=resolved_client,
             hostname=hostname,
@@ -132,6 +196,7 @@ def run_hook(
             status=status,
             include_wake_notes=not in_wake,
             include_missed=True,
+            consume_meta=True if is_copilot_budgeted else None,
         )
     except AgentBusError:
         return {}
@@ -139,6 +204,19 @@ def run_hook(
     messages, wake_notes, missed = inbox.get("messages", []), inbox.get("wake_notes", []), inbox.get("missed")
     if not messages and not wake_notes and not missed:
         return {}
+
+    if is_copilot_budgeted:
+        delivered, notice = _fit_messages_for_budget(
+            agent_id,
+            messages,
+            wake_notes=wake_notes,
+            missed=missed,
+            max_bytes=COPILOT_MAX_CONTEXT_BYTES,
+        )
+        if delivered:
+            with contextlib.suppress(AgentBusError):
+                bus.ack_messages(agent_id, [int(m["id"]) for m in delivered])
+        return {"additionalContext": notice}
 
     notice = format_injected_notice(agent_id, messages, wake_notes=wake_notes, missed=missed)
 
@@ -152,9 +230,6 @@ def run_hook(
                 }
             ]
         }
-
-    if resolved_client == "copilot-cli" and event_name in ("userPromptSubmitted", "postToolUse", ""):
-        return {"additionalContext": notice}
 
     # Claude Code / Codex hook output format (UserPromptSubmit / PostToolUse)
     event_name = payload.get("hook_event_name") or "PostToolUse"
