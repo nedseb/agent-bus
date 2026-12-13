@@ -17,10 +17,12 @@ const present = (children) => children.flat(Infinity).filter((child) => child !=
 /** Make `children` the content of `parent` without touching those already in place. */
 export function sync(parent, ...children) {
   const wanted = present(children);
+  // First what leaves: otherwise what follows it would move, and lose the focus
+  const staying = new Set(wanted);
+  for (const child of [...parent.childNodes]) if (!staying.has(child)) child.remove();
   wanted.forEach((child, index) => {
     if (parent.childNodes[index] !== child) parent.insertBefore(child, parent.childNodes[index] ?? null);
   });
-  while (parent.childNodes.length > wanted.length) parent.lastChild.remove();
 }
 
 const cache = new Map(); // key -> { content, element }: an element lives as long as its content is the same

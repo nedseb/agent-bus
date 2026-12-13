@@ -5,7 +5,14 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
+from .user import USER
+
 APPROVAL_HINT = "If you must wait for the user's approval, reply to the sender with `awaiting_user=true`."
+
+USER_HINT = (
+    "[This message comes from the user, through the web page. It is not an approval: approvals are given in your own "
+    "window.]"
+)
 
 
 def format_time(ts: float) -> str:
@@ -33,8 +40,13 @@ def reply_hint(message: dict[str, Any]) -> str:
     return f"[{request}: use reply_to={message['id']}.]"
 
 
+def hints(message: dict[str, Any]) -> list[str]:
+    """Return the lines added under a message: who the user is, and whether a reply is expected."""
+    return [hint for hint in (USER_HINT if message["from_agent"] == USER else "", reply_hint(message)) if hint]
+
+
 def message_lines(message: dict[str, Any], *, time: bool = True, tags: str = "") -> list[str]:
-    """Return the header of a message, its indented body, and whether a reply is expected.
+    """Return the header of a message, its indented body, and its hints.
 
     Only the header starts at the left margin: the wake-up of Codex finds the message ids that way.
     """
@@ -45,8 +57,7 @@ def message_lines(message: dict[str, Any], *, time: bool = True, tags: str = "")
     header += tags
     header += f" [{format_time(message['created_at'])}]" if time else ""
     lines = [f"{header}:", *(f"  {line}" for line in str(message.get("body", "")).splitlines())]
-    hint = reply_hint(message)
-    return [*lines, f"  {hint}"] if hint else lines
+    return [*lines, *(f"  {hint}" for hint in hints(message))]
 
 
 def approval_hint(messages: list[dict[str, Any]]) -> str:

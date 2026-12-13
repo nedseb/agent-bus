@@ -6,6 +6,7 @@ import {
   address,
   approvalEntries,
   decisionsAwaited,
+  delivery,
   firstLines,
   isGroup,
   lineColor,
@@ -15,11 +16,16 @@ import {
   pickLanguage,
   progress,
   readAddress,
+  recipientOf,
+  replyChoices,
+  replyTarget,
   sessionNames,
   sessionsAwaiting,
   stops,
   subjectChange,
+  USER,
   who,
+  worthNotice,
 } from "./logic.js";
 import { translator } from "./texts.js";
 
@@ -39,19 +45,20 @@ const list = $("list");
 const talk = $("talk");
 const wide = matchMedia("(min-width: 801px)"); // the list and a conversation side by side: same width in style.css
 
-let place = readAddress(location.hash); // the selected tab, and what is open: "message/12", "wait/3" or null
+let place = readAddress(location.hash); // the selected tab, and what is open: "message/12", "wait/3", "new" or null
 let followed = null; // session that has its own tab
 let data = null; // last state received
 let shown = null; // tab and open message that `data` answers to
 let names = new Map();
 let limit = FINISHED;
 let etag = "";
-let awaited = null; // decisions of the user that were already known
+let awaited = null; // what already waited for the user, or was written to them
 let lostSince = null;
 let timer = 0;
 let request = null; // current poll, aborted when the user goes elsewhere
 let day = "";
 const expanded = new Set(); // long messages shown whole
+const drafts = new Map(); // what the user writes, for each conversation and for a new message
 const reported = new Map(); // conversation -> last message already reported as seen
 
 // Words and small elements
@@ -222,16 +229,16 @@ function renderSessions() {
 const isOpen = (key) => key === place.open;
 
 function heroElement(entry, large) {
-  const { key, title, agents, gone, at } = entry;
+  const { key, title, agents, gone, question, at } = entry;
   const time = when(at);
   const alone = agents.length === 1 && !gone;
   const name = gone ? agents[0] : alone ? textOf(agents[0]) : listPeople(agents, names, data.agents, language);
-  const text = gone ? t("goneSession", { name }) : alone ? answerIn(agents[0]) : t("severalAsk", { name });
+  const text = question ? t("questionFrom", { name }) : gone ? t("goneSession", { name }) : alone ? answerIn(agents[0]) : t("severalAsk", { name });
   return keep(`row ${key}`, [entry, large, text, time, isOpen(key), keyOf(place.tab)], () =>
     h(
       "a",
       { class: large ? "hero large" : "hero", href: address(place.tab, key), "data-key": key, "aria-current": isOpen(key) },
-      large && h("small", {}, t("approval")),
+      large && h("small", {}, t(question ? "question" : "approval")),
       timeElement(at),
       h("span", { class: "title" }, plainText(title)),
       h("span", { class: "who" }, text),
@@ -287,7 +294,9 @@ function renderList() {
   for (const conversation of data.conversations) groups[conversation.group]?.push(conversation);
   const content = [];
   if (place.tab.kind === "session") content.push(sessionHeader());
-  if (current.length > 1) content.push(heading("approvals", t("approvalCount", { n: current.length })));
+  if (current.length > 1) {
+    content.push(heading("approvals", t(current.some((entry) => entry.question) ? "awaitedCount" : "approvalCount", { n: current.length })));
+  }
   content.push(...current.map((entry, index) => heroElement(entry, index === 0)));
   if (!current.length && place.tab.kind !== "session") content.push(keep("calm", null, () => h("p", { class: "calm" }, t("noApproval"))));
   if (data.conversations.some((conversation) => conversation.unseen) || unseenHere()) {
@@ -363,7 +372,7 @@ function messageElement(message, { subject, people, crowd, next }) {
   return h(
     "article",
     { class: `msg ${next}`, "data-id": message.id },
-    face(client),
+    face(client, message.from === USER && "me"),
     h(
       "div",
       { class: "body" },
@@ -394,6 +403,7 @@ function detailsElement({ id, messages, people }) {
   const readings = messages.map((m) => [m.id, m.expects_reply, m.status.recipients]);
   return keep(`details ${id}`, [readings, people, about([...people, ...readers]), people.map((other) => data.agents[other])], () => {
     const reading = (message, r) => {
+      if (r.agent_id === USER) return t(r.reply ? "youAnswered" : r.read ? "youRead" : "youUnread");
       const name = textOf(r.agent_id);
       if (r.reply) return t(r.reply === "answered" ? "personAnswered" : "personNeedsUser", { name });
       if (!r.read) return t("personUnread", { name });
@@ -403,7 +413,7 @@ function detailsElement({ id, messages, people }) {
       "details",
       { class: "more" },
       h("summary", {}, t("details")),
-      people.map((other) => [h("h3", {}, textOf(other)), facts(...agentFacts(other))]),
+      people.filter((other) => other !== USER).map((other) => [h("h3", {}, textOf(other)), facts(...agentFacts(other))]),
       messages.map((message) => [
         h("h3", {}, t("readingOf", { name: textOf(message.from), time: when(message.created_at, true) })),
         h("ul", {}, message.status.recipients.length ? message.status.recipients.map((r) => h("li", {}, reading(message, r))) : h("li", {}, t("nobody"))),
@@ -432,7 +442,10 @@ function conversationContent(conversation) {
   const { missing } = stops(conversation, names, data.agents, t);
   const ends = [
     ...conversation.approvals.slice(0, 1).map(() => ({ key: "you", text: t("yourApproval"), client: "?", kind: "you" })),
-    ...missing.map(({ agent, text }) => ({ key: agent ?? "anyone", text, client: agent && clientOf(agent) })),
+    ...missing.map(({ agent, text }) => {
+      if (agent === USER) return { key: "reply", text, client: "?", kind: "you" };
+      return { key: agent ?? "anyone", text, client: agent && clientOf(agent) };
+    }),
   ];
   let subject = title;
   const line = keep(`line ${conversation.id}`, topic, () => h("div", { class: lineColor(topic) }));
@@ -448,8 +461,144 @@ function conversationContent(conversation) {
     }),
     ends.map(({ key, text, client, kind }, index) => missingElement(key, text, client, index === ends.length - 1, kind)),
   );
-  content.push(line, detailsElement({ ...conversation, people: everyone }));
+  content.push(line);
+  if (conversation.pending.length && !conversation.approvals.length) {
+    const close = async (event) => {
+      event.target.disabled = true;
+      await attempt(() => call("/web/close", { conversation: conversation.id }));
+      event.target.disabled = false;
+      if (data) poll();
+    };
+    content.push(keep(`stop ${conversation.id}`, null, () => h("button", { type: "button", class: "quiet stop", onclick: close }, t("stopWaiting"))));
+  }
+  content.push(replyForm(conversation), detailsElement({ ...conversation, people: everyone }));
   return content;
+}
+
+// Writing
+
+const option = (value, text) => h("option", { value }, text);
+const groupName = (to) => (to === "all" ? t("everySession") : t("topicName", { name: to.slice(1) }));
+
+function replyForm(conversation) {
+  const { choices, proposed } = replyChoices(conversation, data);
+  if (!choices.length) return null; // the bus no longer knows anyone here
+  return writeForm(`message/${conversation.id}`, {
+    label: t("yourReply"),
+    choices,
+    proposed,
+    options: () => choices.map((to) => option(to, isGroup(to) ? groupName(to) : textOf(to))),
+    follows: (to) => replyTarget(conversation, to, data),
+    warns: conversation.approvals.length + conversation.questions.length > 0,
+  });
+}
+
+function newContent() {
+  const proposed = recipientOf(place.tab, data);
+  const groups = ["all", ...data.topics.map((topic) => `#${topic.name}`)];
+  const sessions = data.sessions
+    .filter((session) => session.reachable || session.id === proposed)
+    .map((session) => session.id)
+    .sort((a, b) => textOf(a).localeCompare(textOf(b)));
+  return [
+    backLink(),
+    titleElement(t("writeTitle")),
+    writeForm("new", {
+      label: t("yourMessage"),
+      choices: [...groups, ...sessions],
+      proposed,
+      options: () => [
+        h("option", { value: "", disabled: true }, t("chooseRecipient")),
+        h("optgroup", { label: t("sessions") }, sessions.map((id) => option(id, textOf(id)))),
+        h("optgroup", { label: t("topics") }, groups.slice(1).map((to) => option(to, groupName(to)))),
+        option("all", groupName("all")),
+      ],
+      follows: () => ({ message: null, answers: false }),
+      warns: false,
+    }),
+  ];
+}
+
+/**
+ * Build the box where the user writes. What they typed and chose lives in `drafts`: it survives the updates of the page,
+ * and is still there when they come back.
+ */
+function writeForm(key, { label, choices, proposed, options, follows, warns }) {
+  if (!drafts.has(key)) drafts.set(key, { text: "", to: null, expects: null, wake: false, error: "", sending: false });
+  const draft = drafts.get(key);
+  const to = choices.includes(draft.to) ? draft.to : proposed;
+  const { message, answers } = to ? follows(to) : {};
+  const group = to !== "" && isGroup(to);
+  const expectations = group ? ["one", "everyone", ""] : ["one", ""];
+  const expects = expectations.includes(draft.expects) ? draft.expects : answers ? "" : "one";
+  const { text, wake, background } = to ? delivery(to, data, t) : { text: "", wake: "", background: false };
+
+  const change = (name) => (event) => {
+    draft[name] = event.target.type === "checkbox" ? event.target.checked : event.target.value;
+    if (name === "to") draft.wake = false; // chosen for someone else
+    render();
+  };
+  const form = keep(`write ${key}`, null, () => h("form", { class: "write" }, ["to", "text", "how", "end"].map((name) => h("div", { class: name }))));
+  form.onsubmit = (event) => {
+    event.preventDefault();
+    if (to) send(key, draft, { to, body: draft.text, expects_reply: expects, reply_to: message ?? null, wake: wake !== "" && draft.wake });
+  };
+  const [recipients, writing, how, end] = form.children;
+
+  const select = (name, title, value, content, build) => {
+    const element = keep(`write ${key} ${name}`, content, () => h("label", {}, h("span", {}, title), h("select", { required: true, onchange: change(name) }, build())));
+    element.lastChild.value = value;
+    return element;
+  };
+  const alone = choices.length === 1;
+  sync(recipients, alone ? keep(`write ${key} only`, textOf(to), () => h("p", {}, `${t("writeTo")} ${isGroup(to) ? groupName(to) : textOf(to)}`)) : select("to", t("writeTo"), to, about(choices), options));
+
+  const area = keep(`write ${key} text`, null, () => {
+    const typed = (event) => (draft.text = event.target.value);
+    const shortcut = (event) => {
+      if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.isComposing) form.requestSubmit();
+    };
+    return h("textarea", { rows: 3, required: true, "aria-label": label, placeholder: label, oninput: typed, onkeydown: shortcut });
+  });
+  if (area.value !== draft.text) area.value = draft.text;
+  area.readOnly = draft.sending; // what is typed meanwhile would be lost
+  sync(writing, area);
+
+  const expectText = { one: t(group ? "expectOneOf" : "expectOne"), everyone: t("expectEveryone"), "": t("expectNone") };
+  sync(
+    how,
+    select("expects", t("expects"), expects, expectations, () => expectations.map((value) => option(value, expectText[value]))),
+    text && keep(`write ${key} delivery`, text, () => h("p", {}, text)),
+    wake &&
+      keep(`write ${key} wake`, [wake, draft.wake], () =>
+        h("label", { class: "check" }, h("input", { type: "checkbox", checked: draft.wake, onchange: change("wake") }), wake),
+      ),
+    background && draft.wake && keep(`write ${key} wake help`, null, () => h("p", {}, t("wakeHelp"))),
+    warns && keep(`write ${key} warning`, null, () => h("p", {}, t("notApproval"))),
+  );
+  const button = keep(`write ${key} send`, null, () => h("button", { title: t("sendHelp") }, t("send")));
+  button.disabled = draft.sending;
+  sync(end, button, draft.error && keep(`write ${key} error`, draft.error, () => h("p", { class: "error", role: "alert" }, draft.error)));
+  return form;
+}
+
+async function send(key, draft, message) {
+  if (draft.sending) return;
+  Object.assign(draft, { sending: true, error: "" });
+  render();
+  try {
+    const { content } = await call("/web/send", message);
+    Object.assign(draft, { text: "", to: null, expects: null, wake: false });
+    if (key === "new" && place.open === "new") location.hash = address(place.tab, `message/${content.id}`);
+    else if (data) poll();
+  } catch (error) {
+    if (!(error instanceof Refusal)) throw error;
+    if (error.message === "signed_out") return signedOut("signed_out");
+    draft.error = t(`error_${error.message}`);
+  } finally {
+    draft.sending = false;
+    render();
+  }
 }
 
 function waitContent(id) {
@@ -484,13 +633,14 @@ function openConversation() {
   const number = openNumber();
   if (data.open?.messages.some((message) => message.id === number)) return data.open;
   if (shown?.open === place.open) return null;
-  return data.conversations.find((conversation) => conversation.id === number) ?? { id: number, title: t("loading"), topic: "", pending: [], approvals: [], people: [] };
+  return data.conversations.find((conversation) => conversation.id === number) ?? { id: number, title: t("loading"), topic: "", pending: [], approvals: [], questions: [], people: [] };
 }
 
 function renderTalk(working) {
   const number = openNumber();
   let content;
   if (!place.open) content = restContent(working);
+  else if (place.open === "new") content = newContent();
   else if (number === null) content = waitContent(Number(place.open.slice(5)));
   else {
     const conversation = openConversation();
@@ -506,6 +656,7 @@ function render() {
   if (!data) return;
   day = new Date().toDateString();
   names = sessionNames(data.agents, { when: (time) => t("firstSeen", { time: when(time, true) }), unidentified: t("unidentified") });
+  names.set(USER, { client: t("you"), name: "", text: t("you") });
   const top = list.getBoundingClientRect().top;
   // At the top, what is new pushes the rest down; lower, the entries being read stay where they are
   const anchor = list.scrollTop > 0 && [...list.querySelectorAll("[data-key]")].find((row) => row.getBoundingClientRect().bottom > top);
@@ -513,6 +664,7 @@ function render() {
 
   const approvals = sessionsAwaiting(decisionsAwaited(data.awaited), data.agents);
   document.title = `${approvals ? `(${approvals}) ` : ""}agent-bus`;
+  $("write").href = address(place.tab, "new");
   renderTabs();
   const working = renderSessions();
   renderList();
@@ -562,7 +714,7 @@ function startReading(focus) {
   talk.scrollTop = 0;
   if (target) target.scrollIntoView({ block: "start" });
   // After the list gave the focus back to the entry that was just selected, see `restore`
-  if (focus) queueMicrotask(() => $("subject")?.focus({ preventScroll: true }));
+  if (focus) queueMicrotask(() => (place.open === "new" ? talk.querySelector("select") : $("subject"))?.focus({ preventScroll: true }));
 }
 
 // What the user has seen
@@ -728,7 +880,7 @@ function signedOut(reason) {
   awaited = null;
   lostSince = null;
   etag = "";
-  for (const kept of [expanded, reported]) kept.clear();
+  for (const kept of [expanded, reported, drafts]) kept.clear();
   for (const id of ["tabs", "sessions", "rows", "pane", "above", "below"]) $(id).replaceChildren();
   forgetUnused();
   showSignIn(reason && t(`error_${reason}`));
@@ -756,14 +908,14 @@ async function start() {
 const wantsNotifications = () => localStorage.getItem("notify") === "on" && "Notification" in window && Notification.permission === "granted";
 
 function notifyApprovals() {
-  const decisions = decisionsAwaited(data.awaited);
-  const found = newDecisions(awaited, decisions);
+  const noticed = worthNotice(data.awaited);
+  const found = newDecisions(awaited, noticed);
   awaited ??= new Set();
-  decisions.forEach((decision) => awaited.add(decision.key));
+  noticed.forEach((notice) => awaited.add(notice.key));
   if (!wantsNotifications() || (document.visibilityState === "visible" && document.hasFocus())) return;
   for (const decision of found) {
     const name = decision.gone ? decision.agent : textOf(decision.agent);
-    notify(t("notifyTitle", { name }), `approval-${decision.key}`, () => {
+    notify(t(decision.written ? "notifyMessage" : "notifyTitle", { name }), `approval-${decision.key}`, () => {
       location.hash = address({ kind: "all", value: "" }, decision.target);
     });
   }
@@ -846,5 +998,6 @@ list.setAttribute("aria-label", t("conversations"));
 talk.setAttribute("aria-label", t("conversation"));
 $("gear").setAttribute("aria-label", t("settings"));
 $("sign-out").textContent = t("signOut");
+$("write").append(h("span", { "aria-hidden": "true" }, "✎"), h("span", {}, t("write")));
 renderNotify();
 start();

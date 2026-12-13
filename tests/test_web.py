@@ -17,7 +17,7 @@ from typing import Any
 from unittest import mock
 
 from agent_bus import open_page
-from agent_bus.client import AgentBusClient, AgentBusError
+from agent_bus.client import AgentBusClient
 from agent_bus.db import AgentBusDB
 from agent_bus.server import AgentBusHTTPServer
 
@@ -152,12 +152,6 @@ class ReservedNameTest(WebTestCase):
                     self.assertIn("reserved for the user", reply.json["error"])
         self.assertEqual((self.execute("SELECT * FROM agents"), self.execute("SELECT * FROM messages")), before)
         self.assertEqual(self.execute("SELECT * FROM message_reads"), [])
-
-    def test_messages_to_the_user_are_refused_for_now(self) -> None:
-        for name in ("user", " User "):
-            with self.assertRaisesRegex(AgentBusError, "Ask the user in your own window"):
-                self.bus.send_message("claude@h:a", name, "May I?")
-        self.assertEqual(self.execute("SELECT * FROM messages"), [])
 
 
 class SignInTest(WebTestCase):

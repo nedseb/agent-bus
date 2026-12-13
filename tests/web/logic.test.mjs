@@ -7,6 +7,7 @@ import {
   address,
   approvalEntries,
   decisionsAwaited,
+  delivery,
   firstLines,
   lineColor,
   newDecisions,
@@ -14,11 +15,15 @@ import {
   pickLanguage,
   progress,
   readAddress,
+  recipientOf,
+  replyChoices,
+  replyTarget,
   sessionNames,
   sessionsAwaiting,
   stops,
   subjectChange,
   who,
+  worthNotice,
 } from "../../agent_bus/web/logic.js";
 import { TEXTS, translator } from "../../agent_bus/web/texts.js";
 
@@ -146,6 +151,7 @@ test("what a conversation waits for, in words", () => {
   const say = (...list) => progress(conversation({ pending: list }), names, agents, t, "en");
   assert.equal(say(), "");
   assert.equal(say(pending()), "Waiting for Codex");
+  assert.equal(say(pending({ to: "user", missing: ["user"] })), "Waiting for your reply");
   assert.equal(say(pending({ to: "#wiki", total: 3, missing: ["codex@pc:c", "claude@pc:b", "copilot-cli@pc:d"] })), "Waiting for an answer");
   assert.equal(say(pending({ to: "#wiki", total: 0, missing: [] })), "No active session received it");
   assert.equal(say(everyone(2, ["codex@pc:c"])), "2 of 3 replies, missing: Codex");
@@ -169,6 +175,7 @@ test("each missing reply has its stop", () => {
   assert.deepEqual(of(everyone(0, many)), { answered: 0, missing: [{ agent: null, text: "7 replies expected" }] });
   assert.deepEqual(texts(pending({ to: "#wiki", total: 0, missing: [] })), []); // nobody received it
   assert.deepEqual(texts(pending(), everyone(0, ["codex@pc:c"])), ["Reply expected from Codex"]); // one stop per person
+  assert.deepEqual(of(pending({ to: "user", missing: ["user"] })).missing, [{ agent: "user", text: "Your reply is expected" }]);
 });
 
 test("a subject is shown again only when it changes", () => {
@@ -192,8 +199,9 @@ test("long messages are cut at a line or a word", () => {
 
 const state = {
   conversations: [
-    { id: 1, title: "Merge it?", group: "approval", topic: "wiki", at: 90, approvals: [{ request: 1, reply: 2, agent: "codex@pc:c", at: 30 }, { request: 3, reply: 4, agent: "claude@pc:a", at: 40 }] },
-    { id: 5, title: "News", group: "recent", topic: "wiki", at: 95, approvals: [] },
+    { id: 1, title: "Merge it?", group: "approval", topic: "wiki", at: 90, approvals: [{ request: 1, reply: 2, agent: "codex@pc:c", at: 30 }, { request: 3, reply: 4, agent: "claude@pc:a", at: 40 }], questions: [{ message: 6, agent: "claude@pc:b", at: 35 }] },
+    { id: 7, title: "Which name?", group: "approval", topic: "api", at: 60, approvals: [], questions: [{ message: 8, agent: "claude@pc:b", at: 60 }] },
+    { id: 5, title: "News", group: "recent", topic: "wiki", at: 95, approvals: [], questions: [] },
   ],
   awaited: {
     approvals: [
@@ -205,6 +213,10 @@ const state = {
       { id: 3, agent: "codex@pc:c", question: "Rename?", older: false, gone: true, session: "sx", created_at: 50, topics: [] },
       { id: 4, agent: "claude@pc:b", question: "Old?", older: true, gone: false, session: "sb", created_at: 10, topics: ["wiki"] },
     ],
+    messages: [
+      { message: 8, agent: "claude@pc:b", at: 60, conversation: 7, question: true },
+      { message: 9, agent: "codex@pc:c", at: 70, conversation: 5, question: false },
+    ],
   },
 };
 
@@ -213,12 +225,13 @@ test("what waits for the user, oldest first, in the tabs it belongs to", () => {
     const { current, older } = approvalEntries(state, { kind, value });
     return [current.map((e) => e.key), older.map((e) => e.key)];
   };
-  assert.deepEqual(entries("all"), [["wait/2", "message/1", "wait/3"], ["wait/4"]]);
-  assert.deepEqual(entries("topic", "wiki"), [["wait/2", "message/1"], ["wait/4"]]);
-  assert.deepEqual(entries("session", "sx"), [["message/1", "wait/3"], []]); // the server chose the conversations
-  const [wait, message] = approvalEntries(state, { kind: "all", value: "" }).current;
+  assert.deepEqual(entries("all"), [["wait/2", "message/1", "wait/3", "message/7"], ["wait/4"]]);
+  assert.deepEqual(entries("topic", "wiki"), [["wait/2", "message/1", "message/7"], ["wait/4"]]);
+  assert.deepEqual(entries("session", "sx"), [["message/1", "wait/3", "message/7"], []]); // the server chose the conversations
+  const [wait, message, , question] = approvalEntries(state, { kind: "all", value: "" }).current;
   assert.deepEqual([wait.title, wait.agents, wait.at], ["Publish?", ["codex@pc:c"], 20]);
   assert.deepEqual([message.title, message.agents, message.at], ["Merge it?", ["codex@pc:c", "claude@pc:a"], 30]);
+  assert.deepEqual([message.question, question.question, question.agents], [false, true, ["claude@pc:b"]]);
 });
 
 test("decisions of the user come from replies and from reports", () => {
@@ -228,15 +241,85 @@ test("decisions of the user come from replies and from reports", () => {
     { key: "reply 4", agent: "claude@pc:a", gone: false, session: undefined, target: "message/1" },
     { key: "wait 2", agent: "codex@pc:c", gone: false, session: "sc", target: "wait/2" },
     { key: "wait 3", agent: "codex@pc:c", gone: true, session: "sx", target: "wait/3" },
+    { key: "message 8", agent: "claude@pc:b", gone: false, session: undefined, written: true, target: "message/7" },
   ]);
-  assert.equal(sessionsAwaiting(decisions, agents), 3); // Codex waits in two ways
-  assert.equal(sessionsAwaiting(decisions, {}), 4);
+  assert.equal(sessionsAwaiting(decisions, agents), 4); // Codex waits in two ways
+  assert.equal(sessionsAwaiting(decisions, {}), 5);
+  assert.deepEqual(worthNotice(state.awaited).map(({ key }) => key), ["reply 2", "reply 4", "wait 2", "wait 3", "message 8", "message 9"]);
 });
 
 test("only decisions that were not known are new, and none when the page opens", () => {
   const decision = (key) => ({ key, agent: "a", target: "wait/2" });
   assert.deepEqual(newDecisions(null, [decision("wait 2")]), []);
   assert.deepEqual(newDecisions(new Set(["wait 2"]), [decision("wait 2"), decision("reply 2")]), [decision("reply 2")]);
+});
+
+const bus = {
+  agents: { ...agents, "codex@pc:old": agent("codex", "sc"), "claude@pc:gone": agent("claude", "gone") },
+  topics: [{ name: "wiki" }, { name: "empty" }],
+  sessions: [
+    { id: "claude@pc:a", state: "working", topics: ["wiki"], reachable: true, wake: "" },
+    { id: "claude@pc:b", state: "watching", topics: [], reachable: true, wake: "" },
+    { id: "codex@pc:c", state: "offline", topics: ["wiki"], reachable: true, wake: "group" },
+    { id: "copilot-cli@pc:d", state: "offline", topics: ["wiki"], reachable: false, wake: "" },
+    { id: "vscode@pc:e", state: "idle", topics: ["wiki"], reachable: true, wake: "direct" },
+  ],
+};
+bus.agents["vscode@pc:e"] = agent("copilot-vscode", "se");
+
+test("a new message goes by default to what the tab shows", () => {
+  const to = (kind, value = "") => recipientOf({ kind, value }, bus);
+  assert.equal(to("topic", "wiki"), "#wiki");
+  assert.equal(to("topic", "unlisted"), "");
+  assert.equal(to("session", "sc"), "codex@pc:c");
+  assert.equal(to("session", "unknown"), "");
+  assert.equal(to("all"), ""); // the user must choose to write to everyone
+});
+
+const written = (id, from, to) => ({ id, from, to });
+
+test("a reply goes to the last agent that wrote, or to the group", () => {
+  const choose = (...messages) => replyChoices({ messages }, bus);
+  assert.deepEqual(choose(written(1, "codex@pc:c", "claude@pc:a"), written(2, "claude@pc:a", "codex@pc:c")), {
+    choices: ["claude@pc:a", "codex@pc:c"],
+    proposed: "claude@pc:a",
+  });
+  assert.equal(choose(written(1, "codex@pc:c", "user"), written(2, "user", "codex@pc:c")).proposed, "codex@pc:c");
+  assert.deepEqual(choose(written(1, "user", "#wiki")), { choices: ["#wiki"], proposed: "#wiki" });
+  assert.deepEqual(choose(written(1, "user", "all"), written(2, "codex@pc:c", "user")), { choices: ["all", "codex@pc:c"], proposed: "codex@pc:c" });
+  assert.equal(choose(written(1, "user", "claude@pc:a")).proposed, "claude@pc:a");
+  assert.deepEqual(choose(written(1, "codex@pc:old", "user")).choices, ["codex@pc:c"]); // renamed since
+  assert.deepEqual(choose(written(1, "codex@pc:deleted", "user")), { choices: [], proposed: "" });
+});
+
+test("a reply answers the question of its recipient, or follows its last message", () => {
+  const messages = [written(1, "codex@pc:old", "user"), written(2, "codex@pc:c", "user"), written(3, "claude@pc:a", "codex@pc:c")];
+  const target = (to, questions = []) => replyTarget({ messages, questions }, to, bus);
+  const question = { message: 1, agent: "codex@pc:old", at: 0 };
+  assert.deepEqual(target("codex@pc:c", [question]), { message: 1, answers: true });
+  assert.deepEqual(target("codex@pc:c"), { message: 2, answers: false });
+  assert.deepEqual(target("claude@pc:a", [question]), { message: 3, answers: false });
+  assert.deepEqual(target("claude@pc:b"), { message: 3, answers: false }); // it has not written
+  assert.deepEqual(target("#wiki", [question]), { message: 3, answers: false });
+});
+
+test("the page says when a message will be read, and what can be woken", () => {
+  const say = (to) => Object.values(delivery(to, bus, t)).slice(0, 2);
+  assert.deepEqual(say("claude@pc:a"), [t("readWorking"), ""]);
+  assert.deepEqual(say("claude@pc:b"), [t("readWatching"), ""]);
+  assert.deepEqual(say("codex@pc:c"), [t("readIdle"), "Wake it now"]);
+  assert.deepEqual(say("vscode@pc:e"), [t("readIdle"), "Wake it now"]);
+  assert.deepEqual(say("copilot-cli@pc:d"), [t("readOffline"), ""]);
+  assert.deepEqual(say("claude@pc:gone"), [t("readOffline"), ""]);
+  assert.deepEqual(say("#wiki"), ["3 sessions will receive it.", "Wake the idle one"]); // VS Code only wakes for itself
+  assert.deepEqual(say("all"), ["4 sessions will receive it.", "Wake the idle one"]);
+  assert.deepEqual(say("#empty"), [t("receivedByNobody"), ""]);
+  const background = (client) => {
+    const others = { ...bus, agents: { ...bus.agents, "codex@pc:c": agent(client, "sc") } };
+    return [delivery("codex@pc:c", others, t).background, delivery("#wiki", others, t).background];
+  };
+  assert.deepEqual([background("codex"), background("claude"), background("copilot-cli")], [[false, false], [true, true], [true, true]]);
+  assert.equal(delivery("claude@pc:a", bus, t).background, false); // nothing to wake
 });
 
 test("addresses of the page, old ones included", () => {
@@ -252,6 +335,8 @@ test("addresses of the page, old ones included", () => {
     ["#topic/wiki/message/12", { kind: "topic", value: "wiki" }, "message/12"],
     ["#all/message/12", all, "message/12"],
     ["#all/wait/3", all, "wait/3"],
+    ["#topic/wiki/new", { kind: "topic", value: "wiki" }, "new"],
+    ["#all/new/3", all, null],
     ["#all/message/x", all, null],
     ["#all/other/3", all, null],
     ["#session/a%2Fb%3Ac/message/1", { kind: "session", value: "a/b:c" }, "message/1"],

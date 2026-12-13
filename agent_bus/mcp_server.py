@@ -21,7 +21,7 @@ from .config import (
     save_agent_id,
     short_hostname,
 )
-from .format import approval_hint, missed_line, reply_hint
+from .format import approval_hint, hints, missed_line
 from .version import get_version
 
 PROTOCOL_VERSION = "2024-11-05"
@@ -108,7 +108,7 @@ TOOLS: list[dict[str, Any]] = [
         "name": "bus_send_message",
         "description": (
             "Send a message to another agent (Antigravity, Claude Code, Codex, Copilot or OpenCode on any machine), "
-            "to everyone in a topic, or to every session."
+            "to everyone in a topic, to every session, or to your user."
         ),
         "inputSchema": {
             "type": "object",
@@ -117,7 +117,9 @@ TOOLS: list[dict[str, Any]] = [
                 "to": {
                     "type": "string",
                     "description": (
-                        "agent_id (from bus_list_agents), `#topic` (everyone in it), or `all`. Prefer a topic to `all`."
+                        "agent_id (from bus_list_agents), `#topic` (everyone in it), or `all`. Prefer a topic to `all`. "
+                        "`user` is your user, who reads the web page: to answer what they wrote there, or for a "
+                        "question that can wait. It never gives an approval: ask for it in your own window."
                     ),
                 },
                 "body": {
@@ -546,8 +548,7 @@ class MCPBusServer:
                 f"### #{m['id']} from `{m['from_agent']}` -> `{m['to_agent']}`"
                 f"{subj}{reply}{read_tag} ({_fmt_ts(m['created_at'])})"
             )
-            hint = "" if show_read else reply_hint(m)
-            blocks.append(f"{header}\n{m['body']}" + (f"\n{hint}" if hint else ""))
+            blocks.append("\n".join([header, m["body"], *([] if show_read else hints(m))]))
         if not show_read and (hint := approval_hint(msgs)):
             blocks.append(hint)
         return "\n\n".join(blocks)

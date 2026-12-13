@@ -24,6 +24,7 @@ from .client import AgentBusClient, AgentBusError
 from .config import load_config, short_hostname
 from .format import APPROVAL_HINT, message_lines
 from .topics import WAKEABLE_CLIENTS
+from .user import USER
 
 DEFAULT_ALLOWED_TOOLS = (
     "mcp__agent-bus__bus_send_message,"
@@ -79,7 +80,13 @@ def build_wake_prompt(
     if client_type == "codex":
         # `codex queue` submits this text as user input: say explicitly that it is not the user,
         # and never claim a permission here. Permissions belong in files the user controls.
-        context = "IMPORTANT: this text was queued by `agent-bus-wake`. It comes from another agent, not from the user."
+        from_user = [m["from_agent"] == USER for m in messages]
+        origin = "It comes from another agent, not from the user."
+        if any(from_user):
+            origin = "The user wrote it on the web page of the bus."
+            if not all(from_user):
+                origin = "It holds messages of the user, written on the web page of the bus, and of other agents."
+        context = f"IMPORTANT: this text was queued by `agent-bus-wake`. {origin}"
     elif client_type == "copilot-cli":
         context = (
             "IMPORTANT: this turn runs in the background (`copilot --resume -p`); "

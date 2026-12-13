@@ -20,8 +20,10 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from . import feed, topics, user_waits
+from . import conversations, feed, topics, user_waits
 from .db import AgentBusDB
+from .requests import EXPECTS
+from .user import USER, is_user
 
 LINK_SECONDS = 300.0
 SIGNED_IN_SECONDS = 30 * 86400
@@ -164,7 +166,55 @@ class WebPage:
             with self.db.transaction() as conn:
                 user_waits.hide(conn, wait, reply)
             return _json({})
+        if path == "/web/send":
+            return _json({"id": self._send(body)})
+        if path == "/web/close":
+            number = body.get("conversation")
+            if type(number) is not int:
+                raise Refused(HTTPStatus.BAD_REQUEST, "bad_request")
+            with self.db.transaction() as conn:
+                conversations.close(conn, number, time.time())
+            return _json({})
         raise Refused(HTTPStatus.NOT_FOUND, "not_found")
+
+    def _send(self, body: dict[str, Any]) -> int:
+        """Send a message of the user, and return its number."""
+        to, text, expects, reply_to = (body.get(name) for name in ("to", "body", "expects_reply", "reply_to"))
+        if (
+            not isinstance(to, str)
+            or not to
+            or (expects or "") not in EXPECTS
+            or type(reply_to) not in (int, type(None))
+        ):
+            raise Refused(HTTPStatus.BAD_REQUEST, "bad_request")
+        if not isinstance(text, str) or not text.strip():
+            raise Refused(HTTPStatus.BAD_REQUEST, "empty_message")
+        is_group = to == "all" or to.startswith("#")
+        with self.db.reading() as conn:
+            known = conn.execute("SELECT 1 FROM agents WHERE agent_id = ?", (to,)).fetchone()
+            if not is_group and (is_user(to) or known is None):
+                raise Refused(HTTPStatus.NOT_FOUND, "unknown_recipient")
+            if (
+                reply_to is not None
+                and conn.execute("SELECT 1 FROM messages WHERE id = ?", (reply_to,)).fetchone() is None
+            ):
+                raise Refused(HTTPStatus.BAD_REQUEST, "bad_request")
+        wake = body.get("wake") is True
+        try:
+            message = self.db.send_message(
+                USER,
+                to,
+                text.strip(),
+                reply_to=reply_to,
+                expects_reply=expects or "",
+                wake=wake and not is_group,
+                wake_idle=wake and is_group,
+            )
+        except topics.UnknownTopic:
+            raise Refused(HTTPStatus.NOT_FOUND, "unknown_topic") from None
+        except ValueError:
+            raise Refused(HTTPStatus.BAD_REQUEST, "bad_request") from None
+        return int(message["id"])
 
     @staticmethod
     def _file(name: str) -> Response:

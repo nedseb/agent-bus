@@ -1,16 +1,15 @@
 # Tasks
 
+Asking, replying, closing and messages to the user are done by `web-page-writing`: leave out what it covers.
+
 Before starting: read this change again with what the use of the first one taught, and correct it.
 
 Each task starts with a test that fails without it. `make ci` is green at the end of each group.
 
 ## 1. The user on the bus
 
-- [ ] 1.1 Store messages from and to the user with the session key `user`, and accept `user` as a recipient; verify that a request to the user goes from unread to answered, and that the user is not a recipient of `all`
 - [ ] 1.2 Keep a question of the user open until it is settled, with the number of replies; verify "Not mine", a reply after settling, and that requests between agents do not change
-- [ ] 1.3 Stop delivering a settled question to those that have not read it; verify in the hook, the watcher, the inbox tool and the wake daemon
 - [ ] 1.4 Store the inactive sessions of a question; verify the limits of 24 hours and 30 days, and that a session that comes back stays listed without receiving it
-- [ ] 1.5 Add the line "This is not an approval" to the four channels and adapt the Codex prompt; verify the exact text, with the user alone and with mixed senders
 
 ## 2. Waking and reminding
 
@@ -26,7 +25,6 @@ Each task starts with a test that fails without it. `make ci` is green at the en
 ## 4. Actions in the page
 
 - [ ] 4.1 Routes to ask, reply, settle, close, remind and correct a topic; verify each effect, refusals without sign-in, with the token alone and from another origin, and readable errors
-- [ ] 4.2 Question area: default recipient, number on the button, "everyone must answer", reply; verify in a browser that the right sessions get the message
 - [ ] 4.3 Wake-up box and "Remind" with the names that will and will not be woken; verify in a browser on an isolated bus with a fake `claude` and `codex`
 - [ ] 4.4 "Settled", closing, inactive sessions, messages to the user and their notifications; verify in a browser, with the tab hidden and visible
 - [ ] 4.5 Choice between agent, placed and removed for each session; verify in a browser, then from an agent that tries to undo it

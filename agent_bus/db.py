@@ -15,6 +15,7 @@ from . import topics, user_waits
 from .requests import EXPECTS, message_status, record_author, sessions_awaiting_user
 from .titles import clean_title
 from .topics import is_watching, load_metadata
+from .user import USER, is_user
 
 ONLINE_TTL_SECONDS = 900  # 15 minutes
 
@@ -25,13 +26,13 @@ def _session_id(raw_metadata: str | None) -> str:
 
 # Already read, or reserved by a wake-up in progress, by the session `:key` using the name `:agent`.
 # A direct message has a single reader. A topic message is tracked per session only, because a name may
-# have belonged to another session that received it too.
-_TAKEN = """EXISTS (
+# have belonged to another session that received it too. A question that the user closed is no longer for anyone.
+_TAKEN = """(EXISTS (
     SELECT 1 FROM message_reads o
     WHERE o.message_id = m.id
       AND (o.session_key = :key OR m.to_key != '' OR (o.agent_id = :agent AND m.to_agent = 'all'))
       AND (o.state = 'read' OR o.expires_at > :now)
-)"""
+) OR (m.from_key = 'user' AND m.closed_at IS NOT NULL))"""
 
 
 def _normalize_target(to_agent: str) -> str:
@@ -39,6 +40,8 @@ def _normalize_target(to_agent: str) -> str:
     target = to_agent.strip()
     if target in ("*", "all", "@all"):
         return "all"
+    if is_user(target):
+        return USER
     return f"#{topics.normalize_topic(target)}" if target.startswith("#") else target
 
 
@@ -472,6 +475,11 @@ class AgentBusDB:
             return ""
         if target == "all":
             return ""
+        if target == USER:
+            with self.reading() as conn:
+                if conn.execute("SELECT 1 FROM web_sessions WHERE expires_at >= ?", (now,)).fetchone():
+                    return ""
+            return "No browser is signed in to the web page: the user may not see this. Ask in your own window."
         if target.startswith("#"):
             with self._lock, self._connect() as conn:
                 try:
@@ -573,6 +581,11 @@ class AgentBusDB:
             if is_group:
                 topics.snapshot_recipients(conn, msg_id, target, sender_key, now)
             record_author(conn, msg_id)
+            if from_agent == USER:
+                conn.executemany(
+                    "INSERT OR IGNORE INTO user_seen (message_id, seen_at) VALUES (?, ?)",
+                    [(seen, now) for seen in (msg_id, reply_to) if seen is not None],
+                )
             if wake_idle:
                 conn.executemany(
                     "UPDATE message_recipients SET wake = 1 WHERE message_id = ? AND agent_id = ?",

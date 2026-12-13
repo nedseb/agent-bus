@@ -22,19 +22,3 @@ it because they were not seen in the last 24 hours, with their folder, task and 
 #### Scenario: The owner is inactive
 - **WHEN** the user asks every session a question while three known sessions have been inactive for two days
 - **THEN** the question says that three inactive sessions did not receive it, and lists them
-
-### Requirement: Messages to the user stand out
-The page SHALL show "Waiting for you" on a request to the user without a reply, put its conversation
-at the top of the list with the awaited approvals, and never fold a message from or to the user.
-
-#### Scenario: Request to the user
-- **WHEN** an agent sends the user a request that has no reply yet
-- **THEN** the message shows "Waiting for you" and is counted in the title of the tab
-
-### Requirement: The user is told of messages and replies for them
-When notifications are on, the page SHALL also notify a message to the user and a reply to a question of the user, with
-the same rules as for approvals.
-
-#### Scenario: Reply to a question
-- **WHEN** the tab is hidden and a session replies to a question of the user
-- **THEN** the browser shows one notification, which opens the reply

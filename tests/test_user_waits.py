@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from typing import Any
 from unittest import mock
 
+from agent_bus.client import AgentBusError
 from agent_bus.hook import run_hook
 from agent_bus.mcp_server import TOOLS, MCPBusServer
 from agent_bus.user_waits import seconds_since_user_wrote
@@ -59,7 +60,7 @@ class WaitTestCase(test_web.WebTestCase):
 
 class ReportTest(WaitTestCase):
     def test_a_session_has_one_wait(self) -> None:
-        self.assertEqual(self.waiting(), {"approvals": [], "waits": []})
+        self.assertEqual(self.waiting(), {"approvals": [], "waits": [], "messages": []})
         self.report()
         wait = self.waiting()["waits"][0]
         self.assertEqual((wait["agent"], wait["question"], wait["older"]), (self.agent, "May I merge?", False))
@@ -87,11 +88,11 @@ class ReportTest(WaitTestCase):
         self.report("a\nb" * 500)
         self.assertEqual(len(self.questions()[0]), 200)
         for question in ("", " \n"):
-            with self.assertRaises(test_web.AgentBusError):
+            with self.assertRaises(AgentBusError):
                 self.report(question)
 
     def test_the_user_cannot_be_the_session(self) -> None:
-        with self.assertRaises(test_web.AgentBusError):
+        with self.assertRaises(AgentBusError):
             self.report(agent="user")
 
     def test_a_wait_follows_its_session(self) -> None:
@@ -225,7 +226,7 @@ class EndTest(WaitTestCase):
         self.bus.send_message(self.agent, "claude@h:b", "I ask", reply_to=request, awaiting_user=True)
         self.assertEqual(len(self.waiting()["approvals"]), 1)
         self.hook("codex", "UserPromptSubmit", prompt="yes")
-        self.assertEqual(self.waiting(), {"approvals": [], "waits": []})
+        self.assertEqual(self.waiting(), {"approvals": [], "waits": [], "messages": []})
         message = self.state(self.cookie, f"all&open={request}")["open"]["messages"][0]
         self.assertEqual((message["status"]["state"], message["status"]["read"]), ("waiting", 1))
         self.assertNotIn('"awaiting_user": true', json.dumps(self.state(self.cookie, f"all&open={request}")))
@@ -255,7 +256,7 @@ class HideTest(WaitTestCase):
         self.assertEqual(self.hide(wait=wait), 200)
         self.assertEqual(self.questions(), ["Which name?"])  # the one that replaced it was not seen
         self.assertEqual(self.hide(wait=self.waiting()["waits"][0]["id"]), 200)
-        self.assertEqual(self.waiting(), {"approvals": [], "waits": []})
+        self.assertEqual(self.waiting(), {"approvals": [], "waits": [], "messages": []})
         self.assertEqual(self.bus.fetch_inbox(self.agent), [])
 
     def test_an_approval(self) -> None:
