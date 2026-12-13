@@ -108,6 +108,13 @@ def main() -> None:
         )
         sys.exit(2)
 
+    if inferred_client == "copilot-vscode":
+        sys.stderr.write(
+            "[agent-bus-watch] not useful with Copilot (VS Code): hooks deliver messages during turns, "
+            "and a background command does not wake the chat. Do not retry.\n"
+        )
+        sys.exit(2)
+
     cfg = load_config(args.config)
     resolved_id = args.agent_id or resolve_agent_id(inferred_client, cfg)
     missed: dict[str, int] = {}

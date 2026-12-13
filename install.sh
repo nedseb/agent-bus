@@ -73,21 +73,37 @@ store_token() {
   (umask 077 && printf '%s\n' "$token" >"$CFG_DIR/token")
 }
 
+has_copilot_cli() {
+  local bin resolved
+  bin="$(command -v copilot 2>/dev/null || true)"
+  [[ -n "$bin" ]] || return 1
+  resolved="$(readlink -f "$bin" 2>/dev/null || printf '%s' "$bin")"
+  # VS Code packages install a copilot-shim symlink at /usr/bin/copilot: not a standalone CLI.
+  [[ "$resolved" != *"copilot-shim"* ]]
+}
+
 configure_clients() {
-  local client wake=() found=()
+  local client has_wake=0 wake=() found=()
   if command -v claude >/dev/null || [[ -d "$HOME/.claude" ]]; then found+=(claude); fi
   if command -v codex >/dev/null || [[ -d "$HOME/.codex" ]]; then found+=(codex); fi
-  if command -v copilot >/dev/null || [[ -d "${COPILOT_HOME:-$HOME/.copilot}" ]]; then found+=(copilot-cli); fi
+  if has_copilot_cli; then
+    found+=(copilot-cli)
+  elif command -v code >/dev/null || [[ -d "${VSCODE_USER_DIR:-$HOME/.config/Code/User}" ]]; then
+    found+=(copilot-vscode)
+  fi
   if command -v agy >/dev/null || compgen -G "$HOME/.gemini/antigravity*" >/dev/null; then found+=(antigravity); fi
-  ((${#found[@]})) || die "no supported agent found (Claude Code, Codex, Copilot CLI or Antigravity)."
+  ((${#found[@]})) || die "no supported agent found (Claude Code, Codex, Copilot CLI, Copilot VS Code or Antigravity)."
 
   for client in "${found[@]}"; do
-    # The wake service handles Claude Code, Codex and Copilot CLI.
-    wake=(--with-wake)
-    [[ "$client" == antigravity ]] && wake=()
+    # The wake service handles Claude Code, Codex and Copilot CLI (not Antigravity or Copilot VS Code).
+    wake=()
+    if [[ "$client" != antigravity && "$client" != copilot-vscode ]]; then
+      wake=(--with-wake)
+      has_wake=1
+    fi
     "$DIR/scripts/install-client.sh" --only "$client" "${wake[@]}" "$@"
   done
-  if [[ "${found[*]}" != antigravity ]]; then
+  if ((has_wake)); then
     systemctl --user restart agent-bus-wake.service
   fi
   say "Configured: ${found[*]}"

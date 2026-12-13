@@ -17,6 +17,7 @@ from .config import (
     folder_name,
     load_config,
     resolve_agent_id,
+    resolve_copilot_client,
     save_agent_id,
     short_hostname,
 )
@@ -30,7 +31,7 @@ TOOLS: list[dict[str, Any]] = [
         "name": "bus_register",
         "description": (
             "Register or update your identity on the shared multi-machine agent-bus "
-            "(Antigravity, Claude Code, Codex and Copilot CLI). Persists your chosen name locally so "
+            "(Antigravity, Claude Code, Codex and Copilot). Persists your chosen name locally so "
             "automatic inbox hooks use the same identity."
         ),
         "inputSchema": {
@@ -106,7 +107,7 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "bus_send_message",
         "description": (
-            "Send a message to another agent (Antigravity, Claude Code, Codex or Copilot CLI on any machine), "
+            "Send a message to another agent (Antigravity, Claude Code, Codex or Copilot on any machine), "
             "to everyone in a topic, or to every session."
         ),
         "inputSchema": {
@@ -270,17 +271,17 @@ class MCPBusServer:
         client: AgentBusClient | None = None,
         scope_key: str | None = None,
     ) -> None:
-        self.client_type = client_type
+        self.client_type = resolve_copilot_client(client_type)
         self.cfg = load_config(config_path)
         self.client = client or AgentBusClient(config_path=config_path)
         self.hostname = short_hostname()
-        self.scope_key = scope_key if scope_key is not None else detect_ancestor_scope(client_type)
+        self.scope_key = scope_key if scope_key is not None else detect_ancestor_scope(self.client_type)
         try:
             self.cwd = str(Path.cwd())
         except OSError:
             self.cwd = ""
         self.repo = _detect_repo()
-        self.agent_id = resolve_agent_id(client_type, self.cfg, cwd=self.cwd or None, scope_key=self.scope_key)
+        self.agent_id = resolve_agent_id(self.client_type, self.cfg, cwd=self.cwd or None, scope_key=self.scope_key)
 
     def _refresh_agent_id(self) -> str:
         """Pick up any session-scoped agent_id written by hooks in this process scope."""

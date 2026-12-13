@@ -88,6 +88,34 @@ def _proc_parent_and_comm(pid: int) -> tuple[int, str, str]:
         return 0, "", ""
 
 
+def is_launched_by_vscode() -> bool:
+    """Return True when the current process was spawned by VS Code's `copilot-runtime`.
+
+    VS Code 1.150+ loads the unified `~/.copilot/mcp-config.json` and `~/.copilot/hooks/` files
+    under a `copilot-runtime` process. Standalone Copilot CLI reports `MainThread` in
+    `/proc/<pid>/stat` (and `copilot` only in `cmdline`), so checking for `copilot-runtime`
+    cleanly distinguishes VS Code Copilot from standalone Copilot CLI.
+    """
+    pid = os.getpid()
+    visited: set[int] = set()
+    for _ in range(32):
+        if pid <= 1 or pid in visited:
+            break
+        visited.add(pid)
+        ppid, comm, _ = _proc_parent_and_comm(pid)
+        if comm.lower() == "copilot-runtime":
+            return True
+        pid = ppid
+    return False
+
+
+def resolve_copilot_client(client_type: str) -> str:
+    """Switch `copilot-cli` to `copilot-vscode` automatically when running under VS Code's `copilot-runtime`."""
+    if client_type in ("copilot-cli", "copilot") and is_launched_by_vscode():
+        return "copilot-vscode"
+    return client_type
+
+
 def detect_ancestor_scope(client_type: str) -> str:
     """Find the common host-agent ancestor process (e.g. `claude`) so MCP and hooks share one scope.
 
@@ -105,6 +133,8 @@ def detect_ancestor_scope(client_type: str) -> str:
         targets = ("codex",)
     elif client_type == "copilot-cli":
         targets = ("copilot",)
+    elif client_type == "copilot-vscode":
+        targets = ("copilot-runtime",)
     else:
         targets = (client_type,)
 
@@ -116,6 +146,9 @@ def detect_ancestor_scope(client_type: str) -> str:
         visited.add(pid)
         ppid, comm, starttime = _proc_parent_and_comm(pid)
         comm_low = comm.lower()
+        if client_type == "copilot-cli" and comm_low == "copilot-runtime":
+            pid = ppid
+            continue
         if any(t in comm_low for t in targets) and "agent-bus" not in comm_low:
             return f"pid_{pid}_{starttime}" if starttime else f"pid_{pid}"
         pid = ppid

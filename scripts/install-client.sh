@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Configure Antigravity, Claude Code, Codex, and/or Copilot CLI on a machine to use agent-bus (MCP + hooks).
+# Configure Antigravity, Claude Code, Codex, Copilot CLI, and/or Copilot in VS Code on a machine to use agent-bus (MCP + hooks).
 # Usage:
-#   ./scripts/install-client.sh --url https://<host>.<tailnet>.ts.net:8765 [--token <TOKEN>] [--only antigravity|claude|codex|copilot-cli] [--with-wake]
+#   ./scripts/install-client.sh --url https://<host>.<tailnet>.ts.net:8765 [--token <TOKEN>] [--only antigravity|claude|codex|copilot-cli|copilot-vscode] [--with-wake]
 
 URL=""
 TOKEN=""
@@ -280,8 +280,10 @@ PY
   echo "[agent-bus] Codex skill installed: $HOME/.codex/skills/bus-watch/SKILL.md"
 fi
 
-# 4. Configure GitHub Copilot CLI ($COPILOT_HOME/mcp-config.json + $COPILOT_HOME/hooks/agent-bus.json)
-if [[ -z "$ONLY" || "$ONLY" == "copilot-cli" ]]; then
+# 4. Configure GitHub Copilot (CLI and VS Code 1.150+ unified runtime: $COPILOT_HOME/mcp-config.json + $COPILOT_HOME/hooks/agent-bus.json)
+# Both runtimes share these files; agent-bus-mcp and agent-bus-hook automatically switch from
+# `copilot-cli` to `copilot-vscode` when spawned under VS Code's `copilot-runtime`.
+if [[ -z "$ONLY" || "$ONLY" == "copilot-cli" || "$ONLY" == "copilot-vscode" ]]; then
   python3 - "${COPILOT_HOME:-$HOME/.copilot}" "$BIN_DIR" <<'PY'
 import json, sys
 from pathlib import Path
@@ -348,7 +350,7 @@ hooks_doc = {
     },
 }
 hooks_path.write_text(json.dumps(hooks_doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-print(f"[agent-bus] Copilot CLI configured: {mcp_path} and {hooks_path}")
+print(f"[agent-bus] Copilot (CLI / VS Code) configured: {mcp_path} and {hooks_path}")
 PY
 fi
 
