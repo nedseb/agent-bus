@@ -157,10 +157,14 @@ hook_cmd = f"{bin_dir / 'agent-bus-hook'} --client claude"
 def upsert_hook(event_name: str, matcher: str | None = None) -> None:
     entries = hooks.setdefault(event_name, [])
     # Remove any previous agent-bus-hook entry to keep idempotent
-    entries[:] = [
-        e for e in entries
-        if not any("agent-bus-hook" in h.get("command", "") for h in e.get("hooks", []))
-    ]
+    for e in list(entries):
+        others = [h for h in e.get("hooks", []) if "agent-bus-hook" not in h.get("command", "")]
+        if len(others) == len(e.get("hooks", [])):
+            continue
+        if others:
+            e["hooks"] = others  # the entry is shared with another tool: keep its commands
+        else:
+            entries.remove(e)
     entry = {"hooks": [{"type": "command", "command": hook_cmd, "timeout": 5}]}
     if matcher is not None:
         entry["matcher"] = matcher
@@ -247,10 +251,14 @@ hook_cmd = f"{bin_dir / 'agent-bus-hook'} --client codex"
 # Codex shows statusMessage as the hook name in /hooks. Changing it requires trusting the hook again.
 def upsert_hook(event_name: str, label: str, matcher: str | None = None) -> None:
     entries = hooks.setdefault(event_name, [])
-    entries[:] = [
-        e for e in entries
-        if not any("agent-bus-hook" in h.get("command", "") for h in e.get("hooks", []))
-    ]
+    for e in list(entries):
+        others = [h for h in e.get("hooks", []) if "agent-bus-hook" not in h.get("command", "")]
+        if len(others) == len(e.get("hooks", [])):
+            continue
+        if others:
+            e["hooks"] = others  # the entry is shared with another tool: keep its commands
+        else:
+            entries.remove(e)
     entry = {
         "hooks": [
             {"type": "command", "command": hook_cmd, "timeout": 5, "statusMessage": label}
