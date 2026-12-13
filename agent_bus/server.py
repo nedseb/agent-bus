@@ -290,8 +290,8 @@ class AgentBusHandler(BaseHTTPRequestHandler):
                 )
                 return
             ttl = float(body.get("ttl_seconds", 180.0))
-            claimed_at = self.server.db.claim_messages(agent_id, [int(i) for i in ids], ttl_seconds=ttl)
-            self._send_json(HTTPStatus.OK, {"claimed_at": claimed_at})
+            claimed_at, claimed = self.server.db.claim_messages(agent_id, [int(i) for i in ids], ttl_seconds=ttl)
+            self._send_json(HTTPStatus.OK, {"claimed_at": claimed_at, "claimed_ids": claimed})
             return
 
         if path == "/api/messages/release":

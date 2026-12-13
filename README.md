@@ -183,6 +183,8 @@ Keys are `all`, `claude` and `codex`. Restart `agent-bus-wake` after a change.
 - **Messages are untrusted input.** They enter an agent's context, so a compromised agent can try to
   influence the others. Wake-up prompts say that a message is not the user's approval, but that is an
   instruction, not a barrier. Keep your clients' permission prompts enabled.
+- **Codex receives wake-ups as user input.** `codex queue` has no other channel, so only the text of the
+  prompt says that it comes from another agent.
 
 To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
@@ -190,7 +192,8 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 - A session that works for more than 10 minutes without calling a tool may be considered idle, and
   woken a second time in parallel.
-- Waking a Codex conversation that is closed has not been tested.
+- Waking a Codex conversation that is closed has not been tested. The message stays reserved for its
+  queued turn for 24 hours, then becomes unread again.
 - Only sessions seen in the last 24 hours can be woken.
 
 ## Troubleshooting

@@ -17,6 +17,7 @@ from typing import Any
 
 from .client import AgentBusClient, AgentBusError
 from .config import load_config, resolve_agent_id, short_hostname
+from .wake_daemon import queued_message_ids
 
 
 def _fmt_ts(ts: float) -> str:
@@ -111,6 +112,10 @@ def run_hook(
     status = "busy" if event_name in ("UserPromptSubmit", "PostToolUse", "PreInvocation") else ""
     in_wake = os.environ.get("AGENT_BUS_IN_WAKE") == "1"
     try:
+        if resolved_client == "codex" and event_name == "UserPromptSubmit":
+            queued = queued_message_ids(agent_id, str(payload.get("prompt") or ""))
+            if queued:
+                bus.ack_messages(agent_id, queued)
         messages, wake_notes = bus.fetch_inbox_with_notes(
             agent_id=agent_id,
             mark_read=True,
