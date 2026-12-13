@@ -5,14 +5,17 @@ from __future__ import annotations
 import json
 import sqlite3
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
 from typing import Any
 from unittest import mock
 
+from agent_bus.client import AgentBusClient, AgentBusError, UnknownTopicError
 from agent_bus.config import folder_name
 from agent_bus.db import AgentBusDB
+from agent_bus.server import AgentBusHTTPServer
 from agent_bus.topics import UnknownTopic, normalize_topic, wakeable
 
 DAY = 86400.0
@@ -522,6 +525,127 @@ class GroupWakeTest(TopicTestCase):
     def test_wake_idle_is_for_groups(self) -> None:
         with self.assertRaises(ValueError):
             self.send("codex@h:idle", wake_idle=True)
+
+
+class TopicServerTestCase(TopicTestCase):
+    """The same database behind a real HTTP server."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        httpd = AgentBusHTTPServer(("127.0.0.1", 0), db=self.db, token="test-token")
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 2.0)
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)
+        silence = mock.patch("agent_bus.server.AgentBusHandler.log_message")
+        silence.start()
+        self.addCleanup(silence.stop)
+        (self.base / "token").write_text("test-token", encoding="utf-8")
+        self.config = self.base / "config.json"
+        self.config.write_text(
+            json.dumps(
+                {
+                    "url": f"http://127.0.0.1:{httpd.server_address[1]}",
+                    "token_file": str(self.base / "token"),
+                    "config_dir": str(self.base),
+                }
+            ),
+            encoding="utf-8",
+        )
+        self.bus = AgentBusClient(config_path=str(self.config))
+
+
+class TopicHttpTest(TopicServerTestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        for agent_id in ("claude@h:a", "codex@h:b"):
+            self.bus.fetch_inbox(agent_id, client_type=agent_id.split("@")[0], hostname="h", status="idle")
+            self.bus.join_topic(agent_id, "wiki", create=True)
+
+    def test_join_send_and_status_over_http(self) -> None:
+        with self.assertRaises(UnknownTopicError) as ctx:
+            self.bus.join_topic("claude@h:a", "wki")
+        self.assertEqual((str(ctx.exception), ctx.exception.topics), ("Unknown topic #wki.", ["wiki"]))
+        with self.assertRaises(UnknownTopicError):
+            self.bus.send_message("claude@h:a", "#wki", "x")
+        self.assertEqual(self.bus.list_topics()[0]["members"], ["claude@h:a", "codex@h:b"])
+
+        question = self.bus.send_message("claude@h:a", "#wiki", "Who owns PR #123?", expects_reply="one")
+        received = self.bus.fetch_inbox("codex@h:b")[0]
+        self.assertEqual((received["topic"], received["expects_reply"]), ("wiki", "one"))
+        self.bus.send_message("codex@h:b", "claude@h:a", "wait", reply_to=question["id"], awaiting_user=True)
+        self.assertEqual(self.bus.list_messages(topic="wiki")[0]["status"]["state"], "needs_user")
+        self.bus.send_message("codex@h:b", "claude@h:a", "mine", reply_to=question["id"])
+        self.assertEqual(self.bus.list_messages(topic="wiki")[0]["status"]["state"], "answered")
+        self.assertEqual(self.bus.leave_topic("codex@h:b", "wiki"), [])
+
+    def test_refusals_are_readable(self) -> None:
+        self.db.set_topic_by_user("claude@h:a", "wiki", True)
+        with self.assertRaises(AgentBusError) as ctx:
+            self.bus.leave_topic("claude@h:a", "wiki")
+        self.assertEqual(str(ctx.exception), "The user placed this session in #wiki.")
+        for call in (
+            lambda: self.bus.join_topic("claude@h:a", "***"),
+            lambda: self.bus.join_topic("claude@h:a", ""),
+            lambda: self.bus.list_messages(topic="***"),
+            lambda: self.bus.send_message("claude@h:a", "codex@h:b", "x", awaiting_user=True),
+        ):
+            with self.assertRaises(AgentBusError):
+                call()
+
+    def test_inbox_reports_missed_messages_once(self) -> None:
+        self.execute("UPDATE agents SET last_seen = ? WHERE agent_id = 'codex@h:b'", time.time() - 25 * 3600)
+        self.bus.send_message("claude@h:a", "#wiki", "one")
+        warned = self.bus.send_message("claude@h:a", "#wiki", "two")
+        self.assertIn("Nobody is active in #wiki", warned["warning"])
+        self.assertEqual(self.bus.fetch_inbox_full("codex@h:b")["missed"], {"wiki": 2})
+        self.assertNotIn("missed", self.bus.fetch_inbox_full("codex@h:b"))
+
+    def test_agents_cannot_wake_a_group(self) -> None:
+        with self.assertRaises(AgentBusError):
+            self.bus.send_message("claude@h:a", "#wiki", "x", wake=True)
+        body = {"from_agent": "claude@h:a", "to_agent": "#wiki", "body": "x", "wake_idle": True}
+        self.bus._request("POST", "/api/messages", body=body)
+        self.assertEqual(self.bus.fetch_wake_pending("h", grace_seconds=0.0), [])
+
+    def test_rename_over_http(self) -> None:
+        agent = self.bus.register_agent("claude@h:docs", "claude", "h", previous_id="claude@h:a")
+        self.assertEqual(agent["topics"], ["wiki"])
+
+    def test_1_1_client_payloads_still_work(self) -> None:
+        registered = self.bus._request(
+            "POST",
+            "/api/agents/register",
+            body={
+                "agent_id": "claude@old",
+                "client_type": "claude",
+                "hostname": "old",
+                "repo": "steamicc",
+                "task": "",
+                "status": "active",
+                "metadata": {},
+            },
+        )
+        self.assertEqual(registered["agent"]["agent_id"], "claude@old")
+        sent = self.bus._request(
+            "POST",
+            "/api/messages",
+            body={
+                "from_agent": "codex@h:b",
+                "to_agent": "claude@old",
+                "body": "hi",
+                "subject": "",
+                "wake": False,
+                "client_type": "codex",
+                "hostname": "h",
+                "repo": "",
+            },
+        )
+        self.assertEqual(sent["message"]["expects_reply"], "")
+        inbox = self.bus._request("GET", "/api/inbox", params={"agent_id": "claude@old", "mark_read": "1"})
+        self.assertEqual([m["body"] for m in inbox["messages"]], ["hi"])
+        self.assertEqual(inbox["wake_notes"], [])
 
 
 if __name__ == "__main__":
