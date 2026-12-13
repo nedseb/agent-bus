@@ -15,6 +15,8 @@ from urllib.parse import parse_qs, urlparse
 from .config import load_config
 from .db import AgentBusDB
 from .topics import UnknownTopic
+from .user import is_user, refuse_reserved
+from .web import Response, WebPage
 
 MAX_BODY_BYTES = 1_048_576  # 1 MiB
 
@@ -31,6 +33,7 @@ class AgentBusHTTPServer(ThreadingHTTPServer):
         self.db = db
         self.token = token
         super().__init__(server_address, AgentBusHandler)
+        self.web = WebPage(db, int(self.server_address[1]))
 
 
 class AgentBusHandler(BaseHTTPRequestHandler):
@@ -46,6 +49,28 @@ class AgentBusHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
+
+    def _send_page(self, response: Response) -> None:
+        self.send_response(response.status)
+        for name, value in response.headers.items():
+            self.send_header(name, value)
+        if response.status != HTTPStatus.NOT_MODIFIED:
+            self.send_header("Content-Length", str(len(response.body)))
+        self.end_headers()
+        self.wfile.write(response.body)
+
+    def _is_agent(self, identities: dict[str, Any]) -> bool:
+        """Refuse a request made under the name reserved for the user."""
+        metadata = identities.get("metadata")
+        try:
+            refuse_reserved(
+                *(identities.get(name) for name in ("agent_id", "previous_id", "from_agent", "session_id")),
+                metadata.get("session_id") if isinstance(metadata, dict) else None,
+            )
+        except ValueError as exc:
+            self._send_refusal(exc)
+            return False
+        return True
 
     def _send_refusal(self, exc: ValueError) -> None:
         """Tell the client why its request was refused."""
@@ -104,10 +129,16 @@ class AgentBusHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.OK, {"status": "ok"})
             return
 
+        if self.server.web.handles(path):
+            self._send_page(self.server.web.get(path, parse_qs(parsed.query), self.headers))
+            return
+
         if not self._check_auth():
             return
 
         qs = parse_qs(parsed.query)
+        if not self._is_agent({name: values[0] for name, values in qs.items()}):
+            return
 
         if path == "/api/agents":
             online_only = qs.get("online_only", ["0"])[0] in ("1", "true", "yes")
@@ -214,13 +245,25 @@ class AgentBusHandler(BaseHTTPRequestHandler):
         self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
 
     def do_POST(self) -> None:
-        if not self._check_auth():
-            return
-
         parsed = urlparse(self.path)
         path = parsed.path.rstrip("/") or "/"
+        for_browsers = self.server.web.handles(path)
+        if not for_browsers and not self._check_auth():
+            return
+
         body = self._read_json()
         if body is None:
+            return
+
+        if for_browsers:
+            self._send_page(self.server.web.post(path, body, self.headers))
+            return
+
+        if not self._is_agent(body):
+            return
+
+        if path == "/api/web/links":
+            self._send_json(HTTPStatus.CREATED, {"code": self.server.web.create_link()})
             return
 
         if path == "/api/agents/register":
@@ -293,6 +336,9 @@ class AgentBusHandler(BaseHTTPRequestHandler):
                     HTTPStatus.BAD_REQUEST,
                     {"error": "from_agent, to_agent, and body are required"},
                 )
+                return
+            if is_user(to_agent):
+                self._send_refusal(ValueError("The bus cannot reach the user yet. Ask the user in your own window."))
                 return
             subject = str(body.get("subject", "")).strip()
             reply_to = body.get("reply_to")
@@ -389,6 +435,14 @@ class AgentBusHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.CREATED, {"note": note})
             return
 
+        self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
+
+    def do_DELETE(self) -> None:
+        if not self._check_auth():
+            return
+        if urlparse(self.path).path == "/api/web/sessions":
+            self._send_json(HTTPStatus.OK, {"signed_out": self.server.web.sign_out_all()})
+            return
         self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
 
 

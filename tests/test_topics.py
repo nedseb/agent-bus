@@ -402,7 +402,9 @@ class RequestStatusTest(TopicTestCase):
         self.assertEqual(self.state(q), "needs_user")
         self.send("b", "a", reply_to=q)
         status = self.status(q)
-        self.assertEqual(status.pop("recipients"), [{"agent_id": "b", "read": True, "reply": "answered"}])
+        self.assertEqual(
+            status.pop("recipients"), [{"agent_id": "b", "read": True, "reply": "answered", "reply_id": 3}]
+        )
         self.assertEqual(status, {"state": "answered", "read": 1, "total": 1, "answered": 1})
 
     def test_everyone_must_answer(self) -> None:

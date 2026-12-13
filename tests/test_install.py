@@ -76,6 +76,7 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(json.loads(self.config.read_text())["url"], "http://127.0.0.1:1")
         self.assertIn("--port 1", self.unit.read_text())
         self.assertTrue((self.home / ".claude/settings.json").is_file())
+        self.assertTrue(os.access(self.home / ".local/bin/agent-bus-open", os.X_OK))
         self.assertFalse((self.home / ".codex").exists() or (self.home / ".gemini").exists())
 
         token = self.token.read_text()

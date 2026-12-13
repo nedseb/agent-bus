@@ -104,6 +104,13 @@ class AgentBusClient:
         except json.JSONDecodeError as exc:
             raise AgentBusError(f"Invalid JSON response from {path}: {exc}") from exc
 
+    def create_web_link(self) -> str:
+        """Return a single-use code that signs a browser in to the web page."""
+        return str(self._request("POST", "/api/web/links", body={})["code"])
+
+    def sign_out_browsers(self) -> int:
+        return int(self._request("DELETE", "/api/web/sessions")["signed_out"])
+
     def health(self) -> dict[str, Any]:
         return self._request("GET", "/health")
 

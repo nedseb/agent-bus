@@ -4,23 +4,23 @@ Each task starts with a test that fails without it. `make ci` is green at the en
 
 ## 1. The name of the user
 
-- [ ] 1.1 Reserve the name `user` in every `/api/` route that takes an identity; verify with a test that tries each route with `user`, `User` and ` user ` and finds nothing stored or read
-- [ ] 1.2 Refuse messages sent to `user`; verify that the agent is told to ask in its own window
+- [x] 1.1 Reserve the name `user` in every `/api/` route that takes an identity; verify with a test that tries each route with `user`, `User` and ` user ` and finds nothing stored or read
+- [x] 1.2 Refuse messages sent to `user`; verify that the agent is told to ask in its own window
 
 ## 2. Signing in
 
-- [ ] 2.1 Create links (`POST /api/web/links`) and exchange their code for a browser session; verify single use, the five minutes, the 30 days, the restart, and that the database holds hashes only
-- [ ] 2.2 Protect `/web/` routes: cookie attributes, `Origin`, refusal of the shared token; verify refusals without cookie, with another origin and with the token alone
-- [ ] 2.3 Serve static files and the login page with the security headers; verify the headers, the refusal of paths outside `agent_bus/web/`, and that the log contains neither code nor secret
+- [x] 2.1 Create links (`POST /api/web/links`) and exchange their code for a browser session; verify single use, the five minutes, the 30 days, the restart, and that the database holds hashes only
+- [x] 2.2 Protect `/web/` routes: cookie attributes, `Origin`, refusal of the shared token; verify refusals without cookie, with another origin and with the token alone
+- [x] 2.3 Serve static files and the login page with the security headers; verify the headers, the refusal of paths outside `agent_bus/web/`, and that the log contains neither code nor secret
 - [ ] 2.4 Add `agent-bus-open` with `--print`, `--url` and `--sign-out-all`, and install it; verify with the installation tests and by opening a link
-- [ ] 2.5 Sign the current browser out; verify that its next request is refused and that another browser stays signed in
+- [x] 2.5 Sign the current browser out; verify that its next request is refused and that another browser stays signed in
 
 ## 3. Data for the page
 
-- [ ] 3.1 `GET /web/state` with topics, every session with its topics, counts, messages of a view and `ETag`; verify the filters, a session without topic, the 304 answer, and 100 ms on 10,000 messages
-- [ ] 3.2 Waiting requests, whatever their age, with their last activity and the window to open; verify the order, the limit of 24 hours, and that a late reply brings a request back
-- [ ] 3.3 `GET /web/messages?before=` for older messages; verify a full walk of 500 messages without gap or duplicate
-- [ ] 3.4 `POST /web/seen`; verify that a message is seen in every view and browser, that older messages are seen at the first sign-in, and that a message between two agents stays unread
+- [x] 3.1 `GET /web/state` with topics, every session with its topics, counts, messages of a view and `ETag`; verify the filters, a session without topic, the 304 answer, and 100 ms on 10,000 messages
+- [x] 3.2 Waiting requests, whatever their age, with their last activity and the window to open; verify the order, the limit of 24 hours, and that a late reply brings a request back
+- [x] 3.3 `GET /web/messages?before=` for older messages; verify a full walk of 500 messages without gap or duplicate
+- [x] 3.4 `POST /web/seen`; verify that a message is seen in every view and browser, that older messages are seen at the first sign-in, and that a message between two agents stays unread
 
 ## 4. Reading in the page
 
