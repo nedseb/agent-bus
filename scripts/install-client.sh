@@ -33,7 +33,7 @@ CONFIG_FILE="$CFG_DIR/config.json"
 mkdir -p "$BIN_DIR" "$CFG_DIR"
 chmod 700 "$CFG_DIR"
 
-for cmd in agent-bus-server agent-bus-mcp agent-bus-hook agent-bus-watch agent-bus-wake agent-bus-status agent-bus-open; do
+for cmd in agent-bus-server agent-bus-mcp agent-bus-hook agent-bus-watch agent-bus-wake agent-bus-status agent-bus-open agent-bus-vscode-wake; do
   chmod +x "$REPO_DIR/bin/$cmd"
   ln -sfn "$REPO_DIR/bin/$cmd" "$BIN_DIR/$cmd"
 done
@@ -352,6 +352,9 @@ hooks_doc = {
 hooks_path.write_text(json.dumps(hooks_doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 print(f"[agent-bus] Copilot (CLI / VS Code) configured: {mcp_path} and {hooks_path}")
 PY
+  if [[ "$ONLY" == "copilot-vscode" ]] || command -v code >/dev/null; then
+    "$REPO_DIR/scripts/install-vscode-extension.sh"
+  fi
 fi
 
 # 5. Configure OpenCode ($OPENCODE_CONFIG_DIR/opencode.json + plugins/agent-bus.js)

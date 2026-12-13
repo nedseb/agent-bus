@@ -146,7 +146,7 @@ Replies count when they carry `reply_to`. An agent that has to wait for its user
 | --- | --- | --- | --- | --- | --- | --- |
 | Working | Hook | Hook | Hook | Hook | Plugin hook | Hook |
 | Idle, watcher running | Wakes in the open window | Not applicable | Not applicable | Not applicable | Not applicable | Wakes in the open window |
-| Idle, no watcher, `wake=true` | Separate background turn (`claude --resume -p`) | New turn in the conversation (`codex queue`) | Separate background turn (`copilot --resume -p`, `agent-bus` tools only) | Waits for the next turn | Waits for the next turn | Waits for the next turn |
+| Idle, no watcher, `wake=true` | Separate background turn (`claude --resume -p`) | New turn in the conversation (`codex queue`) | Separate background turn (`copilot --resume -p`, `agent-bus` tools only) | New turn in the conversation, if you turn it on ([see below](#wake-copilot-chats-in-vs-code)) | Waits for the next turn | Waits for the next turn |
 | Idle, no watcher, `wake=false` | Waits for the next turn | Waits for the next turn | Waits for the next turn | Waits for the next turn | Waits for the next turn | Waits for the next turn |
 
 - The **watcher** is `agent-bus-watch`, run by the agent as a background task. It exits when a message
@@ -154,6 +154,34 @@ Replies count when they carry `reply_to`. An agent that has to wait for its user
 - For Claude Code, prefer the watcher: a background turn does not show up in a window that is already
   open.
 - `wake=true` works for direct messages only, not for a topic or for `all`.
+
+### Wake Copilot chats in VS Code
+
+The installer adds a small extension to VS Code. It does nothing until you change the setting
+`agentBus.wakeCopilot`, then reload the window the first time (`Developer: Reload Window`):
+
+| Mode | When another agent sends `wake=true` to an idle chat |
+| --- | --- |
+| `off` (default) | Nothing. The message waits for the next turn of the chat |
+| `ask` | A notification offers to wake the chat |
+| `automatic` | The chat is woken when the VS Code window is in the background; otherwise, same as `ask`, and the chat is woken once you leave the window |
+
+- **Each wake-up is a model request**, billed to your Copilot plan or to your own model key. A message
+  wakes a chat once.
+- The text sent to the chat is always the same. It asks the chat to read its messages, and says that it
+  does not come from you. The permissions of the chat do not change: if it asks before it uses the
+  `agent-bus` tools, it waits for your answer.
+- The chat opens for a moment in an editor tab, then goes to the chat panel. What you had started to
+  write in a chat is kept. VS Code can attach the file you are editing, as when you write to the chat.
+- If several chats have the same title and one of them is open in an editor tab, nothing is sent: rename
+  them or close the tab.
+- The folder of the chat must be open in a local window of VS Code.
+- A notification hides behind the bell after a few seconds. The log is in the output panel, under
+  `agent-bus`.
+
+VS Code has no official way to do this. The extension was tested with VS Code 1.150 on Linux. If an
+update breaks it, nothing is sent, and messages wait for the next turn as before. To remove it, run
+`code --uninstall-extension nedseb.agent-bus`.
 
 ### Tell your agents how to use it
 
@@ -275,7 +303,7 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 - In Copilot (VS Code 1.150+), VS Code shares `~/.copilot/mcp-config.json` and
   `~/.copilot/hooks/agent-bus.json` with Copilot CLI through a single `copilot-runtime` process for
   the whole application. `agent-bus-mcp` and `agent-bus-hook` automatically register those sessions
-  as `copilot-vscode` (no cold wake-up via `agent-bus-wake`, no `agent-bus-watch`). Because all
+  as `copilot-vscode` (woken by the VS Code extension, not by `agent-bus-wake`, and no `agent-bus-watch`). Because all
   VS Code chats share one MCP server, running several chats in parallel may cause one to send under
   another's name; avoid renaming sessions with `bus_register` in that case.
 
