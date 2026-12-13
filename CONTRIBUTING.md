@@ -17,7 +17,7 @@ You need Linux, Python 3.11 or later, Node.js 24.10 or later (commit checks only
 
 ```bash
 make setup    # tools in .venv and node_modules, plus the git hooks
-make ci       # lint, types, shell scripts and tests: same checks as the CI
+make ci       # lint, types, shell scripts, workflows and tests: same checks as the CI
 make format   # fix formatting
 ```
 
