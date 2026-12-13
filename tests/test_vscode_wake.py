@@ -15,6 +15,7 @@ import time
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 from agent_bus.client import AgentBusClient
 from agent_bus.db import AgentBusDB
@@ -105,8 +106,17 @@ class VSCodeWakeTest(unittest.TestCase):
     # --- The database of VS Code ---
 
     def test_finds_the_address_and_the_title_of_a_conversation(self) -> None:
-        self.assertEqual(find_conversation(self.vscode_db, SDK), (f"agent-host-{URI}", "List the agents"))
+        self.assertEqual(find_conversation(self.vscode_db, SDK), (f"agent-host-{URI}", "List the agents", False))
         self.assertIsNone(find_conversation(self.vscode_db, "0" * 36))
+
+    def test_tells_when_another_conversation_has_the_same_title(self) -> None:
+        self.message()
+        helper, events = self.helper()
+        helper.poll()
+        self.assertFalse(events[-1]["wakes"][0]["shared"])
+        self.conversation("sdk-other", URI.replace("e31af398", "11111111"), " List the  agents")
+        helper.poll()
+        self.assertTrue(events[-1]["wakes"][0]["shared"])
 
     def test_a_subagent_or_a_conversation_without_title_has_no_address(self) -> None:
         other = "copilotcli:/11111111-4c4d-44c3-9cca-b1b9086e1d32"
@@ -257,6 +267,15 @@ class VSCodeWakeTest(unittest.TestCase):
         self.assertEqual(events[-1]["wakes"], [])
         helper.handle({"type": "undo", "agent": AGENT})
         self.assertEqual(events[-1]["wakes"][0]["ids"], [sent])
+
+    def test_the_file_is_never_partly_written(self) -> None:
+        self.message()
+        helper, _ = self.helper()
+        helper.handle({"type": "claim", "agent": AGENT})
+        before = (self.base / USED_FILE).read_text(encoding="utf-8")
+        with mock.patch("agent_bus.vscode_wake.os.replace", side_effect=OSError("killed")):
+            helper.handle({"type": "undo", "agent": AGENT})
+        self.assertEqual((self.base / USED_FILE).read_text(encoding="utf-8"), before)
 
     def test_a_damaged_file_does_not_stop_the_wake_ups(self) -> None:
         self.message()

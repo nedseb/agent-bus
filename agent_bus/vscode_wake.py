@@ -47,8 +47,8 @@ class BusyDatabase(Exception):
     """VS Code is writing in its database: try again later."""
 
 
-def find_conversation(db_path: Path, session_id: str) -> tuple[str, str] | None:
-    """Return the address and the title of the conversation that runs a Copilot session, if VS Code has it."""
+def find_conversation(db_path: Path, session_id: str) -> tuple[str, str, bool] | None:
+    """Return the address of the conversation that runs a Copilot session, its title, and whether another has it too."""
     try:
         conn = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True, timeout=1.0)
         try:
@@ -62,6 +62,10 @@ def find_conversation(db_path: Path, session_id: str) -> tuple[str, str] | None:
                 """,
                 (session_id,),
             ).fetchall()
+            titles = (
+                conn.execute("SELECT payload FROM sessions_v2 WHERE session_uri != ?", (rows[0][0],)) if rows else ()
+            )
+            others = [payload for (payload,) in titles]
         finally:
             conn.close()
     except sqlite3.Error as exc:
@@ -78,8 +82,16 @@ def find_conversation(db_path: Path, session_id: str) -> tuple[str, str] | None:
         if not _SESSION_URI.fullmatch(str(uri)):
             raise UnreadableDatabase("unexpected address of a conversation")
         if isinstance(title, str) and title.strip():
-            return f"agent-host-{uri}", title
+            return f"agent-host-{uri}", title, any(_title(other) == title.split() for other in others)
     return None
+
+
+def _title(payload: str) -> list[str] | None:
+    """Words of the title of another conversation; what is unreadable there does not matter."""
+    try:
+        return str(json.loads(payload)["data"].get("summary") or "").split()
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return None
 
 
 class VSCodeWake:
@@ -118,25 +130,25 @@ class VSCodeWake:
     @contextlib.contextmanager
     def _used(self) -> Iterator[dict[str, list[float]]]:
         """Last message used for each agent and when, shared by the windows; saved at the end of the block."""
-        with self.used_path.open("a+", encoding="utf-8") as file:
-            fcntl.flock(file, fcntl.LOCK_EX)
-            file.seek(0)
+        with self.used_path.with_suffix(".lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
             try:
-                used = dict(json.load(file))
-            except (ValueError, TypeError):
+                used = dict(json.loads(self.used_path.read_text(encoding="utf-8")))
+            except (OSError, ValueError, TypeError):
                 used = {}
             yield used
-            file.seek(0)
-            file.truncate()
             now = time.time()
-            json.dump({agent: mark for agent, mark in used.items() if now - mark[1] < USED_SECONDS}, file)
+            kept = {agent: mark for agent, mark in used.items() if now - mark[1] < USED_SECONDS}
+            new = self.used_path.with_suffix(".tmp")
+            new.write_text(json.dumps(kept), encoding="utf-8")
+            os.replace(new, self.used_path)
 
     def _last_used(self) -> dict[str, int]:
         try:
             used = json.loads(self.used_path.read_text(encoding="utf-8"))
             return {agent: int(mark[0]) for agent, mark in used.items()}
         except (OSError, ValueError, TypeError, AttributeError, IndexError):
-            return {}  # missing, or being written by another window: `_use` decides under the lock
+            return {}  # nothing used yet, or a damaged file
 
     def _use(self, agent: str, last_id: int) -> bool:
         """Reserve the messages up to `last_id`; False if another window has already done it."""
@@ -180,7 +192,7 @@ class VSCodeWake:
                 wake["detail"] = str(exc)
             else:
                 if found:
-                    wake["uri"], wake["title"] = found
+                    wake["uri"], wake["title"], wake["shared"] = found
                 else:
                     wake["problem"] = "unknown"
             wakes.append(wake)

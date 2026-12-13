@@ -21,7 +21,7 @@ function setup({ mode = "automatic", focused = false, claim = (wake) => wake, ac
   };
   const ui = {
     activeTab: () => state.active,
-    tabs: () => state.tabs,
+    tabs: () => [...state.tabs],
     open: async (uri) => {
       call("open", uri);
       state.active = state.tabs.find((tab) => tab.label === CHAT.label) ?? options.opens ?? CHAT;
@@ -168,6 +168,25 @@ test("two open chats with the same title: nothing is sent", async () => {
     await state.waker.pending([WAKE]);
     assert.ok(state.names().includes("open") && !state.names().includes("send"));
   }
+});
+
+test("only a chat with the same title was open, and the right one does not open: nothing is sent", async () => {
+  const other = { ...CHAT };
+  const state = setup({ tabs: [other], opens: other });
+  await state.waker.pending([{ ...WAKE, shared: true }]);
+  assert.deepEqual(state.names(), ["claim", "open"]);
+  assert.deepEqual(state.tabs, [other]);
+});
+
+test("a chat that the user shows while the right one fails to open is not closed", async () => {
+  const chosen = { label: "Chosen by the user", chat: true };
+  const state = setup({
+    tabs: [USER_TAB, chosen],
+    opens: { label: "Chat", chat: true },
+    onWait: (window) => (window.active = chosen),
+  });
+  await state.waker.pending([WAKE]);
+  assert.ok(state.tabs.includes(chosen) && !state.names().includes("send"));
 });
 
 test("what changes just before the sending stops it", async () => {

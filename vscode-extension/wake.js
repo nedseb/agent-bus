@@ -92,20 +92,24 @@ class Waker {
   }
 
   /** Send the text to the conversation, only if its tab is in front. Returns why nothing was sent, if so. */
-  async deliver({ agent, uri, title }, accepted) {
+  async deliver({ agent, uri, title, shared }, accepted) {
     const named = (tab) => Boolean(tab?.chat) && plain(tab.label) === plain(title);
     // Two chats can have the same title: the tab is the right one only if no other has it
     const inFront = () => named(this.ui.activeTab()) && this.ui.tabs().filter(named).length === 1;
     const back = () => !accepted && this.focused();
-    const before = this.ui.tabs().length;
+    const already = this.ui.tabs();
+    const before = already.length;
+    // An open tab with this title can then be that of another chat, and nothing tells which one
+    const doubtful = shared && already.some(named);
     await this.ui.open(uri);
     for (let waited = 0; !inFront() && waited < LOAD_MS; waited += 250) await this.wait(250);
     await this.wait(SETTLE_MS);
 
     const opened = this.ui.tabs().length > before;
-    if (!inFront()) {
-      // A tab in error; never a tab that the user has chosen meanwhile
-      if (opened && this.ui.activeTab()?.chat) await this.ui.closeActiveTab();
+    if (doubtful || !inFront()) {
+      // A tab in error, or the conversation; never a tab that was there before
+      const tab = this.ui.activeTab();
+      if (opened && tab?.chat && !already.some((other) => other.label === tab.label)) await this.ui.closeActiveTab();
       return "the conversation did not come to the front, or another tab has the same title";
     }
     const waiting = await this.helper.check(agent);

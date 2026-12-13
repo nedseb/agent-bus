@@ -81,7 +81,8 @@ for sure, so automatic mode acts alone only when the window does not have it.
 
 The text is sent from the tab, because its title can be checked there, which is not possible in the panel. The title
 must be the one that VS Code stores for this conversation, and no other tab may have it, since two chats can have the
-same title; otherwise nothing is sent. The tab takes the focus again just before the sending, because VS Code sends the
+same title. When VS Code stores another conversation with this title and a tab already has it, nothing tells which one
+it is, and nothing is sent either. The tab takes the focus again just before the sending, because VS Code sends the
 text to the last chat that had it. The mode and the focus of the window are read again at the same time. The tab opens without replacing
 the preview tab of the user. It is then moved to the chat panel, or closed if the panel already shows the conversation.
 A tab that was already open stays.
