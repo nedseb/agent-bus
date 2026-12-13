@@ -8,6 +8,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 from agent_bus.config import folder_name
@@ -356,6 +357,112 @@ class TopicDeliveryTest(TopicTestCase):
         self.assertEqual([m["read"] for m in self.db.list_messages("b")], [False, False])
         self.bodies("b")
         self.assertEqual([m["read"] for m in self.db.list_messages("b")], [True, True])
+
+
+class RequestStatusTest(TopicTestCase):
+    """#wiki has a, b, c and d; e follows #cours; #empty has no member."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        for agent_id in ("a", "b", "c", "d", "e"):
+            self.session(agent_id, f"s-{agent_id}", repo="")
+            self.db.join_topic(agent_id, "cours" if agent_id == "e" else "wiki", create=True)
+        self.db.join_topic("e", "empty", create=True)
+        self.db.leave_topic("e", "empty")
+
+    def send(self, from_agent: str, to_agent: str, **options: Any) -> int:
+        return int(self.db.send_message(from_agent, to_agent, "text", **options)["id"])
+
+    def status(self, message_id: int) -> dict[str, Any]:
+        return next(m["status"] for m in self.db.list_messages(limit=200) if m["id"] == message_id)
+
+    def state(self, message_id: int) -> str:
+        return str(self.status(message_id)["state"])
+
+    def test_direct_request_lifecycle(self) -> None:
+        q = self.send("a", "b", expects_reply="one")
+        self.assertEqual(self.state(q), "unread")
+        self.db.claim_messages("b", [q])
+        self.assertEqual(self.state(q), "unread")
+        self.db.mark_read("b", [q])
+        self.assertEqual(self.state(q), "waiting")
+        self.send("b", "a", reply_to=q, awaiting_user=True)
+        self.assertEqual(self.state(q), "needs_user")
+        self.send("b", "a", reply_to=q)
+        status = self.status(q)
+        self.assertEqual(status.pop("recipients"), [{"agent_id": "b", "read": True, "reply": "answered"}])
+        self.assertEqual(status, {"state": "answered", "read": 1, "total": 1, "answered": 1})
+
+    def test_everyone_must_answer(self) -> None:
+        q = self.send("a", "#wiki", expects_reply="everyone")
+        self.send("b", "a", reply_to=q)
+        self.send("c", "a", reply_to=q)
+        status = self.status(q)
+        self.assertEqual((status["state"], status["answered"], status["total"]), ("waiting", 2, 3))
+        self.send("d", "a", reply_to=q, awaiting_user=True)
+        self.assertEqual(self.state(q), "needs_user")
+        self.send("d", "a", reply_to=q)
+        self.assertEqual(self.state(q), "answered")
+
+    def test_one_answer_is_enough(self) -> None:
+        q = self.send("a", "#wiki", expects_reply="one")
+        self.send("c", "a", reply_to=q, awaiting_user=True)
+        self.assertEqual(self.state(q), "needs_user")
+        self.send("b", "a", reply_to=q)
+        self.assertEqual(self.state(q), "answered")
+
+    def test_everyone_with_no_recipient_is_not_answered(self) -> None:
+        for expects in ("one", "everyone"):
+            status = self.status(self.send("a", "#empty", expects_reply=expects))
+            self.assertEqual((status["state"], status["total"]), ("unread", 0))
+
+    def test_everyone_to_one_session_is_a_plain_request(self) -> None:
+        self.assertEqual(self.db.send_message("a", "b", "x", expects_reply="everyone")["expects_reply"], "one")
+
+    def test_outsider_and_unknown_reply_do_not_change_state(self) -> None:
+        q = self.send("a", "#wiki", expects_reply="one")
+        self.send("e", "a", reply_to=q)
+        self.send("a", "#wiki", reply_to=q)  # the sender adds a detail
+        self.send("b", "a", reply_to=9999)
+        self.assertEqual(self.state(q), "unread")
+
+    def test_reply_after_a_rename_counts(self) -> None:
+        direct, group = self.send("a", "b", expects_reply="one"), self.send("a", "#wiki", expects_reply="one")
+        self.db.register_agent("b-docs", previous_id="b")
+        for q in (direct, group):
+            self.send("b-docs", "a", reply_to=q)
+            self.assertEqual(self.state(q), "answered")
+
+    def test_close_request(self) -> None:
+        q = self.send("a", "b", expects_reply="one")
+        self.assertTrue(self.db.close_request(q))
+        self.assertEqual(self.state(q), "closed")
+        self.assertFalse(self.db.close_request(9999))
+        self.assertFalse(self.db.close_request(self.send("a", "b")))
+
+    def test_information_is_read_or_unread(self) -> None:
+        direct, group = self.send("a", "b"), self.send("a", "#wiki")
+        self.assertEqual([self.state(direct), self.state(group)], ["unread", "unread"])
+        self.bodies("b")
+        self.assertEqual([self.state(direct), self.state(group)], ["read", "unread"])
+        self.assertEqual(self.status(group)["read"], 1)
+        self.bodies("c")
+        self.bodies("d")
+        self.assertEqual(self.state(group), "read")
+
+    def test_broadcast_counts_the_active_sessions(self) -> None:
+        q = self.send("a", "all")
+        self.bodies("e")
+        self.assertEqual((self.status(q)["read"], self.status(q)["total"]), (1, 4))
+        self.execute("DELETE FROM message_recipients")  # as in a message sent by an older version
+        self.assertEqual((self.state(q), self.status(q)["total"]), ("read", 0))
+
+    def test_invalid_values_are_refused(self) -> None:
+        with self.assertRaisesRegex(ValueError, "awaiting_user needs reply_to."):
+            self.send("a", "b", awaiting_user=True)
+        with self.assertRaises(ValueError):
+            self.send("a", "b", expects_reply="maybe")
+        self.assertEqual(self.db.list_messages(), [])
 
 
 if __name__ == "__main__":

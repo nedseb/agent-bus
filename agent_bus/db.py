@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from . import topics
+from .requests import EXPECTS, message_status
 
 ONLINE_TTL_SECONDS = 900  # 15 minutes
 WATCHING_TTL_SECONDS = 15  # watcher polls every ~2s
@@ -90,7 +91,10 @@ class AgentBusDB:
                     reply_to INTEGER,
                     wake INTEGER NOT NULL DEFAULT 0,
                     created_at REAL NOT NULL,
-                    topic TEXT NOT NULL DEFAULT ''
+                    topic TEXT NOT NULL DEFAULT '',
+                    expects_reply TEXT NOT NULL DEFAULT '',  -- '' | one | everyone
+                    awaiting_user INTEGER NOT NULL DEFAULT 0,
+                    closed_at REAL
                 );
 
                 CREATE INDEX IF NOT EXISTS idx_messages_to_created
@@ -151,8 +155,14 @@ class AgentBusDB:
                 conn.execute("ALTER TABLE message_reads ADD COLUMN state TEXT NOT NULL DEFAULT 'read'")
             if "expires_at" not in read_cols:
                 conn.execute("ALTER TABLE message_reads ADD COLUMN expires_at REAL")
-            if "topic" not in msg_cols:
-                conn.execute("ALTER TABLE messages ADD COLUMN topic TEXT NOT NULL DEFAULT ''")
+            for column, definition in (
+                ("topic", "TEXT NOT NULL DEFAULT ''"),
+                ("expects_reply", "TEXT NOT NULL DEFAULT ''"),
+                ("awaiting_user", "INTEGER NOT NULL DEFAULT 0"),
+                ("closed_at", "REAL"),
+            ):
+                if column not in msg_cols:
+                    conn.execute(f"ALTER TABLE messages ADD COLUMN {column} {definition}")
             agent_cols = {row["name"] for row in conn.execute("PRAGMA table_info(agents)").fetchall()}
             if "session_key" not in agent_cols:
                 conn.execute("ALTER TABLE agents ADD COLUMN session_key TEXT NOT NULL DEFAULT ''")
@@ -162,6 +172,7 @@ class AgentBusDB:
                     (_session_id(row["metadata"]) or row["agent_id"], row["agent_id"]),
                 )
             conn.execute("CREATE INDEX IF NOT EXISTS idx_agents_session_key ON agents(session_key)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_messages_reply_to ON messages(reply_to)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_messages_topic ON messages(topic, created_at)")
 
     def register_agent(
@@ -392,12 +403,25 @@ class AgentBusDB:
         reply_to: int | None = None,
         wake: bool = False,
         topic: str = "",
+        expects_reply: str = "",
+        awaiting_user: bool = False,
     ) -> dict[str, Any]:
+        """Store a message for an agent, for a topic (`#name`) or for everyone (`all`).
+
+        `expects_reply` makes it a request: 'one' (one reply is enough) or 'everyone'. `awaiting_user`
+        marks a reply that does not answer yet, because its author waits for the user's approval.
+        """
         now = time.time()
         target = _normalize_target(to_agent)
         is_group = target == "all" or target.startswith("#")
         if wake and is_group:
             raise ValueError("wake=true is not allowed for topics and broadcasts ('all'); specify a target agent_id.")
+        if expects_reply not in EXPECTS:
+            raise ValueError("expects_reply must be 'one' or 'everyone' (or empty).")
+        if expects_reply and not is_group:
+            expects_reply = "one"
+        if awaiting_user and reply_to is None:
+            raise ValueError("awaiting_user needs reply_to.")
         wake_flag = 1 if wake else 0
         with self._lock, self._connect() as conn:
             if is_group and target != "all":
@@ -406,16 +430,37 @@ class AgentBusDB:
             filed_under = topics.message_topic(conn, topic, reply_to, sender_key, target)
             cur = conn.execute(
                 """
-                INSERT INTO messages (from_agent, to_agent, subject, body, reply_to, wake, created_at, topic)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO messages (
+                    from_agent, to_agent, subject, body, reply_to, wake, created_at,
+                    topic, expects_reply, awaiting_user
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (from_agent, target, subject, body, reply_to, wake_flag, now, filed_under),
+                (
+                    from_agent,
+                    target,
+                    subject,
+                    body,
+                    reply_to,
+                    wake_flag,
+                    now,
+                    filed_under,
+                    expects_reply,
+                    int(awaiting_user),
+                ),
             )
             msg_id = cur.lastrowid or 0
             if is_group:
                 topics.snapshot_recipients(conn, msg_id, target, sender_key, now)
             row = conn.execute("SELECT * FROM messages WHERE id = ?", (msg_id,)).fetchone()
         return self._row_to_message(row)
+
+    def close_request(self, message_id: int) -> bool:
+        """Stop waiting for replies to a request. Return False if there is no such request."""
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE messages SET closed_at = ? WHERE id = ? AND expects_reply != ''", (time.time(), message_id)
+            )
+            return cur.rowcount > 0
 
     def fetch_wake_pending(
         self,
@@ -740,12 +785,10 @@ class AgentBusDB:
                 """,
                 params,
             ).fetchall()
-        result = []
-        for r in reversed(rows):
-            item = self._row_to_message(r)
-            item["read"] = bool(r["is_read"])
-            result.append(item)
-        return result
+            return [
+                {**self._row_to_message(r), "read": bool(r["is_read"]), "status": message_status(conn, r)}
+                for r in reversed(rows)
+            ]
 
     @staticmethod
     def _row_to_agent(row: sqlite3.Row, now: float) -> dict[str, Any]:
@@ -781,4 +824,6 @@ class AgentBusDB:
             "wake": bool(row["wake"]),
             "created_at": row["created_at"],
             "topic": row["topic"],
+            "expects_reply": row["expects_reply"],
+            "awaiting_user": bool(row["awaiting_user"]),
         }
