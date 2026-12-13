@@ -55,6 +55,7 @@ def load_config(config_path: str | Path | None = None) -> dict[str, Any]:
         "timeout": timeout,
         "agent_id": agent_id,
         "wake_rules": cfg.get("wake_rules") or {},
+        "share_titles": cfg.get("share_titles", True) is not False,
         "config_dir": str(path.parent),
     }
 

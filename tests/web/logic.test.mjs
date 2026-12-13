@@ -16,7 +16,16 @@ import {
 } from "../../agent_bus/web/logic.js";
 import { TEXTS, translator } from "../../agent_bus/web/texts.js";
 
-const agent = (client, session, task = "", machine = "pc") => ({ client, session, task, machine, folder: "x" });
+const agent = (client, session, task = "", fields = {}) => ({
+  client,
+  session,
+  task,
+  title: "",
+  machine: "pc",
+  folder: "x",
+  since: 7,
+  ...fields,
+});
 const message = (id, fields = {}) => ({
   id,
   from: "claude@pc:a",
@@ -51,39 +60,64 @@ test("addresses become links, and nothing else does", () => {
   }
 });
 
-test("a session is named by its client and task, or its short identifier", () => {
-  const names = sessionNames({
-    "codex@pc:01a2": agent("codex", "s1", "review"),
-    "claude@pc:7ef6": agent("claude", "s2"),
-    "copilot-cli@pc:9": agent("copilot-cli", "s3"),
-    "copilot-vscode@pc:a": agent("copilot-vscode", "s5"),
-    "opencode@pc:b": agent("opencode", "s6"),
-    "claude@pc": agent("claude", "claude@pc"),
-    "new-client@pc:1": agent("new-client", "s4", "x"),
+const at = (seconds) => `at ${seconds}`;
+
+test("a session is named by its task, or its title, or its folder and first time", () => {
+  const names = sessionNames(
+    {
+      "codex@pc:1": agent("codex", "s1", "review", { title: "Review of the installer" }),
+      "codex@pc:2": agent("codex", "s2", "", { title: "Review of the installer" }),
+      "claude@pc:3": agent("claude", "s3"),
+      "copilot-cli@pc:4": agent("copilot-cli", "s4"),
+      "copilot-vscode@pc:5": agent("copilot-vscode", "s5", "docs"),
+      "opencode@pc:6": agent("opencode", "s6", "", { folder: "" }),
+      "new-client@pc:7": agent("new-client", "s7", "docs"),
+    },
+    at,
+  );
+  assert.deepEqual(Object.fromEntries(names), {
+    "codex@pc:1": "Codex · review",
+    "codex@pc:2": "Codex · Review of the installer · x",
+    "claude@pc:3": "Claude · x · at 7",
+    "copilot-cli@pc:4": "Copilot · x · at 7",
+    "copilot-vscode@pc:5": "Copilot (VS Code) · docs",
+    "opencode@pc:6": "OpenCode · pc · at 7",
+    "new-client@pc:7": "new-client · docs",
   });
-  assert.equal(names.get("codex@pc:01a2"), "Codex · review");
-  assert.equal(names.get("claude@pc:7ef6"), "Claude · 7ef6");
-  assert.equal(names.get("copilot-cli@pc:9"), "Copilot · 9");
-  assert.equal(names.get("copilot-vscode@pc:a"), "Copilot (VS Code) · a");
-  assert.equal(names.get("opencode@pc:b"), "OpenCode · b");
-  assert.equal(names.get("claude@pc"), "Claude · pc");
-  assert.equal(names.get("new-client@pc:1"), "new-client · x");
+});
+
+test("a long title is cut in the name", () => {
+  const name = (title) => sessionNames({ a: agent("codex", "s1", "", { title }) }, at).get("a");
+  assert.equal(name("a".repeat(40)), `Codex · ${"a".repeat(40)} · x`);
+  assert.equal(name("Fix the login page on small screens and check it"), "Codex · Fix the login page on small screens and… · x");
+  assert.equal(name("a".repeat(41)), `Codex · ${"a".repeat(39)}… · x`);
+  assert.equal(name("😀".repeat(41)), `Codex · ${"😀".repeat(39)}… · x`);
 });
 
 test("two sessions never share a name, but two names of a session can", () => {
-  const names = sessionNames({
-    "codex@pc:01": agent("codex", "s1", "review"),
-    "codex@pc:02": agent("codex", "s2", "review"),
-    "claude@pc:03": agent("claude", "s3", "docs"),
-    "claude@pc:docs": agent("claude", "s3", "docs"),
-    "claude@pc1:04": agent("claude", "s4", "", "pc1"),
-    "claude@pc2:04": agent("claude", "s5", "", "pc2"),
+  const names = sessionNames(
+    {
+      "codex@pc:01": agent("codex", "s1", "review", { since: 1 }),
+      "codex@pc:02": agent("codex", "s2", "review", { since: 2 }),
+      "codex@pc:03": agent("codex", "s3", "", { title: "Same", since: 3 }),
+      "codex@pc:04": agent("codex", "s4", "", { title: "Same", since: 4 }),
+      "claude@pc:05": agent("claude", "s5", "docs"),
+      "claude@pc:docs": agent("claude", "s5", "docs"),
+      "claude@pc1:06": agent("claude", "s6", "", { machine: "pc1" }),
+      "claude@pc2:06": agent("claude", "s7", "", { machine: "pc2" }),
+    },
+    at,
+  );
+  assert.deepEqual(Object.fromEntries(names), {
+    "codex@pc:01": "Codex · review (at 1)",
+    "codex@pc:02": "Codex · review (at 2)",
+    "codex@pc:03": "Codex · Same · x (at 3)",
+    "codex@pc:04": "Codex · Same · x (at 4)",
+    "claude@pc:05": "Claude · docs",
+    "claude@pc:docs": "Claude · docs",
+    "claude@pc1:06": "claude@pc1:06",
+    "claude@pc2:06": "claude@pc2:06",
   });
-  assert.equal(names.get("codex@pc:01"), "Codex · review (01)");
-  assert.equal(names.get("codex@pc:02"), "Codex · review (02)");
-  assert.equal(names.get("claude@pc:03"), "Claude · docs");
-  assert.equal(names.get("claude@pc:docs"), "Claude · docs");
-  assert.notEqual(names.get("claude@pc1:04"), names.get("claude@pc2:04"));
 });
 
 test("replies go under their question, whatever their depth", () => {

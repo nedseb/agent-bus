@@ -214,10 +214,12 @@ class AgentBusClient:
         watching: bool = False,
         include_missed: bool = False,
         consume_meta: bool | None = None,
+        title: str | None = None,
     ) -> dict[str, Any]:
         """Return the whole response: `messages`, `wake_notes`, and `missed` after a long absence.
 
         The server reports `missed` only once: set `include_missed` only if you show it.
+        An empty `title` makes the server forget the title of the conversation.
         """
         params: dict[str, Any] = {
             "agent_id": agent_id,
@@ -236,6 +238,9 @@ class AgentBusClient:
         }
         if consume_meta is not None:
             params["consume_meta"] = "1" if consume_meta else "0"
+        if title is not None:
+            params["title"] = title
+            params["forget_title"] = "" if title else "1"
         return self._request("GET", "/api/inbox", params=params)
 
     def fetch_inbox_with_notes(

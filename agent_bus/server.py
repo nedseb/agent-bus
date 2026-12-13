@@ -170,6 +170,8 @@ class AgentBusHandler(BaseHTTPRequestHandler):
                 meta_update["session_id"] = session_id
             if cwd:
                 meta_update["cwd"] = cwd
+            if "title" in qs or "forget_title" in qs:
+                meta_update["title"] = qs.get("title", [""])[0]
             if qs.get("watching", ["0"])[0] in ("1", "true", "yes"):
                 meta_update["watching_at"] = time.time()
             touch = qs.get("touch", ["1"])[0] not in ("0", "false", "no")

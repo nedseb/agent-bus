@@ -408,9 +408,18 @@ class FeedTest(WebTestCase):
         )
         self.assertEqual(sessions["antigravity@h:c"]["topics"], [])
         self.assertEqual(sessions["codex@h:b"]["topics"], ["wiki"])
+        first = self.execute("SELECT registered_at FROM agents WHERE agent_id = 'claude@h:a'")[0][0]
         self.assertEqual(
             state["agents"]["claude@h:a"],
-            {"session": "sa", "client": "claude", "machine": "h", "folder": "steamicc", "task": "docs"},
+            {
+                "session": "sa",
+                "client": "claude",
+                "machine": "h",
+                "folder": "steamicc",
+                "task": "docs",
+                "title": "",
+                "since": first,
+            },
         )
         self.assertIn("claude@h:old", state["agents"])  # old messages still need its name
 
@@ -418,6 +427,8 @@ class FeedTest(WebTestCase):
         self.db.register_agent("claude@h:new", "claude", "h", previous_id="claude@h:a")
         state = self.state(self.cookie)
         self.assertEqual(sorted(s["id"] for s in state["sessions"]), ["claude@h:new", "codex@h:b"])
+        agents = state["agents"]
+        self.assertEqual(agents["claude@h:new"]["since"], agents["claude@h:a"]["since"])
         self.assertEqual(state["agents"]["claude@h:a"]["session"], state["agents"]["claude@h:new"]["session"])
 
     def test_nothing_is_sent_again_when_nothing_changed(self) -> None:

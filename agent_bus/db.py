@@ -13,6 +13,7 @@ from typing import Any
 
 from . import topics
 from .requests import EXPECTS, message_status, record_author
+from .titles import clean_title
 from .topics import is_watching, load_metadata
 
 ONLINE_TTL_SECONDS = 900  # 15 minutes
@@ -316,8 +317,15 @@ class AgentBusDB:
         metadata_update: dict[str, Any] | None = None,
         status: str = "",
     ) -> None:
-        """Update last_seen (and optionally status/metadata) or auto-register on first contact."""
+        """Update last_seen (and optionally status/metadata) or auto-register on first contact.
+
+        An empty `title` in the metadata makes the bus forget the title of the session.
+        """
         now = time.time()
+        forget_title = False
+        if metadata_update and "title" in metadata_update:
+            metadata_update = {**metadata_update, "title": clean_title(metadata_update["title"])}
+            forget_title = not metadata_update["title"]
         with self._lock, self._connect() as conn:
             topics.note_absence(conn, agent_id, now)
             row = conn.execute("SELECT * FROM agents WHERE agent_id = ?", (agent_id,)).fetchone()
@@ -345,6 +353,8 @@ class AgentBusDB:
                 meta_json = row["metadata"] or "{}"
                 if metadata_update:
                     merged = load_metadata(meta_json)
+                    if metadata_update.get("session_id") not in (None, "", merged.get("session_id")):
+                        merged.pop("title", None)  # it was the title of another session
                     merged.update({k: v for k, v in metadata_update.items() if v not in (None, "")})
                     meta_json = json.dumps(merged, ensure_ascii=False)
                 conn.execute(
@@ -373,6 +383,15 @@ class AgentBusDB:
                     ),
                 )
             self._sync_session(conn, agent_id, row, repo, now)
+            if forget_title:
+                conn.execute(
+                    """
+                    UPDATE agents SET metadata = json_remove(metadata, '$.title')
+                    WHERE session_key = (SELECT session_key FROM agents WHERE agent_id = ?)
+                      AND metadata LIKE '%"title"%' AND json_valid(metadata)
+                    """,
+                    (agent_id,),
+                )
 
     def list_agents(self, online_only: bool = False) -> list[dict[str, Any]]:
         now = time.time()
@@ -868,7 +887,8 @@ class AgentBusDB:
             "repo": row["repo"],
             "task": row["task"],
             "status": row["status"],
-            "metadata": meta,
+            # Titles are for the page of the user, not for the other agents
+            "metadata": {name: value for name, value in meta.items() if name != "title"},
             "registered_at": row["registered_at"],
             "last_seen": row["last_seen"],
             "online": age <= ONLINE_TTL_SECONDS,
