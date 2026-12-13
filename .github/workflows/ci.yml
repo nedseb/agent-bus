@@ -19,7 +19,7 @@ jobs:
         with:
           python-version: "3.14"
       - run: python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
-      - run: make lint
+      - run: make --keep-going lint
 
   test:
     runs-on: ubuntu-latest

@@ -27,27 +27,32 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      - run: npm ci --ignore-scripts
+      - id: setup
+        run: npm ci --ignore-scripts
+
+      # Each check runs even if a previous one failed, to report every problem at once.
 
       - name: Check the branch name
-        if: env.DEPENDABOT != 'true'
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && env.DEPENDABOT != 'true' }}
         env:
           BRANCH: ${{ github.head_ref }}
         run: scripts/check-branch-name.sh "$BRANCH"
 
       - name: Check the commit messages
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: npx --no-install commitlint --from "$BASE" --to "$HEAD" --verbose
 
       - name: Check the pull request title (it becomes the squash commit)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
         run: printf '%s\n' "$PR_TITLE" | npx --no-install commitlint --verbose
 
       - name: Check that the pull request closes an issue
-        if: env.DEPENDABOT != 'true'
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && env.DEPENDABOT != 'true' }}
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
         run: |

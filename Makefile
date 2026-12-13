@@ -2,7 +2,7 @@
 PYTHON ?= python3
 VENV := .venv/bin
 
-.PHONY: help setup lint format test ci
+.PHONY: help setup lint lint-code lint-format lint-types lint-shell format test ci
 
 help: ## Show the available targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/' | expand -t 12
@@ -12,10 +12,18 @@ setup: ## Install the development tools and the git hooks
 	$(VENV)/pip install --quiet -r requirements-dev.txt
 	npm ci
 
-lint: ## Check formatting, lint, types and shell scripts
+lint: lint-code lint-format lint-types lint-shell ## Run all the static checks (add -k to see every failure)
+
+lint-code:
 	$(VENV)/ruff check .
+
+lint-format:
 	$(VENV)/ruff format --check .
+
+lint-types:
 	$(VENV)/mypy
+
+lint-shell:
 	shellcheck scripts/*.sh .husky/commit-msg .husky/pre-commit
 
 format: ## Fix lint findings and format the code
