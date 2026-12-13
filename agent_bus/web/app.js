@@ -330,7 +330,7 @@ function approvalBox(id, body, gone = false) {
     event.target.disabled = true;
     await attempt(() => call("/web/hide", body));
     event.target.disabled = false;
-    poll();
+    if (data) poll(); // unless the user signed out meanwhile
   };
   return keep(`approval ${JSON.stringify(body)}`, [id, names.get(id), where, gone], () =>
     h(
@@ -720,6 +720,7 @@ function showSignIn(error = "") {
 
 function signedOut(reason) {
   clearTimeout(timer);
+  request?.abort();
   request = null;
   data = null;
   shown = null;

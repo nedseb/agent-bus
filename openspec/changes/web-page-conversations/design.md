@@ -98,7 +98,8 @@ user.
 ### 9. One entry for a session that appears twice
 
 When hooks do not run, the MCP server of a session uses the name of the client, and the session appears twice. The
-page merges both when a single identified session of this client exists on the same machine and in the same folder.
+page merges both when a single identified session of this client exists on the same machine and in the same folder, and
+both were seen at most a day apart.
 Otherwise nothing says which one it is, and the page shows "Codex, unidentified session".
 
 ## Risks / Trade-offs

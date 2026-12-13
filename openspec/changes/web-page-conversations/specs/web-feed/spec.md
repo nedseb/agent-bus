@@ -81,7 +81,7 @@ and last message. Only an awaited approval is selected by the page itself.
 
 ### Requirement: A session appears once
 The page SHALL show under one entry an identified session and the unidentified name of its client, when it is the only
-identified session of this client on this machine and in this folder.
+identified session of this client on this machine and in this folder, and both were seen at most a day apart.
 
 #### Scenario: Hooks started late
 - **WHEN** `codex@host` and `codex@host:1234abcd` are known in one folder, without any other Codex session

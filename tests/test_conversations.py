@@ -79,6 +79,7 @@ class ConversationsTest(ConversationTestCase):
         self.assertEqual(self.one()["last_subject"], "")
         self.send("codex@h:b", "claude@h:a", reply_to=question, subject="The installer")
         self.assertEqual((self.one()["title"], self.one()["last_subject"]), ("First line", "The installer"))
+        self.send("codex@h:b", "claude@h:a", reply_to=question, subject="  ")
         self.send("codex@h:b", "claude@h:a", reply_to=question)  # says nothing about its subject
         self.assertEqual(self.one()["last_subject"], "The installer")
 
@@ -180,6 +181,11 @@ class GroupsTest(ConversationTestCase):
         self.age(25 * HOUR, old, reply)
         self.send("claude@h:a", "codex@h:b", reply_to=reply)
         self.assertEqual(self.one()["group"], "recent")
+        for _ in range(3):
+            self.send("claude@h:a", "codex@h:b")
+        state = self.show(limit=2)  # nobody answered it: it is sent whatever its place
+        self.assertEqual(([c["id"] for c in state["conversations"]][-1], state["more"]), (old, True))
+        self.assertEqual(len(state["conversations"]), 3)
 
     def test_only_the_last_finished_conversations_are_sent(self) -> None:
         request = self.ask()
@@ -372,6 +378,11 @@ class SessionsTest(ConversationTestCase):
         self.assertEqual(self.ids("session:sb"), [received])
         self.send("codex@h", "claude@h:a", subject="Without hooks")
         self.assertEqual(self.sessions()["codex@h:b"]["last"]["title"], "Without hooks")
+
+    def test_a_session_of_another_day_is_another_session(self) -> None:
+        self.session("codex@h", "codex@h", repo="wiki")
+        self.execute("UPDATE agents SET last_seen = last_seen - ? WHERE agent_id = 'codex@h:b'", 25 * HOUR)
+        self.assertEqual(sorted(self.sessions()), ["claude@h:a", "codex@h", "codex@h:b"])
 
     def test_two_candidates_leave_the_session_unidentified(self) -> None:
         self.session("codex@h", "codex@h", repo="wiki")

@@ -107,6 +107,8 @@ test("a message made to nest endlessly is still shown", () => {
   format("**a `b ".repeat(20000));
   format("```a\n".repeat(30000));
   format("https://a.b/" + ")".repeat(50000));
+  format(`https://a/${")".repeat(1990)} `.repeat(200));
+  format(`https://a/${")!".repeat(990)} `.repeat(200));
   format(Array.from({ length: 5000 }, (_, i) => " ".repeat(i % 50) + "- x\n").join("\n"));
   assert.ok(performance.now() - start < 2000);
 });

@@ -8,11 +8,7 @@ export function linkify(text) {
   const parts = [];
   let from = 0;
   for (const match of text.matchAll(/https?:\/\/[^\s<>"`]{1,2000}/g)) {
-    let url = match[0].replace(/[.,;:!?'*]+$/, "");
-    // A closing bracket belongs to the sentence unless the address opened it
-    while (/[)\]]$/.test(url) && count(url, url.at(-1)) > count(url, url.at(-1) === ")" ? "(" : "[")) {
-      url = url.slice(0, -1).replace(/[.,;:!?'*]+$/, "");
-    }
+    const url = withoutEnd(match[0]);
     if (!URL.canParse(url)) continue;
     if (match.index > from) parts.push(text.slice(from, match.index));
     const github = url.match(/^https:\/\/github\.com\/[\w.-]+\/([\w.-]+)\/(?:issues|pull)\/(\d+)(?:#.*)?$/);
@@ -23,7 +19,18 @@ export function linkify(text) {
   return parts;
 }
 
-const count = (text, character) => text.split(character).length - 1;
+/** Remove from an address the marks and the closing brackets that belong to the sentence, not opened inside it. */
+function withoutEnd(address) {
+  const count = (character) => address.split(character).length - 1;
+  const extra = { ")": count(")") - count("("), "]": count("]") - count("[") };
+  let end = address.length;
+  for (; end > 0; end -= 1) {
+    const last = address[end - 1];
+    if (extra[last] > 0) extra[last] -= 1;
+    else if (!".,;:!?'*".includes(last)) break;
+  }
+  return address.slice(0, end);
+}
 
 const CODE = /`([^`\n]+)`/g;
 const BOLD = /\*\*(?=[^\s*]).{1,2000}?(?<=[^\s*])\*\*/g;

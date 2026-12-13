@@ -165,7 +165,9 @@ def summary(conn: sqlite3.Connection, conversation: Conversation, now: float) ->
     """Return what the list shows of a conversation."""
     first = conversation.messages[0]
     title = message_title(conn, first)
-    last_subject = next((one_line(m["subject"], MAX_TITLE) for m in conversation.messages[::-1] if m["subject"]), "")
+    last_subject = next(
+        (one_line(m["subject"], MAX_TITLE) for m in conversation.messages[::-1] if m["subject"].strip()), ""
+    )
     people: dict[str, None] = {}  # in the order in which they appear
     for message in conversation.messages:
         people[message["from_agent"]] = None

@@ -51,7 +51,9 @@ function restore(before, after) {
   const all = (element, selector) => [...(element.matches(selector) ? [element] : []), ...element.querySelectorAll(selector)];
   const opened = all(before, "details");
   all(after, "details").forEach((details, i) => (details.open = opened[i]?.open ?? false));
-  const focusable = "summary, button, a, [tabindex]";
-  const index = all(before, focusable).indexOf(document.activeElement);
-  if (index >= 0) queueMicrotask(() => all(after, focusable)[index]?.focus({ preventScroll: true }));
+  if (!before.contains(document.activeElement)) return;
+  // Among those of its kind: unfolding a message adds links before its button
+  const kind = document.activeElement.localName;
+  const index = all(before, kind).indexOf(document.activeElement);
+  queueMicrotask(() => all(after, kind)[index]?.focus({ preventScroll: true }));
 }

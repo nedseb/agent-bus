@@ -13,7 +13,7 @@ from typing import Any
 
 from . import conversations, topics, user_waits
 from .conversations import Conversation
-from .requests import message_status
+from .requests import RECENT_SECONDS, message_status
 
 FINISHED = 50  # conversations where nothing is expected, until the user asks for more
 LISTED_SECONDS = 30 * 86400.0  # sessions never sign off: those not seen for longer are not listed
@@ -72,17 +72,21 @@ def _session_state(row: Row, now: float) -> str:
 def _twins(rows: Iterable[Row]) -> dict[str, str]:
     """Return the sessions that also appear under the plain name of their client, because their hooks do not run.
 
-    Only one session of this client may be known in this folder: otherwise nothing says which one it is.
+    Only one session of this client may be known in this folder, and seen at most a day apart: otherwise nothing says
+    which one it is.
     """
     places: dict[tuple[str, str, str], set[str]] = {}
     plain = {}
+    seen: dict[str, float] = {}
     for row in rows:
         place = (row["client_type"], row["hostname"], row["repo"])
+        seen[row["session_key"]] = max(float(row["last_seen"]), seen.get(row["session_key"], 0.0))
         if row["session_key"] != row["agent_id"]:
             places.setdefault(place, set()).add(row["session_key"])
         elif _is_plain(row) and row["repo"]:
             plain[str(row["session_key"])] = place
-    return {key: next(iter(places[place])) for key, place in plain.items() if len(places.get(place, ())) == 1}
+    twins = {key: next(iter(places[place])) for key, place in plain.items() if len(places.get(place, ())) == 1}
+    return {key: twin for key, twin in twins.items() if abs(seen[key] - seen[twin]) < RECENT_SECONDS}
 
 
 def _is_plain(row: Row) -> bool:
@@ -195,7 +199,8 @@ def state(conn: sqlite3.Connection, view: View, opened: int | None, limit: int) 
         groups[conversation.group(now)].append(conversation)
     groups["approval"].sort(key=lambda c: c.approvals()[0]["at"])
     more = len(groups["recent"]) > limit
-    groups["recent"] = groups["recent"][:limit]
+    # An old request without an answer is always sent, even when its conversation went on without it
+    groups["recent"] = [c for i, c in enumerate(groups["recent"]) if i < limit or c.abandoned]
     selected = conversations.in_view(conn, found, "conversation", str(opened), aliases) if opened is not None else []
     last = _last_messages(conn, found, aliases)
     return {
