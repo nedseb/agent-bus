@@ -8,26 +8,42 @@ from typing import Any
 EXPECTS = ("", "one", "everyone")  # nobody has to reply, one reply is enough, every recipient must reply
 
 
-def author_key(conn: sqlite3.Connection, from_agent: str, sender_key: str, reply_to: int | None) -> str:
-    """Return the key of the session that a new message comes from.
+# The reply `r` reaches the session that asked
+_REACHES_ASKER = """(
+    r.to_agent = :asker
+    OR (:asker_key != '' AND r.to_key = :asker_key)
+    OR EXISTS (SELECT 1 FROM message_recipients t WHERE t.message_id = r.id AND t.session_key = :asker_key)
+)"""
 
-    The MCP server of a session whose hooks do not run only knows the plain name of its client. When this name
-    replies to a direct message, from the machine and folder of its recipient, the recipient is the author. This
-    is recorded once, when the reply is sent: folders and names change later.
+
+def record_author(conn: sqlite3.Connection, message_id: int) -> None:
+    """Give a new reply to the session that really wrote it, when it was sent under the plain name of its client.
+
+    The MCP server of a session whose hooks do not run only knows this name. When it replies to a direct message,
+    from the machine and folder of its recipient, the recipient is the author. This is done once, when the reply is
+    sent: folders and names change later. A reply that misses the asker answers nothing, and keeps its sender.
     """
-    if reply_to is None or sender_key != from_agent:
-        return sender_key
-    recipient = conn.execute(
+    request = conn.execute(
         """
-        SELECT m.to_key FROM messages m
-        JOIN agents r ON r.agent_id = m.to_agent
-        JOIN agents s ON s.client_type = r.client_type AND s.hostname = r.hostname AND s.repo = r.repo
-        WHERE m.id = ? AND m.to_key != m.to_agent AND s.repo != ''
-          AND s.agent_id = ? AND s.agent_id = s.client_type || '@' || s.hostname
+        SELECT m.from_agent, m.from_key, m.to_key FROM messages r
+        JOIN messages m ON m.id = r.reply_to
+        JOIN agents a ON a.agent_id = m.to_agent AND a.session_key = m.to_key
+        JOIN agents s ON s.client_type = a.client_type AND s.hostname = a.hostname AND s.repo = a.repo
+        WHERE r.id = ? AND r.from_key = r.from_agent AND m.to_key != m.to_agent AND s.repo != ''
+          AND s.agent_id = r.from_agent AND s.agent_id = s.client_type || '@' || s.hostname
         """,
-        (reply_to, from_agent),
+        (message_id,),
     ).fetchone()
-    return str(recipient["to_key"]) if recipient else sender_key
+    if request is not None:
+        conn.execute(
+            f"UPDATE messages AS r SET from_key = :author WHERE r.id = :id AND {_REACHES_ASKER}",
+            {
+                "id": message_id,
+                "author": request["to_key"],
+                "asker": request["from_agent"],
+                "asker_key": request["from_key"],
+            },
+        )
 
 
 def _recipient_status(
@@ -43,15 +59,11 @@ def _recipient_status(
     }
     # Keys identify sessions, whatever their names. A direct message is for whoever holds the name.
     last_reply = conn.execute(
-        """
+        f"""
         SELECT r.id, r.awaiting_user FROM messages r
         WHERE r.reply_to = :message AND r.id > :message
           AND (r.from_key = :key OR (:direct AND r.from_agent = :agent))
-          AND (  -- the reply must reach the session that asked
-              r.to_agent = :asker
-              OR (:asker_key != '' AND r.to_key = :asker_key)
-              OR EXISTS (SELECT 1 FROM message_recipients t WHERE t.message_id = r.id AND t.session_key = :asker_key)
-          )
+          AND {_REACHES_ASKER}
         ORDER BY r.id DESC LIMIT 1
         """,
         params,

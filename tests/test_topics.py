@@ -513,6 +513,26 @@ class RequestStatusTest(TopicTestCase):
         self.session("codex@h:b", "s-codex-2")
         self.assertEqual(self.state(q), "answered")
 
+    def test_client_name_does_not_answer_for_a_session_that_lost_its_name(self) -> None:
+        self.session("codex@h:b", "s-codex")
+        self.session("codex@h", repo="r510")
+        q = self.send("a", "codex@h:b", expects_reply="one")
+        self.execute("UPDATE agents SET session_key = 's-new', repo = 'r510' WHERE agent_id = 'codex@h:b'")
+        self.send("codex@h", "a", reply_to=q)
+        self.assertEqual(self.state(q), "unread")
+
+    def test_reply_that_misses_the_asker_stays_out_of_the_history_of_the_recipient(self) -> None:
+        self.session("codex@h:b", "s-codex")
+        self.session("codex@h")
+        q = self.send("a", "codex@h:b", expects_reply="one")
+        for target in ("c", "#cours"):  # "a" does not follow this topic
+            with self.subTest(target=target):
+                note = self.send("codex@h", target, reply_to=q)
+                self.assertEqual(self.state(q), "unread")
+                self.assertNotIn(note, [m["id"] for m in self.db.list_messages("codex@h:b", limit=200)])
+        self.send("codex@h", "#wiki", reply_to=q)  # "a" follows this one
+        self.assertEqual(self.state(q), "answered")
+
     def test_client_name_does_not_answer_for_an_unidentified_session(self) -> None:
         self.db.touch_agent("reviewer", "codex", "h", "steamicc")
         self.session("codex@h")
