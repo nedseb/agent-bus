@@ -1059,7 +1059,7 @@ class TestAgentBus(unittest.TestCase):
         from unittest import mock
 
         from agent_bus import config as bus_config
-        from agent_bus.topics import WAKEABLE_CLIENTS
+        from agent_bus.session_state import WAKEABLE_CLIENTS
 
         self.assertNotIn("copilot-vscode", WAKEABLE_CLIENTS)
 
@@ -1227,7 +1227,7 @@ class TestAgentBus(unittest.TestCase):
         self.assertIn("Keep unread for VS Code", res["additionalContext"])
 
     def test_opencode_hooks_delivery_stop_and_not_wakeable(self) -> None:
-        from agent_bus.topics import WAKEABLE_CLIENTS
+        from agent_bus.session_state import WAKEABLE_CLIENTS
 
         self.assertNotIn("opencode", WAKEABLE_CLIENTS)
 

@@ -14,11 +14,11 @@ from typing import Any
 from . import conversations, topics, user_waits
 from .conversations import Conversation
 from .requests import RECENT_SECONDS, message_status
+from .session_state import SessionState
 from .user import USER
 
 FINISHED = 50  # conversations where nothing is expected, until the user asks for more
 LISTED_SECONDS = 30 * 86400.0  # sessions never sign off: those not seen for longer are not listed
-ONLINE_SECONDS = 900.0
 _BASELINE = 0  # row of `user_seen` that says that the first sign-in was handled
 
 Row = sqlite3.Row
@@ -70,14 +70,6 @@ def _messages(conn: sqlite3.Connection, conversation: Conversation) -> list[dict
             }
         )
     return found
-
-
-def _session_state(row: Row, now: float) -> str:
-    if now - float(row["last_seen"]) > ONLINE_SECONDS:
-        return "offline"
-    if row["status"] == "busy":
-        return "working"
-    return "watching" if topics.is_watching(topics.load_metadata(row["metadata"]), now) else "idle"
 
 
 def _twins(rows: Iterable[Row]) -> dict[str, str]:
@@ -137,21 +129,22 @@ def _sessions(conn: sqlite3.Connection, now: float) -> tuple[dict[str, Any], dic
     return dict(sorted(names.items())), sessions, aliases
 
 
-_STATES = ("working", "watching", "idle", "offline")
+_ACTIVITIES = ("working", "watching", "idle", "offline")
 
 
 def _session(conn: sqlite3.Connection, key: str, names: list[Row], last: dict[str, Any] | None, now: float) -> Any:
-    state = min((_session_state(row, now) for row in names), key=_STATES.index)
+    states = [SessionState.of(row, now) for row in names]
+    activity = min((state.activity for state in states), key=_ACTIVITIES.index)
     seen = max(float(row["last_seen"]) for row in names)
     return {
         "id": names[-1]["agent_id"],
-        "state": state,
+        "state": activity,
         "topics": topics.member_topics(conn, key),
         "last": last,
-        "reachable": now - seen <= topics.ACTIVE_SECONDS,  # by a message to a group
-        "wake": topics.wake_kind(names[-1], now),
+        "reachable": any(state.reachable for state in states),  # by a message to a group
+        "wake": states[-1].wake,
         # A session at work, or its watcher, calls all the time: this would change without anything to show
-        "last_seen": seen // 60 * 60 if state in ("idle", "offline") else None,
+        "last_seen": seen // 60 * 60 if activity in ("idle", "offline") else None,
     }
 
 

@@ -6,19 +6,16 @@ user's corrections, when it changes its name with `bus_register`.
 
 from __future__ import annotations
 
-import json
 import re
 import sqlite3
 import time
 import unicodedata
 from typing import Any
 
-ACTIVE_SECONDS = 86400.0  # sessions never sign off: past this delay they no longer count
+from .session_state import REACHABLE_SECONDS, SessionState
+
 LISTED_SECONDS = 30 * 86400.0  # a topic without active member stays listed this long after its last message
 MAX_NAME_LENGTH = 40
-WATCHING_TTL_SECONDS = 15  # watcher polls every ~2s
-WAKEABLE_CLIENTS = ("claude", "codex", "copilot-cli")
-WAKEABLE_DIRECTLY = ("copilot-vscode",)  # by the VS Code extension, which leaves out messages to groups
 
 
 class UnknownTopic(ValueError):
@@ -27,20 +24,6 @@ class UnknownTopic(ValueError):
     def __init__(self, name: str, topics: list[str]) -> None:
         super().__init__(f"Unknown topic #{name}.")
         self.topics = topics
-
-
-def load_metadata(raw: str | None) -> dict[str, Any]:
-    try:
-        meta = json.loads(raw) if raw else {}
-    except json.JSONDecodeError:
-        return {}
-    return meta if isinstance(meta, dict) else {}
-
-
-def is_watching(metadata: dict[str, Any], now: float) -> bool:
-    """Tell whether an `agent-bus-watch` polled for this agent in the last seconds."""
-    watching_at = metadata.get("watching_at")
-    return isinstance(watching_at, (int, float)) and now - float(watching_at) <= WATCHING_TTL_SECONDS
 
 
 def normalize_topic(name: str) -> str:
@@ -235,7 +218,7 @@ def current_names(conn: sqlite3.Connection, now: float) -> dict[str, str]:
     """Return {session_key: agent_id} for the active sessions, with the name each used last."""
     rows = conn.execute(
         "SELECT session_key, agent_id FROM agents WHERE last_seen >= ? ORDER BY last_seen, registered_at",
-        (now - ACTIVE_SECONDS,),
+        (now - REACHABLE_SECONDS,),
     ).fetchall()
     return {str(r["session_key"]): str(r["agent_id"]) for r in rows}
 
@@ -263,22 +246,11 @@ def snapshot_recipients(conn: sqlite3.Connection, message_id: int, target: str, 
     return len(found)
 
 
-def wake_kind(agent: sqlite3.Row, now: float) -> str:
-    """Tell which messages can wake a session now: those to a 'group' and to it, only 'direct' ones, or none."""
-    if agent["status"] != "idle" or now - float(agent["last_seen"]) > ACTIVE_SECONDS:
-        return ""
-    if is_watching(load_metadata(agent["metadata"]), now):
-        return ""
-    if agent["client_type"] in WAKEABLE_CLIENTS:
-        return "group"
-    return "direct" if agent["client_type"] in WAKEABLE_DIRECTLY else ""
-
-
 def wakeable(conn: sqlite3.Connection, message_target: str, sender_key: str, now: float) -> list[str]:
     """Return the recipients of a group message that the wake daemon can wake now: idle, without a watcher."""
     names = set(recipients(conn, message_target, sender_key, now).values())
-    rows = conn.execute("SELECT * FROM agents WHERE status = 'idle' ORDER BY agent_id").fetchall()
-    return [str(row["agent_id"]) for row in rows if row["agent_id"] in names and wake_kind(row, now) == "group"]
+    rows = conn.execute("SELECT * FROM agents ORDER BY agent_id").fetchall()
+    return [str(r["agent_id"]) for r in rows if r["agent_id"] in names and SessionState.of(r, now).wake == "group"]
 
 
 def message_topic(conn: sqlite3.Connection, explicit: str, reply_to: int | None, sender_key: str, target: str) -> str:
@@ -304,7 +276,7 @@ def note_absence(conn: sqlite3.Connection, agent_id: str, now: float) -> None:
     """
     session_key = agent_key(conn, agent_id)
     row = conn.execute("SELECT MAX(last_seen) AS seen FROM agents WHERE session_key = ?", (session_key,)).fetchone()
-    if row["seen"] is None or row["seen"] >= now - ACTIVE_SECONDS:
+    if row["seen"] is None or row["seen"] >= now - REACHABLE_SECONDS:
         return
     conn.execute(
         """

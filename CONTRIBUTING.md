@@ -52,6 +52,7 @@ them). Do not edit these files by hand.
 - A fix comes with a test that fails without it.
 - Hooks must stay fast and must never block or crash an agent.
 - Keep project-specific rules out of the code: that is what `wake_rules` is for.
+- Use the words of [GLOSSARY.md](GLOSSARY.md) in the code, the texts and the issues.
 
 ## Commits
 

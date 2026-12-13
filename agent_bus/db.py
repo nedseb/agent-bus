@@ -13,11 +13,9 @@ from typing import Any
 
 from . import topics, user_waits
 from .requests import EXPECTS, message_status, record_author, sessions_awaiting_user
+from .session_state import SessionState, load_metadata
 from .titles import clean_title
-from .topics import is_watching, load_metadata
 from .user import USER, is_user
-
-ONLINE_TTL_SECONDS = 900  # 15 minutes
 
 
 def _session_id(raw_metadata: str | None) -> str:
@@ -269,7 +267,7 @@ class AgentBusDB:
                 if before is not None and before["session_key"] != (
                     previous["session_key"] if previous else previous_id
                 ):
-                    if now - float(before["last_seen"]) <= topics.ACTIVE_SECONDS:
+                    if SessionState.of(before, now).reachable:
                         raise ValueError(
                             f"The name `{agent_id}` is used by another active session. Choose another name."
                         )
@@ -491,15 +489,15 @@ class AgentBusDB:
             return f"Nobody is active in {target}: no session will receive this message."
         with self._lock, self._connect() as conn:
             row = conn.execute(
-                "SELECT agent_id, last_seen, status FROM agents WHERE agent_id = ?",
+                "SELECT * FROM agents WHERE agent_id = ?",
                 (target,),
             ).fetchone()
             # Look for active session-scoped agents sharing this prefix (e.g. claude@host:1a2b3c4d)
             prefix_rows = conn.execute(
-                "SELECT agent_id, last_seen FROM agents WHERE agent_id LIKE ? ORDER BY last_seen DESC LIMIT 5",
+                "SELECT * FROM agents WHERE agent_id LIKE ? ORDER BY last_seen DESC LIMIT 5",
                 (f"{target}:%",),
             ).fetchall()
-        online_suggestions = [r["agent_id"] for r in prefix_rows if (now - float(r["last_seen"])) <= ONLINE_TTL_SECONDS]
+        online_suggestions = [r["agent_id"] for r in prefix_rows if SessionState.of(r, now).online]
         if row is None:
             if online_suggestions:
                 return f"Recipient `{target}` is not registered; active session(s) with this prefix: " + ", ".join(
@@ -507,13 +505,13 @@ class AgentBusDB:
                 )
             return f"Recipient `{target}` is not registered on the bus yet."
 
-        age = now - float(row["last_seen"])
-        if age > ONLINE_TTL_SECONDS or (online_suggestions and row["status"] == "active"):
+        state = SessionState.of(row, now)
+        if not state.online or (online_suggestions and state.status == "active"):
             if online_suggestions:
                 return f"Recipient `{target}` appears stale/legacy; active session(s) with this prefix: " + ", ".join(
                     f"`{s}`" for s in online_suggestions
                 )
-            if age > ONLINE_TTL_SECONDS:
+            if not state.online:
                 return f"Recipient `{target}` is currently offline (last seen > 15 min ago)."
         return ""
 
@@ -620,44 +618,17 @@ class AgentBusDB:
         """
         now = time.time()
         idle_cutoff = now - max(0.0, grace_seconds)
-        busy_cutoff = now - max(0.0, busy_ttl_seconds)
-        max_age_cutoff = now - max(0.0, max_idle_age_seconds)
         with self._lock, self._connect() as conn:
-            if client_type:
-                agent_rows = conn.execute(
-                    """
-                    SELECT * FROM agents
-                    WHERE hostname = ?
-                      AND client_type = ?
-                      AND last_seen >= ?
-                      AND (
-                          (status = 'idle' AND last_seen <= ?)
-                          OR (status = 'busy' AND last_seen <= ?)
-                      )
-                    """,
-                    (hostname, client_type, max_age_cutoff, idle_cutoff, busy_cutoff),
-                ).fetchall()
-            else:
-                agent_rows = conn.execute(
-                    """
-                    SELECT * FROM agents
-                    WHERE hostname = ?
-                      AND last_seen >= ?
-                      AND (
-                          (status = 'idle' AND last_seen <= ?)
-                          OR (status = 'busy' AND last_seen <= ?)
-                      )
-                    """,
-                    (hostname, max_age_cutoff, idle_cutoff, busy_cutoff),
-                ).fetchall()
-
+            agent_rows = conn.execute(
+                "SELECT * FROM agents WHERE hostname = ? AND (? = '' OR client_type = ?)",
+                (hostname, client_type or "", client_type),
+            ).fetchall()
             names = topics.current_names(conn, now)
             results: list[dict[str, Any]] = []
             for arow in agent_rows:
-                agent_dict = self._row_to_agent(arow, now)
-                # If an active agent-bus-watch is already listening for this session,
-                # let it wake the live interactive session instead of spawning `claude --resume -p`.
-                if agent_dict.get("watching"):
+                if not SessionState.of(arow, now).wake_due(
+                    max(0.0, grace_seconds), max(0.0, busy_ttl_seconds), max(0.0, max_idle_age_seconds)
+                ):
                     continue
                 aid = arow["agent_id"]
                 key = arow["session_key"]
@@ -680,7 +651,7 @@ class AgentBusDB:
                 if msg_rows:
                     results.append(
                         {
-                            "agent": agent_dict,
+                            "agent": self._row_to_agent(arow, now),
                             "messages": [self._row_to_message(m) for m in msg_rows],
                         }
                     )
@@ -923,8 +894,7 @@ class AgentBusDB:
 
     @staticmethod
     def _row_to_agent(row: sqlite3.Row, now: float) -> dict[str, Any]:
-        meta = load_metadata(row["metadata"])
-        age = max(0.0, now - float(row["last_seen"]))
+        state = SessionState.of(row, now)
         return {
             "agent_id": row["agent_id"],
             "client_type": row["client_type"],
@@ -932,11 +902,11 @@ class AgentBusDB:
             "repo": row["repo"],
             "task": row["task"],
             "status": row["status"],
-            "metadata": meta,
+            "metadata": load_metadata(row["metadata"]),
             "registered_at": row["registered_at"],
             "last_seen": row["last_seen"],
-            "online": age <= ONLINE_TTL_SECONDS,
-            "watching": is_watching(meta, now),
+            "online": state.online,
+            "watching": state.watching,
         }
 
     @staticmethod

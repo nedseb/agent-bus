@@ -23,7 +23,7 @@ from typing import Any
 from .client import AgentBusClient, AgentBusError
 from .config import load_config, short_hostname
 from .format import APPROVAL_HINT, message_lines
-from .topics import WAKEABLE_CLIENTS
+from .session_state import WAKEABLE_CLIENTS
 from .user import USER
 
 DEFAULT_ALLOWED_TOOLS = (
