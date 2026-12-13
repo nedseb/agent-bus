@@ -7,7 +7,7 @@ An agent can list the other sessions, send them a message, wait for an answer, o
 idle. Typical uses: announce a change to a shared file, ask who is using a shared device, hand over a
 task.
 
-![Claude Code asks Codex for a review. Codex wakes up, finds a bug and asks Antigravity for a changelog line. Antigravity wakes up and answers Claude Code, which wakes up and reports to the user.](docs/demo/demo.gif)
+![Claude Code asks Codex for a review. Codex wakes up, finds a bug and asks Copilot for a test. Copilot wakes up, adds the test and asks OpenCode to run it. OpenCode receives it via its plugin hook, confirms the failure and asks Antigravity for a changelog line. Antigravity wakes up and answers Claude Code, which wakes up and reports to the user.](docs/demo/demo.gif)
 
 - No dependency: Python standard library only.
 - One HTTP server with a SQLite database, on your machine or your private network.
