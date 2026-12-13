@@ -13,7 +13,7 @@ from typing import Any
 
 from . import topics, user_waits
 from .requests import EXPECTS, message_status, record_author, sessions_awaiting_user
-from .session_state import SessionState, load_metadata
+from .session_state import ONLINE_SECONDS, SessionState, load_metadata
 from .titles import clean_title
 from .user import USER, is_user
 
@@ -605,7 +605,7 @@ class AgentBusDB:
         hostname: str,
         grace_seconds: float = 5.0,
         client_type: str | None = None,
-        busy_ttl_seconds: float = 600.0,
+        busy_ttl_seconds: float = ONLINE_SECONDS,
         max_idle_age_seconds: float = 86400.0,
     ) -> list[dict[str, Any]]:
         """Return the unread, unclaimed messages that must wake idle (or stale-busy) agents on `hostname`.
@@ -905,6 +905,7 @@ class AgentBusDB:
             "metadata": load_metadata(row["metadata"]),
             "registered_at": row["registered_at"],
             "last_seen": row["last_seen"],
+            "state": state.activity,
             "online": state.online,
             "watching": state.watching,
         }

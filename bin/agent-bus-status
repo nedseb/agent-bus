@@ -8,6 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from agent_bus.client import AgentBusClient, AgentBusError
+from agent_bus.format import state_text
 
 
 def _fmt_ts(ts: float) -> str:
@@ -34,13 +35,10 @@ def main() -> None:
 
     print(f"[agent-bus] {len(agents)} agent(s) ({client.url}):")
     for a in agents:
-        online = "online" if a.get("online") else "offline"
-        watch = "WATCHING" if a.get("watching") else "no-watch"
-        status = a.get("status") or "-"
         repo = f" [{a['repo']}]" if a.get("repo") else ""
         task = f" — {a['task']}" if a.get("task") else ""
         print(
-            f"  - {a['agent_id']:<42} | {online:<7} | {status:<6} | {watch:<8} | {_fmt_ts(a['last_seen'])}{repo}{task}"
+            f"  - {a['agent_id']:<42} | {state_text(a):<19} | {_fmt_ts(a['last_seen'])}{repo}{task}"
         )
 
 

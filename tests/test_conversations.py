@@ -373,7 +373,8 @@ class SessionsTest(ConversationTestCase):
         received = self.send("claude@h:a", "codex@h")
         state = self.show()
         self.assertEqual(sorted(self.sessions()), ["claude@h:a", "codex@h:b"])
-        self.assertEqual(self.sessions()["codex@h:b"]["state"], "working")
+        # Its hooks speak under its own name: they say what it does, and the wake daemon follows them too
+        self.assertEqual(self.sessions()["codex@h:b"]["state"], "idle")
         self.assertEqual(state["agents"]["codex@h"], state["agents"]["codex@h:b"])
         self.assertEqual(self.ids("session:sb"), [received])
         self.send("codex@h", "claude@h:a", subject="Without hooks")

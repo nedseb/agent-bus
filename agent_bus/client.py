@@ -10,6 +10,7 @@ import urllib.request
 from typing import Any
 
 from .config import load_config
+from .session_state import ONLINE_SECONDS
 from .titles import TITLE_HEADER
 from .user_waits import USER_WROTE_HEADER
 
@@ -359,7 +360,7 @@ class AgentBusClient:
         hostname: str,
         grace_seconds: float = 5.0,
         client_type: str | None = None,
-        busy_ttl_seconds: float = 600.0,
+        busy_ttl_seconds: float = ONLINE_SECONDS,
         max_idle_age_seconds: float = 86400.0,
     ) -> list[dict[str, Any]]:
         res = self._request(

@@ -180,8 +180,10 @@ const isActive = (session) => session.state !== "offline";
 
 function stateText({ state, last_seen: seen }) {
   if (state === "working") return t("working");
+  if (state === "watching") return t("watching");
   if (state === "offline") return t("offlineSince", { time: when(seen, true) });
-  return seen === null ? t("idle") : t("idleSince", { time: when(seen, true) });
+  if (state === "unreported") return t("unreported", { time: when(seen, true) });
+  return t("idleSince", { time: when(seen, true) });
 }
 
 function sessionElement(session, where) {

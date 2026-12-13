@@ -373,6 +373,17 @@ class TestAgentBus(unittest.TestCase):
         # Must NOT retry because a reply was already sent!
         self.assertEqual(daemon.poll_once(async_exec=False), 0)
 
+    def test_antigravity_is_at_rest_after_its_turn(self) -> None:
+        turn = {"conversationId": "c1", "cwd": str(self.base), "workspacePaths": [str(self.base)]}
+        for event, state in (("PreInvocation", "working"), ("Stop", "idle")):
+            # `fullyIdle` is false while the watcher runs in the background: the turn ended all the same
+            answer = run_hook(
+                {**turn, "hookEventName": event, "fullyIdle": False}, "antigravity", config_path=str(self.cfg_path)
+            )
+            self.assertEqual(answer, {})
+            (agent,) = AgentBusClient(config_path=str(self.cfg_path)).list_agents()
+            self.assertEqual(agent["state"], state)
+
     def test_busy_expiration_allows_wake(self) -> None:
         sid = "busy3333-0000-0000-0000-000000000000"
         claude_id = session_agent_id("claude", sid)
@@ -388,13 +399,18 @@ class TestAgentBus(unittest.TestCase):
             body="Crashed session?",
             wake=True,
         )
-        # With normal busy_ttl (600s) -> not woken
+        # At work a moment ago -> not woken
         self.assertEqual(
-            client.fetch_wake_pending(hostname=host, grace_seconds=0.0, busy_ttl_seconds=600.0),
+            client.fetch_wake_pending(hostname=host, grace_seconds=0.0),
             [],
         )
-        # Once busy_ttl expires (0s in test) -> eligible for wake
-        pending = client.fetch_wake_pending(hostname=host, grace_seconds=0.0, busy_ttl_seconds=0.0)
+        # The wake daemon and the page agree on when a silent session was interrupted: after 15 minutes
+        for silent, woken in ((14 * 60, 0), (15 * 60 + 5, 1)):
+            with contextlib.closing(sqlite3.connect(self.db_path)) as conn, conn:
+                conn.execute("UPDATE agents SET last_seen = ? WHERE agent_id = ?", (time.time() - silent, claude_id))
+                conn.execute("UPDATE messages SET created_at = created_at - 5")
+            pending = client.fetch_wake_pending(hostname=host, grace_seconds=0.0)
+            self.assertEqual(len(pending), woken)
         self.assertEqual(len(pending), 1)
         self.assertEqual(pending[0]["agent"]["agent_id"], claude_id)
 

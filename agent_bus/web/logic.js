@@ -304,7 +304,7 @@ export function delivery(to, data, t) {
     return { text, wake: idle.length ? t("wakeGroup", { n: idle.length }) : "", background: idle.some(inBackground) };
   }
   const session = data.sessions.find(({ id }) => id === to);
-  const key = { working: "readWorking", watching: "readWatching" }[session?.state] ?? (session?.reachable ? "readIdle" : "readOffline");
+  const key = { working: "readWorking", watching: "readWatching", unreported: "readUnreported", idle: "readIdle" }[session?.state] ?? (session?.reachable ? "readAway" : "readOffline");
   return { text: t(key), wake: session?.wake ? t("wakeSession") : "", background: Boolean(session?.wake) && inBackground(session) };
 }
 

@@ -102,18 +102,15 @@ mcp.setdefault("mcpServers", {})["agent-bus"] = {
 }
 mcp_path.write_text(json.dumps(mcp, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
-# Hooks config (PreInvocation)
+# Hooks config: the start of each call to the model, and the end of the turn
 hooks_path = agy_dir / "hooks.json"
 hooks = load_json_or_empty(hooks_path)
-hooks["agent-bus-inbox"] = {
-    "PreInvocation": [
-        {
-            "type": "command",
-            "command": f"{bin_dir / 'agent-bus-hook'} --client antigravity",
-            "timeout": 5,
-        }
-    ]
+hook = {
+    "type": "command",
+    "command": f"{bin_dir / 'agent-bus-hook'} --client antigravity",
+    "timeout": 5,
 }
+hooks["agent-bus-inbox"] = {"PreInvocation": [hook], "Stop": [hook]}
 hooks_path.write_text(json.dumps(hooks, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 print(f"[agent-bus] Antigravity configured: {mcp_path} and {hooks_path}")
 PY

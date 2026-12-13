@@ -262,9 +262,11 @@ const bus = {
     { id: "claude@pc:b", state: "watching", topics: [], reachable: true, wake: "" },
     { id: "codex@pc:c", state: "offline", topics: ["wiki"], reachable: true, wake: "group" },
     { id: "copilot-cli@pc:d", state: "offline", topics: ["wiki"], reachable: false, wake: "" },
+    { id: "codex@pc:f", state: "unreported", topics: [], reachable: true, wake: "" },
     { id: "vscode@pc:e", state: "idle", topics: ["wiki"], reachable: true, wake: "direct" },
   ],
 };
+bus.agents["codex@pc:f"] = agent("codex", "sf");
 bus.agents["vscode@pc:e"] = agent("copilot-vscode", "se");
 
 test("a new message goes by default to what the tab shows", () => {
@@ -307,12 +309,13 @@ test("the page says when a message will be read, and what can be woken", () => {
   const say = (to) => Object.values(delivery(to, bus, t)).slice(0, 2);
   assert.deepEqual(say("claude@pc:a"), [t("readWorking"), ""]);
   assert.deepEqual(say("claude@pc:b"), [t("readWatching"), ""]);
-  assert.deepEqual(say("codex@pc:c"), [t("readIdle"), "Wake it now"]);
+  assert.deepEqual(say("codex@pc:c"), [t("readAway"), "Wake it now"]);
   assert.deepEqual(say("vscode@pc:e"), [t("readIdle"), "Wake it now"]);
+  assert.deepEqual(say("codex@pc:f"), [t("readUnreported"), ""]);
   assert.deepEqual(say("copilot-cli@pc:d"), [t("readOffline"), ""]);
   assert.deepEqual(say("claude@pc:gone"), [t("readOffline"), ""]);
   assert.deepEqual(say("#wiki"), ["3 sessions will receive it.", "Wake the idle one"]); // VS Code only wakes for itself
-  assert.deepEqual(say("all"), ["4 sessions will receive it.", "Wake the idle one"]);
+  assert.deepEqual(say("all"), ["5 sessions will receive it.", "Wake the idle one"]);
   assert.deepEqual(say("#empty"), [t("receivedByNobody"), ""]);
   const background = (client) => {
     const others = { ...bus, agents: { ...bus.agents, "codex@pc:c": agent(client, "sc") } };

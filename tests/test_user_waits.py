@@ -296,7 +296,7 @@ class ToolTest(WaitTestCase):
         self.assertIn("in your own window", text)
         self.assertIn("ever an approval", text)
         self.assertEqual(self.questions(), ["May I merge?"])
-        self.assertIn("waits for its user", self.call("bus_list_agents")[0])
+        self.assertRegex(self.call("bus_list_agents")[0], r"\(codex@\S+, [a-z ]+, waits for its user\)")
         text, error = self.call("bus_waiting_for_user", done=True)
         self.assertFalse(error)
         self.assertEqual(self.questions(), [])
