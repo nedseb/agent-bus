@@ -1,5 +1,7 @@
 # Design
 
+`web-page-writing` already applies decisions 1, 6 and a part of 2 and 4: correct this document before applying it.
+
 ## Context
 
 See [proposal.md](proposal.md) for the motivation and the design of `web-page-reading` for the page, the sign-in and the reserved name. What exists and shapes the approach:
