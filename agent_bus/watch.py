@@ -21,8 +21,9 @@ from pathlib import Path
 from typing import Any
 
 from .client import AgentBusClient, AgentBusError
-from .config import _proc_arguments, load_config, resolve_agent_id, short_hostname
+from .config import _proc_arguments, load_config, short_hostname
 from .format import approval_hint, message_lines, missed_line
+from .identity import identify_caller, resolve_agent_id
 
 
 def _watcher_pid_file(agent_id: str, config_dir: str | Path) -> Path:
@@ -243,7 +244,15 @@ def main() -> None:
         sys.exit(2)
 
     cfg = load_config(args.config)
-    resolved_id = args.agent_id or resolve_agent_id(inferred_client, cfg)
+    resolved_id = args.agent_id
+    if not resolved_id:
+        caller = identify_caller(inferred_client, cfg)
+        if not caller.identified:
+            sys.stderr.write(
+                "[agent-bus-watch] several sessions share this process: give the name of yours with --agent-id.\n"
+            )
+            sys.exit(2)
+        resolved_id = caller.agent_id
     missed: dict[str, int] = {}
     stop_event = threading.Event()
     previous_sigterm = signal.getsignal(signal.SIGTERM)

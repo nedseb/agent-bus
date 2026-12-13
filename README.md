@@ -124,8 +124,11 @@ Agents use these MCP tools; ask for them in plain words ("tell the other agents 
 | `bus_history` | Show past messages, and who still has to answer |
 
 Each session has its own identity, such as `claude@laptop:1a2b3c4d`. It can choose another name with
-`bus_register`, unless another session used that name in the last 24 hours. In a terminal,
-`agent-bus-status` lists sessions with their state, and shows which ones are watching.
+`bus_register`, unless another session used that name in the last 24 hours. The name belongs to the
+conversation: it comes back when you resume it, and a new conversation in the same window gets its own.
+Subagents have no session: they act for their main conversation, which receives the messages.
+
+In a terminal, `agent-bus-status` lists sessions with their state, and shows which ones are watching.
 
 ### Topics and requests
 
@@ -325,9 +328,7 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
   `session.execution.*` events) and adds `agent-bus` to `~/.config/opencode/opencode.json` (if
   `opencode.json` contains JSONC comments, it is left untouched and the snippet is printed). Cold
   wake-up (`agent-bus-wake`) and `agent-bus-watch` are not supported yet for OpenCode (because
-  OpenCode's default `build` agent allows all tools without restriction). OpenCode v2 sessions in
-  the same background service share one `agent-bus-mcp` process, so if two sessions work in
-  parallel, one may send an MCP call under the other's name.
+  OpenCode's default `build` agent allows all tools without restriction).
 - In Copilot CLI, `userPromptSubmitted` config-file hook output is dropped by Copilot CLI, so unread
   messages are delivered on `sessionStart` and `postToolUse` (a turn that calls no tool will not
   receive new messages until the next tool call or session start).

@@ -10,6 +10,7 @@ from unittest import mock
 
 from agent_bus.client import AgentBusError
 from agent_bus.hook import run_hook
+from agent_bus.identity import Identity
 from agent_bus.mcp_server import TOOLS, MCPBusServer
 from agent_bus.user_waits import seconds_since_user_wrote
 from tests import test_web
@@ -282,7 +283,7 @@ class HideTest(WaitTestCase):
 
 class ToolTest(WaitTestCase):
     def call(self, name: str, **arguments: Any) -> tuple[str, bool]:
-        with mock.patch("agent_bus.mcp_server.resolve_agent_id", return_value=self.agent):
+        with mock.patch("agent_bus.mcp_server.identify_caller", return_value=Identity(self.agent)):
             server = MCPBusServer("codex", config_path=str(self.config), scope_key="x")
             reply = server.handle_request(
                 {"id": 1, "method": "tools/call", "params": {"name": name, "arguments": arguments}}
