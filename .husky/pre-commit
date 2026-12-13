@@ -3,4 +3,4 @@
 if git rev-parse --quiet --verify HEAD >/dev/null; then
   scripts/check-branch-name.sh "$(git symbolic-ref --quiet --short HEAD || echo detached)" || exit 1
 fi
-make --no-print-directory lint
+make --no-print-directory --keep-going lint
