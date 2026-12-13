@@ -167,6 +167,7 @@ test("each missing reply has its stop", () => {
   const many = Array.from({ length: 7 }, (_, i) => `codex@pc:${i}`);
   assert.deepEqual(of(everyone(1, many.slice(0, 5))).missing.length, 5);
   assert.deepEqual(of(everyone(0, many)), { answered: 0, missing: [{ agent: null, text: "7 replies expected" }] });
+  assert.deepEqual(texts(pending({ to: "#wiki", total: 0, missing: [] })), []); // nobody received it
   assert.deepEqual(texts(pending(), everyone(0, ["codex@pc:c"])), ["Reply expected from Codex"]); // one stop per person
 });
 

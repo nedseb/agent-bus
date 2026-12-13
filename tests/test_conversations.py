@@ -120,6 +120,14 @@ class GroupsTest(ConversationTestCase):
         self.request("POST", "/web/hide", {"reply": hold}, cookie=self.cookie)
         self.assertEqual((self.one()["group"], self.one()["approvals"]), ("running", []))
 
+    def test_the_oldest_approval_of_a_conversation_comes_first(self) -> None:
+        self.session("claude@h:c", "sc", repo="wiki")
+        request = self.ask(target="#wiki", expects_reply="everyone")
+        late = self.send("claude@h:c", "claude@h:a", reply_to=request, awaiting_user=True)
+        early = self.send("codex@h:b", "claude@h:a", reply_to=request, awaiting_user=True)
+        self.age(HOUR, early)
+        self.assertEqual([a["reply"] for a in self.one()["approvals"]], [early, late])
+
     def test_a_request_inside_a_conversation_counts_for_it(self) -> None:
         first = self.send("claude@h:a", "codex@h:b")
         request = self.ask("codex@h:b", "claude@h:a", reply_to=first)
@@ -133,6 +141,7 @@ class GroupsTest(ConversationTestCase):
         request = self.ask(target="#wiki", expects_reply="everyone")
         self.send("codex@h:b", "claude@h:a", reply_to=request)
         self.send("claude@h:c", "claude@h:a", reply_to=request, awaiting_user=True)
+        self.db.fetch_inbox("claude@h:d")  # reading is not replying
         self.assertEqual(
             self.one()["pending"],
             [
@@ -151,7 +160,7 @@ class GroupsTest(ConversationTestCase):
         old, recent = self.send("claude@h:a", "codex@h:b"), self.send("claude@h:a", "codex@h:b")
         self.age(30 * HOUR, old)
         self.age(1 * HOUR, recent)
-        self.assertEqual(self.ids(), [recent, old])
+        self.assertEqual(self.groups(), {"recent": [recent, old]})  # old, but nothing was abandoned
         self.send("codex@h:b", "claude@h:a", reply_to=old)
         self.assertEqual(self.ids(), [old, recent])
 
@@ -361,6 +370,8 @@ class SessionsTest(ConversationTestCase):
         self.assertEqual(self.sessions()["codex@h:b"]["state"], "working")
         self.assertEqual(state["agents"]["codex@h"], state["agents"]["codex@h:b"])
         self.assertEqual(self.ids("session:sb"), [received])
+        self.send("codex@h", "claude@h:a", subject="Without hooks")
+        self.assertEqual(self.sessions()["codex@h:b"]["last"]["title"], "Without hooks")
 
     def test_two_candidates_leave_the_session_unidentified(self) -> None:
         self.session("codex@h", "codex@h", repo="wiki")
@@ -374,6 +385,9 @@ class SessionsTest(ConversationTestCase):
         for repo in ("other", ""):
             self.session("codex@h", "codex@h", repo=repo)
             self.assertIn("codex@h", self.sessions(), repo)
+        for agent_id in ("opencode@h", "opencode@h:c"):  # no folder says nothing
+            self.session(agent_id, repo="")
+        self.assertIn("opencode@h", self.sessions())
 
 
 class SpeedTest(ConversationTestCase):
