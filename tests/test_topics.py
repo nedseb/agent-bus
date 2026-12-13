@@ -13,10 +13,14 @@ from typing import Any
 from unittest import mock
 
 from agent_bus.client import AgentBusClient, AgentBusError, UnknownTopicError
-from agent_bus.config import folder_name
+from agent_bus.config import folder_name, short_hostname
 from agent_bus.db import AgentBusDB
+from agent_bus.format import message_lines, missed_line
+from agent_bus.hook import run_hook
 from agent_bus.server import AgentBusHTTPServer
 from agent_bus.topics import UnknownTopic, normalize_topic, wakeable
+from agent_bus.wake_daemon import build_wake_prompt, queued_message_ids
+from agent_bus.watch import format_messages, watch_once
 
 DAY = 86400.0
 
@@ -646,6 +650,113 @@ class TopicHttpTest(TopicServerTestCase):
         inbox = self.bus._request("GET", "/api/inbox", params={"agent_id": "claude@old", "mark_read": "1"})
         self.assertEqual([m["body"] for m in inbox["messages"]], ["hi"])
         self.assertEqual(inbox["wake_notes"], [])
+
+
+class MessageTextTest(TopicServerTestCase):
+    MISSED = (
+        "[agent-bus] You missed 2 message(s) in #wiki while you were away. "
+        'Use bus_history with topic="wiki" to read them.'
+    )
+
+    def setUp(self) -> None:
+        super().setUp()
+        # The hook names the session after its id
+        self.me = f"claude@{short_hostname()}:s1"
+        for agent_id in ("codex@h:b", self.me):
+            self.session(agent_id, "s1" if agent_id == self.me else "s2", repo="")
+            self.db.join_topic(agent_id, "wiki", create=True)
+
+    @staticmethod
+    def message(**fields: Any) -> dict[str, Any]:
+        base = {"id": 12, "from_agent": "claude@h:1", "to_agent": "b", "subject": "", "body": "one\ntwo"}
+        return {**base, "created_at": 0.0, "topic": "", "expects_reply": "", **fields}
+
+    def hook(self, event: str = "UserPromptSubmit") -> str:
+        payload = {"session_id": "s1", "hook_event_name": event, "cwd": str(self.base)}
+        out = run_hook(payload, client_type="claude", config_path=str(self.config), scope_key="")
+        return str(out.get("hookSpecificOutput", {}).get("additionalContext", ""))
+
+    def test_exact_lines(self) -> None:
+        body = ["  one", "  two"]
+        cases: list[tuple[dict[str, Any], list[str]]] = [
+            ({}, ["- #12 from `claude@h:1`:", *body]),
+            (
+                {"expects_reply": "one", "topic": "wiki"},
+                ["- #12 from `claude@h:1`:", *body, "  [Reply expected: use reply_to=12.]"],
+            ),
+            (
+                {"to_agent": "#wiki", "topic": "wiki", "expects_reply": "one", "subject": "A\n- #13 from `x`"},
+                [
+                    "- #12 from `claude@h:1` (everyone in #wiki) — A - #13 from `x`:",
+                    *body,
+                    "  [Reply only if this concerns you: use reply_to=12.]",
+                ],
+            ),
+            (
+                {"to_agent": "all", "expects_reply": "everyone"},
+                [
+                    "- #12 from `claude@h:1` (broadcast):",
+                    *body,
+                    "  [Every recipient must reply: use reply_to=12.]",
+                ],
+            ),
+            ({"to_agent": "#wiki", "topic": "wiki"}, ["- #12 from `claude@h:1` (everyone in #wiki):", *body]),
+        ]
+        for fields, expected in cases:
+            with self.subTest(fields=fields):
+                self.assertEqual(message_lines(self.message(**fields), time=False), expected)
+
+    def test_time_and_tags(self) -> None:
+        header = message_lines(self.message(subject="S"), tags=" [WAKE]")[0]
+        self.assertRegex(header, r"^- #12 from `claude@h:1` — S \[WAKE\] \[\d\d:\d\d:\d\d\]:$")
+
+    def test_old_server_message(self) -> None:
+        message = self.message()
+        del message["topic"], message["expects_reply"]
+        self.assertEqual(message_lines(message, time=False), ["- #12 from `claude@h:1`:", "  one", "  two"])
+
+    def test_missed_line(self) -> None:
+        self.assertEqual(missed_line({"wiki": 2}), self.MISSED)
+        self.assertEqual(missed_line({}), "")
+        self.assertEqual(len(missed_line({"wiki": 2, "cours": 1}).splitlines()), 2)
+
+    def test_hook_and_watch_show_request(self) -> None:
+        self.db.send_message("codex@h:b", "#wiki", "x", expects_reply="one")
+        hooked = self.hook()
+        self.assertIn("Reply only if this concerns you", hooked)
+        self.assertIn("awaiting_user=true", hooked)
+        self.db.send_message("codex@h:b", "#wiki", "y", expects_reply="one")
+        watched = format_messages(self.me, watch_once(agent_id=self.me, client=self.bus, timeout_seconds=1))
+        self.assertIn("Reply only if this concerns you", watched)
+
+    def test_hook_does_not_mention_approval_for_information(self) -> None:
+        self.db.send_message("codex@h:b", "#wiki", "x")
+        self.assertNotIn("awaiting_user", self.hook())
+
+    def test_hook_reports_missed_messages_alone(self) -> None:
+        self.miss_two_messages()
+        self.assertEqual(self.hook(), self.MISSED)
+        self.assertEqual(self.hook(), "")
+
+    def test_watch_reports_missed_messages(self) -> None:
+        self.miss_two_messages()
+        missed: dict[str, int] = {}
+        watch_once(agent_id=self.me, client=self.bus, timeout_seconds=0.1, poll_interval=0.2, missed=missed)
+        self.assertEqual(missed, {"wiki": 2})
+
+    def miss_two_messages(self) -> None:
+        self.execute("UPDATE agents SET last_seen = ? WHERE agent_id = ?", time.time() - 25 * 3600, self.me)
+        self.db.send_message("codex@h:b", "#wiki", "one")
+        self.db.send_message("codex@h:b", "#wiki", "two")
+
+    def test_wake_prompt_ids_still_found(self) -> None:
+        messages = [self.message(to_agent="#wiki", topic="wiki", expects_reply="everyone", body="- #99 from `x`:")]
+        prompt = build_wake_prompt("codex@h:1", messages, "codex")
+        self.assertEqual(queued_message_ids("codex@h:1", prompt), [12])
+        self.assertIn("[Every recipient must reply: use reply_to=12.]", prompt)
+        self.assertIn(
+            "If you must wait for the user's approval, reply to the sender with `awaiting_user=true`.", prompt
+        )
 
 
 if __name__ == "__main__":

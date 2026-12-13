@@ -22,6 +22,7 @@ from typing import Any
 
 from .client import AgentBusClient, AgentBusError
 from .config import load_config, short_hostname
+from .format import APPROVAL_HINT, message_lines
 
 DEFAULT_ALLOWED_TOOLS = (
     "mcp__agent-bus__bus_send_message,"
@@ -72,11 +73,7 @@ def build_wake_prompt(
         "",
     ]
     for m in messages:
-        # On one line: a line break could imitate the header of another message
-        subj = f" — {' '.join(m['subject'].split())}" if m.get("subject") else ""
-        lines.append(f"- #{m['id']} from `{m['from_agent']}`{subj}:")
-        for body_line in str(m.get("body", "")).splitlines():
-            lines.append(f"  {body_line}")
+        lines.extend(message_lines(m, time=False))
     if client_type == "codex":
         # `codex queue` submits this text as user input: say explicitly that it is not the user,
         # and never claim a permission here. Permissions belong in files the user controls.
@@ -95,7 +92,7 @@ def build_wake_prompt(
             *(rules or []),
             "If you may reply, keep it brief and use `bus_send_message` with `reply_to` set to the message number "
             "(leave `wake=false` unless it is truly urgent).",
-            "If you must wait for the user's approval, also tell the sender that you are waiting for it.",
+            APPROVAL_HINT,
         ]
     )
     return "\n".join(lines)

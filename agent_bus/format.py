@@ -1,0 +1,57 @@
+"""Text of a bus message as agents read it, shared by the hooks, the watcher and the wake-ups."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from typing import Any
+
+APPROVAL_HINT = "If you must wait for the user's approval, reply to the sender with `awaiting_user=true`."
+
+
+def format_time(ts: float) -> str:
+    return datetime.fromtimestamp(ts, tz=UTC).astimezone().strftime("%H:%M:%S")
+
+
+def _audience(message: dict[str, Any]) -> str:
+    target = str(message.get("to_agent", ""))
+    if target == "all":
+        return " (broadcast)"
+    return f" (everyone in {target})" if target.startswith("#") else ""
+
+
+def _reply_hint(message: dict[str, Any]) -> str:
+    expects = message.get("expects_reply")
+    if not expects:
+        return ""
+    if expects == "everyone":
+        request = "Every recipient must reply"
+    elif _audience(message):
+        request = "Reply only if this concerns you"
+    else:
+        request = "Reply expected"
+    return f"[{request}: use reply_to={message['id']}.]"
+
+
+def message_lines(message: dict[str, Any], *, time: bool = True, tags: str = "") -> list[str]:
+    """Return the header of a message, its indented body, and whether a reply is expected.
+
+    Only the header starts at the left margin: the wake-up of Codex finds the message ids that way.
+    """
+    # On one line: a line break could imitate the header of another message
+    subject = " ".join(str(message.get("subject") or "").split())
+    header = f"- #{message['id']} from `{message['from_agent']}`{_audience(message)}"
+    header += f" — {subject}" if subject else ""
+    header += tags
+    header += f" [{format_time(message['created_at'])}]" if time else ""
+    lines = [f"{header}:", *(f"  {line}" for line in str(message.get("body", "")).splitlines())]
+    hint = _reply_hint(message)
+    return [*lines, f"  {hint}"] if hint else lines
+
+
+def missed_line(missed: dict[str, int]) -> str:
+    """Return one line per topic whose messages were sent during a long absence."""
+    return "\n".join(
+        f"[agent-bus] You missed {count} message(s) in #{topic} while you were away. "
+        f'Use bus_history with topic="{topic}" to read them.'
+        for topic, count in missed.items()
+    )

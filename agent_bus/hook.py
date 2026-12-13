@@ -11,41 +11,40 @@ import argparse
 import json
 import os
 import sys
-from datetime import UTC, datetime
 from typing import Any
 
 from .client import AgentBusClient, AgentBusError
 from .config import folder_name, load_config, resolve_agent_id, short_hostname
+from .format import APPROVAL_HINT, format_time, message_lines, missed_line
 from .wake_daemon import queued_message_ids
-
-
-def _fmt_ts(ts: float) -> str:
-    return datetime.fromtimestamp(ts, tz=UTC).astimezone().strftime("%H:%M:%S")
 
 
 def format_injected_notice(
     agent_id: str,
     messages: list[dict[str, Any]],
     wake_notes: list[dict[str, Any]] | None = None,
+    missed: dict[str, int] | None = None,
 ) -> str:
     lines: list[str] = []
+    if missed:
+        lines.append(missed_line(missed))
+        if messages or wake_notes:
+            lines.append("")
     if wake_notes:
         lines.append(f"[agent-bus] Background activity for `{agent_id}` while you were away:")
         for n in wake_notes:
-            lines.append(f"- [{_fmt_ts(n['created_at'])}] {n['summary']}")
+            lines.append(f"- [{format_time(n['created_at'])}] {n['summary']}")
         if messages:
             lines.append("")
     if messages:
         lines.append(f"[agent-bus] {len(messages)} new message(s) for `{agent_id}`:")
         lines.append("")
         for m in messages:
-            subj = f" — {m['subject']}" if m.get("subject") else ""
-            target = " (broadcast)" if m.get("to_agent") == "all" else ""
-            lines.append(f"- #{m['id']} from `{m['from_agent']}`{target}{subj} [{_fmt_ts(m['created_at'])}]:")
-            for body_line in str(m.get("body", "")).splitlines():
-                lines.append(f"  {body_line}")
+            lines.extend(message_lines(m))
         lines.append("")
         lines.append("Use `bus_send_message` to reply if needed.")
+        if any(m.get("expects_reply") for m in messages):
+            lines.append(APPROVAL_HINT)
     return "\n".join(lines)
 
 
@@ -115,7 +114,7 @@ def run_hook(
             queued = queued_message_ids(agent_id, str(payload.get("prompt") or ""))
             if queued:
                 bus.ack_messages(agent_id, queued)
-        messages, wake_notes = bus.fetch_inbox_with_notes(
+        inbox = bus.fetch_inbox_full(
             agent_id=agent_id,
             mark_read=True,
             limit=20,
@@ -130,10 +129,11 @@ def run_hook(
     except AgentBusError:
         return {}
 
-    if not messages and not wake_notes:
+    messages, wake_notes, missed = inbox.get("messages", []), inbox.get("wake_notes", []), inbox.get("missed")
+    if not messages and not wake_notes and not missed:
         return {}
 
-    notice = format_injected_notice(agent_id, messages, wake_notes=wake_notes)
+    notice = format_injected_notice(agent_id, messages, wake_notes=wake_notes, missed=missed)
 
     if resolved_client == "antigravity":
         return {
