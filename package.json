@@ -1,6 +1,7 @@
 {
   "name": "agent-bus",
   "private": true,
+  "type": "module",
   "license": "MIT",
   "description": "Development tooling for agent-bus (commit checks and releases).",
   "engines": {

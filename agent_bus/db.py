@@ -7,7 +7,7 @@ import sqlite3
 import threading
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -67,6 +67,15 @@ class AgentBusDB:
                 yield conn
         finally:
             conn.close()
+
+    @contextmanager
+    def transaction(self) -> Iterator[sqlite3.Connection]:
+        with self._lock, self._connect() as conn:
+            yield conn
+
+    def reading(self) -> AbstractContextManager[sqlite3.Connection]:
+        """A connection for reading only: in WAL mode it neither waits for writers nor holds them up."""
+        return self._connect()
 
     def _init_schema(self) -> None:
         with self._lock, self._connect() as conn:
@@ -154,6 +163,19 @@ class AgentBusDB:
                     topic TEXT NOT NULL,
                     missed INTEGER NOT NULL,
                     PRIMARY KEY (session_key, topic)
+                );
+
+                -- Browsers signed in to the web page: only a hash of their secret is kept
+                CREATE TABLE IF NOT EXISTS web_sessions (
+                    secret_hash TEXT PRIMARY KEY,
+                    created_at REAL NOT NULL,
+                    expires_at REAL NOT NULL
+                );
+
+                -- Messages the user saw on the web page, whoever they are for. Not a read receipt.
+                CREATE TABLE IF NOT EXISTS user_seen (
+                    message_id INTEGER PRIMARY KEY,
+                    seen_at REAL NOT NULL
                 );
 
                 CREATE INDEX IF NOT EXISTS idx_recipients_session

@@ -22,7 +22,7 @@ def _recipient_status(
     # Keys identify sessions, whatever their names. A direct message is for whoever holds the name.
     last_reply = conn.execute(
         """
-        SELECT r.awaiting_user FROM messages r
+        SELECT r.id, r.awaiting_user FROM messages r
         WHERE r.reply_to = :message AND r.id > :message
           AND (r.from_key = :key OR (:direct AND r.from_agent = :agent))
           AND (  -- the reply must reach the session that asked
@@ -42,7 +42,12 @@ def _recipient_status(
         params,
     ).fetchone()
     reply = "" if last_reply is None else "needs_user" if last_reply["awaiting_user"] else "answered"
-    return {"agent_id": agent_id, "read": read is not None or bool(reply), "reply": reply}
+    return {
+        "agent_id": agent_id,
+        "read": read is not None or bool(reply),
+        "reply": reply,
+        "reply_id": last_reply["id"] if last_reply else None,
+    }
 
 
 def message_status(conn: sqlite3.Connection, message: sqlite3.Row) -> dict[str, Any]:

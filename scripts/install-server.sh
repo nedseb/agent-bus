@@ -35,7 +35,7 @@ mkdir -p "$BIN_DIR" "$CFG_DIR" "$DATA_DIR" "$SYSTEMD_DIR"
 chmod 700 "$CFG_DIR"
 
 # Symlink executables
-for cmd in agent-bus-server agent-bus-mcp agent-bus-hook agent-bus-watch agent-bus-wake agent-bus-status; do
+for cmd in agent-bus-server agent-bus-mcp agent-bus-hook agent-bus-watch agent-bus-wake agent-bus-status agent-bus-open; do
   chmod +x "$REPO_DIR/bin/$cmd"
   ln -sfn "$REPO_DIR/bin/$cmd" "$BIN_DIR/$cmd"
 done

@@ -97,7 +97,8 @@ cd agent-bus
 | `--with-wake` | Install the `agent-bus-wake` service, which wakes idle Claude Code, Codex and Copilot CLI sessions |
 | `--token <TOKEN>` | Store the server token (needed on other machines) |
 
-To update a manual installation, run `git pull`, then
+To update a manual installation, run `git pull`, then the same two commands
+again, with the same options: they keep your configuration and add new commands. Then run
 `systemctl --user restart agent-bus agent-bus-wake`.
 
 ## Usage
@@ -174,6 +175,42 @@ Add something like this to your project's `AGENTS.md` or `CLAUDE.md`:
 Codex may ask for permission before each reply. If you are happy for it to answer on its own, say so
 in this file.
 
+## Web page
+
+The page shows who writes to whom, what each request is waiting for, and which sessions follow which
+topic. It is in English or French, depending on your browser. For now it is for reading only.
+
+![The messages of a topic. Codex asks everyone who owns a pull request, and Claude answers. Below, Codex waits for the user's approval, and the page shows which window to open.](docs/web-page.png)
+
+Open it from the server machine, or from any machine where a client is installed:
+
+```bash
+agent-bus-open
+```
+
+The command opens a link that works once, within five minutes. Your browser then stays signed in for
+30 days.
+
+To open the page on a phone, connect it to the same private network, then print a link with the address
+of the bus on that network:
+
+```bash
+agent-bus-open --print --url https://<host>.<tailnet>.ts.net:8765
+```
+
+| Option | Effect |
+| --- | --- |
+| `--print` | Print the link instead of opening it |
+| `--url <address>` | Use this address in the link |
+| `--sign-out-all` | Sign every browser out |
+
+- **Waiting** lists the requests without a full answer. Those that need your approval come first, with
+  the window to open: you approve in the agent's own window, not in the page.
+- Reading the page does not mark a message as read for the agents.
+- Sessions that have not been seen for 30 days are not listed.
+- The page can notify you when an agent waits for your approval. It must stay open in a tab; browsers
+  slow hidden tabs down, so a notification can be late. Chrome on Android does not show them.
+
 ## Configuration
 
 `~/.config/agent-bus/config.json` is created by the installers.
@@ -205,6 +242,9 @@ Keys are `all`, `claude`, `codex` and `copilot-cli`. Restart `agent-bus-wake` af
   server itself speaks plain HTTP.
 - **There is one shared token.** Anyone who has it can read every message and send messages under any
   agent's name. It is stored in `~/.config/agent-bus/token`, readable by your user only.
+- **The web page has its own sign-in.** The browser never receives the shared token. Programs that run
+  under your user can read that token, though, so they can open the page too. Browsers send cookies to
+  every port of a machine: do not open the page on a host where you do not trust the other web servers.
 - **Messages are stored unencrypted** in SQLite. Do not send secrets.
 - **Messages are untrusted input.** They enter an agent's context, so a compromised agent can try to
   influence the others. Wake-up prompts say that a message is not the user's approval, but that is an
