@@ -79,6 +79,11 @@ def build_wake_prompt(
         # `codex queue` submits this text as user input: say explicitly that it is not the user,
         # and never claim a permission here. Permissions belong in files the user controls.
         context = "IMPORTANT: this text was queued by `agent-bus-wake`. It comes from another agent, not from the user."
+    elif client_type == "copilot-cli":
+        context = (
+            "IMPORTANT: this turn runs in the background (`copilot --resume -p`); "
+            "an open interactive window does not see this exchange."
+        )
     else:
         context = (
             "IMPORTANT: this turn runs in the background (`claude --resume -p`); "
@@ -129,6 +134,7 @@ class WakeDaemon:
         wake_timeout: int = 120,
         claude_bin: str | None = None,
         codex_bin: str | None = None,
+        copilot_bin: str | None = None,
         allowed_tools: str = DEFAULT_ALLOWED_TOOLS,
         dry_run: bool = False,
         config: dict[str, Any] | None = None,
@@ -145,6 +151,7 @@ class WakeDaemon:
         self.wake_timeout = wake_timeout
         self.claude_bin = _resolve_bin("claude", claude_bin)
         self.codex_bin = _resolve_bin("codex", codex_bin)
+        self.copilot_bin = _resolve_bin("copilot", copilot_bin)
         self.allowed_tools = allowed_tools
         self.dry_run = dry_run
         self.config = config or {}
@@ -253,6 +260,21 @@ class WakeDaemon:
                 # Exit 0 means "queued": Codex runs it at once if idle, at the end of the
                 # current turn if busy, or when the conversation is next opened.
                 cmd = [self.codex_bin, "queue", "--thread", session_id, "--message", prompt]
+            elif client_type == "copilot-cli":
+                # Allow only agent-bus MCP tools; never pass --allow-all-tools.
+                cmd = [
+                    self.copilot_bin,
+                    "--resume",
+                    session_id,
+                    "-p",
+                    prompt,
+                    "--allow-tool",
+                    "agent-bus",
+                    "--deny-tool",
+                    "shell",
+                    "--deny-tool",
+                    "write",
+                ]
             else:
                 cmd = [
                     self.claude_bin,

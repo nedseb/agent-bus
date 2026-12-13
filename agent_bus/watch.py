@@ -98,11 +98,12 @@ def main() -> None:
     if not inferred_client:
         inferred_client = args.agent_id.split("@", 1)[0] if args.agent_id and "@" in args.agent_id else "antigravity"
 
-    if inferred_client == "codex":
-        # Codex is not woken when a background command ends: the watcher would mark messages
+    if inferred_client in ("codex", "copilot-cli"):
+        # These clients are not woken when a background command ends: the watcher would mark messages
         # as read without anyone seeing them, and make agent-bus-wake back off.
+        label = "Codex" if inferred_client == "codex" else "Copilot CLI"
         sys.stderr.write(
-            "[agent-bus-watch] not useful with Codex: hooks deliver messages during turns, "
+            f"[agent-bus-watch] not useful with {label}: hooks deliver messages during turns, "
             "and agent-bus-wake wakes the session (wake=true). Do not retry.\n"
         )
         sys.exit(2)

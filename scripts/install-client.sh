@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Configure Antigravity, Claude Code, and/or Codex on a machine to use agent-bus (MCP + hooks).
+# Configure Antigravity, Claude Code, Codex, and/or Copilot CLI on a machine to use agent-bus (MCP + hooks).
 # Usage:
-#   ./scripts/install-client.sh --url https://<host>.<tailnet>.ts.net:8765 [--token <TOKEN>] [--only antigravity|claude|codex] [--with-wake]
+#   ./scripts/install-client.sh --url https://<host>.<tailnet>.ts.net:8765 [--token <TOKEN>] [--only antigravity|claude|codex|copilot-cli] [--with-wake]
 
 URL=""
 TOKEN=""
@@ -280,7 +280,70 @@ PY
   echo "[agent-bus] Codex skill installed: $HOME/.codex/skills/bus-watch/SKILL.md"
 fi
 
-# 3. Optional: install systemd --user wake daemon for idle Claude Code and Codex sessions
+# 4. Configure GitHub Copilot CLI (~/.copilot/mcp-config.json + ~/.copilot/hooks/agent-bus.json)
+if [[ -z "$ONLY" || "$ONLY" == "copilot-cli" ]]; then
+  python3 - "$HOME/.copilot" "$BIN_DIR" <<'PY'
+import json, sys
+from pathlib import Path
+
+copilot_dir = Path(sys.argv[1])
+bin_dir = Path(sys.argv[2])
+hooks_dir = copilot_dir / "hooks"
+hooks_dir.mkdir(parents=True, exist_ok=True)
+
+def load_json_or_empty(path: Path) -> dict:
+    if not path.is_file():
+        return {}
+    raw = path.read_text(encoding="utf-8").strip()
+    return json.loads(raw) if raw else {}
+
+# 4a. Upsert agent-bus MCP server in ~/.copilot/mcp-config.json
+mcp_path = copilot_dir / "mcp-config.json"
+mcp = load_json_or_empty(mcp_path)
+mcp.setdefault("mcpServers", {})["agent-bus"] = {
+    "type": "local",
+    "command": str(bin_dir / "agent-bus-mcp"),
+    "args": ["--client", "copilot-cli"],
+    "tools": ["*"],
+}
+mcp_path.write_text(json.dumps(mcp, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+# 4b. Write dedicated hook file ~/.copilot/hooks/agent-bus.json
+hooks_path = hooks_dir / "agent-bus.json"
+hook_bin = bin_dir / "agent-bus-hook"
+hooks_doc = {
+    "version": 1,
+    "hooks": {
+        "userPromptSubmitted": [
+            {
+                "type": "command",
+                "bash": f"{hook_bin} --client copilot-cli --event userPromptSubmitted",
+                "timeoutSec": 5,
+            }
+        ],
+        "postToolUse": [
+            {
+                "type": "command",
+                "bash": f"{hook_bin} --client copilot-cli --event postToolUse",
+                "matcher": ".*",
+                "timeoutSec": 5,
+            }
+        ],
+        "agentStop": [
+            {
+                "type": "command",
+                "bash": f"{hook_bin} --client copilot-cli --event agentStop",
+                "timeoutSec": 5,
+            }
+        ],
+    },
+}
+hooks_path.write_text(json.dumps(hooks_doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+print(f"[agent-bus] Copilot CLI configured: {mcp_path} and {hooks_path}")
+PY
+fi
+
+# 5. Optional: install systemd --user wake daemon for idle Claude Code, Codex and Copilot CLI sessions
 if [[ "$WITH_WAKE" -eq 1 ]]; then
   SYSTEMD_DIR="$HOME/.config/systemd/user"
   mkdir -p "$SYSTEMD_DIR"
