@@ -7,9 +7,10 @@ import json
 import os
 import sys
 import time
+import traceback
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 from .client import AgentBusClient, AgentBusError, UnknownTopicError
 from .config import (
@@ -25,6 +26,8 @@ from .format import approval_hint, hints, missed_line
 from .version import get_version
 
 PROTOCOL_VERSION = "2024-11-05"
+
+Default = TypeVar("Default", int, None)
 
 TOOLS: list[dict[str, Any]] = [
     {
@@ -283,6 +286,23 @@ def _detect_repo() -> str:
         return ""
 
 
+class BadArgumentError(ValueError):
+    """An agent gave a tool a value that it cannot use."""
+
+
+def _integer(args: dict[str, Any], name: str, default: Default) -> int | Default:
+    """Return the argument `name` as an integer, or `default` when it is missing, null or empty."""
+    value = args.get(name)
+    if value is None or value == "":
+        return default
+    try:
+        if isinstance(value, bool):
+            raise TypeError
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        raise BadArgumentError(f"`{name}` must be an integer, not {value!r:.80}.") from None
+
+
 class MCPBusServer:
     """JSON-RPC 2.0 stdio MCP server for agent-bus."""
 
@@ -311,9 +331,13 @@ class MCPBusServer:
         return self.agent_id
 
     def handle_request(self, req: dict[str, Any]) -> dict[str, Any] | None:
+        if not isinstance(req, dict):
+            return None
         method = req.get("method")
         req_id = req.get("id")
-        params = req.get("params") or {}
+        params = req.get("params")
+        if not isinstance(params, dict):
+            params = {}
 
         # Notifications have no id and expect no response.
         if req_id is None:
@@ -336,9 +360,7 @@ class MCPBusServer:
             return self._ok(req_id, {"tools": TOOLS})
 
         if method == "tools/call":
-            name = params.get("name", "")
-            args = params.get("arguments") or {}
-            return self._ok(req_id, self._call_tool(name, args))
+            return self._ok(req_id, self._call_tool(params.get("name", ""), params.get("arguments") or {}))
 
         return {
             "jsonrpc": "2.0",
@@ -347,6 +369,8 @@ class MCPBusServer:
         }
 
     def _call_tool(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(args, dict):
+            return self._text("The arguments must be an object.", is_error=True)
         try:
             self._refresh_agent_id()
             if name == "bus_register":
@@ -420,7 +444,7 @@ class MCPBusServer:
                 if not to or not body:
                     return self._text("Both `to` and `body` are required.", is_error=True)
                 subject = str(args.get("subject") or "").strip()
-                reply_to = args.get("reply_to")
+                reply_to = _integer(args, "reply_to", None)
                 wake = bool(args.get("wake", False))
                 msg = self.client.send_message(
                     from_agent=self.agent_id,
@@ -464,7 +488,7 @@ class MCPBusServer:
 
             if name == "bus_check_inbox":
                 mark_read = bool(args.get("mark_read", True))
-                limit = int(args.get("limit", 50))
+                limit = _integer(args, "limit", 50)
                 inbox = self.client.fetch_inbox_full(
                     agent_id=self.agent_id,
                     mark_read=mark_read,
@@ -479,7 +503,7 @@ class MCPBusServer:
                 return self._text(self._with_missed(text, inbox.get("missed", {})))
 
             if name == "bus_wait_for_message":
-                timeout_s = max(1, min(120, int(args.get("timeout_seconds", 30))))
+                timeout_s = max(1, min(120, _integer(args, "timeout_seconds", 30)))
                 expected_from = str(args.get("from_agent") or "").strip()
                 deadline = time.monotonic() + timeout_s
                 missed: dict[str, int] = {}
@@ -510,7 +534,7 @@ class MCPBusServer:
                     time.sleep(1.5)
 
             if name == "bus_history":
-                limit = max(1, min(100, int(args.get("limit", 20))))
+                limit = max(1, min(100, _integer(args, "limit", 20)))
                 topic = str(args.get("topic") or "").strip()
                 msgs = self.client.list_messages(agent_id=self.agent_id, limit=limit, topic=topic)
                 if not msgs:
@@ -527,6 +551,11 @@ class MCPBusServer:
             return self._text(f"{exc} {existing} {advice}".strip(), is_error=True)
         except AgentBusError as exc:
             return self._text(f"agent-bus error: {exc}", is_error=True)
+        except BadArgumentError as exc:
+            return self._text(str(exc), is_error=True)
+        except Exception as exc:  # an error that stops this process takes the bus away from the whole session
+            traceback.print_exc()
+            return self._text(f"agent-bus error: {type(exc).__name__}: {exc}", is_error=True)
 
     @staticmethod
     def _with_missed(text: str, missed: dict[str, int]) -> str:
