@@ -8,4 +8,4 @@ Each behavior starts with a test that fails without it.
 - [x] 1.4 Unknown state, and current name
 - [x] 2.1 Same words in `bus_list_agents` and `agent-bus-status`; verify an older server and the word `watching`
 - [x] 2.2 Page in French and English; verify in a browser
-- [ ] 3.1 Review by another agent, `make ci` and archive
+- [x] 3.1 Review by another agent, `make ci` and archive

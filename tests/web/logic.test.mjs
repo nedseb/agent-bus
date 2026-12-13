@@ -309,7 +309,7 @@ test("the page says when a message will be read, and what can be woken", () => {
   const say = (to) => Object.values(delivery(to, bus, t)).slice(0, 2);
   assert.deepEqual(say("claude@pc:a"), [t("readWorking"), ""]);
   assert.deepEqual(say("claude@pc:b"), [t("readWatching"), ""]);
-  assert.deepEqual(say("codex@pc:c"), [t("readIdle"), "Wake it now"]);
+  assert.deepEqual(say("codex@pc:c"), [t("readAway"), "Wake it now"]);
   assert.deepEqual(say("vscode@pc:e"), [t("readIdle"), "Wake it now"]);
   assert.deepEqual(say("codex@pc:f"), [t("readUnreported"), ""]);
   assert.deepEqual(say("copilot-cli@pc:d"), [t("readOffline"), ""]);
