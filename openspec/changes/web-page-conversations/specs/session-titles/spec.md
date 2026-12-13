@@ -1,0 +1,31 @@
+# Spec Delta
+
+## ADDED Requirements
+
+### Requirement: The bus learns the title of a conversation
+The hooks SHALL send the bus the title that the client gave to the conversation of the session, for Claude Code, Codex,
+Copilot, Antigravity and OpenCode. A new title MUST replace the previous one at the next activity of the session.
+
+#### Scenario: Titled conversation
+- **WHEN** a Codex conversation is titled "Review of the installer" and its hooks run
+- **THEN** the bus knows this title for this session
+
+#### Scenario: Renamed conversation
+- **WHEN** the user renames the conversation and sends a message in it
+- **THEN** the bus knows the new title
+
+### Requirement: A missing title never disturbs the agent
+When a title is absent, unreadable or slow to read, the hook MUST behave as without titles: messages are delivered, and
+the agent sees no error.
+
+#### Scenario: Unknown file format
+- **WHEN** an update of a client changes the file that holds the titles
+- **THEN** the session receives its messages as before, and has no title
+
+### Requirement: The user can keep titles private
+The hooks SHALL NOT send titles when the user turned this off in the configuration, and the bus MUST then forget the
+title that it knew for the session.
+
+#### Scenario: Titles turned off
+- **WHEN** the user sets `share_titles` to `false` and a titled session is active again
+- **THEN** the page names this session without its title
