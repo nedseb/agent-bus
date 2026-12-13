@@ -172,13 +172,14 @@ class EnvironmentTest(IdentityTestCase):
                     self.assertEqual(self.name_of(self.server(client)), f"{client}@{short_hostname()}")
 
     def test_a_conversation_changed_in_the_same_window(self) -> None:
-        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": A}):
-            server = self.server("claude")
-            self.hook("claude", A)
-            self.hook("claude", B)  # after /clear, the environment of the server stays
-            self.assertEqual(self.name_of(server), session_agent_id("claude", B))
-            self.hook("claude", A)
-            self.assertEqual(self.name_of(server), session_agent_id("claude", A))
+        for client, variable in (("claude", "CLAUDE_CODE_SESSION_ID"), ("copilot-cli", "COPILOT_AGENT_SESSION_ID")):
+            with self.subTest(client=client), mock.patch.dict(os.environ, {variable: A}):
+                server = self.server(client)
+                self.hook(client, A)
+                self.hook(client, B)  # after /clear, the environment of the server stays
+                self.assertEqual(self.name_of(server), session_agent_id(client, B))
+                self.hook(client, A)
+                self.assertEqual(self.name_of(server), session_agent_id(client, A))
 
     def test_without_a_known_process_the_environment_comes_first(self) -> None:
         cfg = load_config(self.config)
