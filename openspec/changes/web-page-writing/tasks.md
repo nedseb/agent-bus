@@ -18,4 +18,4 @@ Each task starts with a test that fails without it.
 - [x] 3.1 Write to a session, a topic or everyone; verify in a browser
 - [x] 3.2 Reply, stop waiting, questions to the user first, notifications; verify in a browser
 - [x] 3.3 Both languages, both themes, 360 pixels and the keyboard; verify in a browser
-- [ ] 3.4 README, description of the tools, `make ci`, review by another agent and archive
+- [x] 3.4 README, description of the tools, `make ci`, review by another agent and archive

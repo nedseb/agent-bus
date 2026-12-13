@@ -561,6 +561,7 @@ function writeForm(key, { label, choices, proposed, options, follows, warns }) {
     return h("textarea", { rows: 3, required: true, "aria-label": label, placeholder: label, oninput: typed, onkeydown: shortcut });
   });
   if (area.value !== draft.text) area.value = draft.text;
+  area.readOnly = draft.sending; // what is typed meanwhile would be lost
   sync(writing, area);
 
   const expectText = { one: t(group ? "expectOneOf" : "expectOne"), everyone: t("expectEveryone"), "": t("expectNone") };

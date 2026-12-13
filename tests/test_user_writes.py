@@ -198,6 +198,15 @@ class ToTheUserTest(WritingTestCase):
         self.request("POST", "/web/seen", {"view": "all", "last": between}, cookie=self.cookie)
         self.assertEqual((self.status(message), self.status(between)), ("read", "unread"))
 
+    def test_what_was_written_to_the_user_before_the_first_sign_in_is_new(self) -> None:
+        self.execute("DELETE FROM user_seen")
+        self.send("codex@h:b", "claude@h:a")
+        message = self.send("codex@h:b", "user")
+        self.sign_in()
+        self.assertEqual(
+            (self.show()["unseen"], [m["message"] for m in self.show()["awaited"]["messages"]]), (1, [message])
+        )
+
     def test_an_old_question_is_filed_as_older(self) -> None:
         question = self.ask("codex@h:b", "user")
         self.age(25 * HOUR, question)

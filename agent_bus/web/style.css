@@ -208,6 +208,7 @@ h1 circle:first-of-type { fill: currentColor; }
 .write input { width: 18px; height: 18px; margin: 0; accent-color: var(--work); }
 .write button { min-height: 40px; padding: 6px 20px; border-radius: 20px; background: var(--ink); color: var(--panel); font: 600 17px var(--title); }
 .write p.error { color: var(--ink); font-weight: 600; }
+.its small { white-space: nowrap; }
 .its { margin-top: 8px; }
 .its h3 { margin-bottom: 6px; font-size: 18px; }
 .its a { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; }

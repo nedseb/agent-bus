@@ -54,8 +54,8 @@ message. A message to a group is attached to the last message.
 ### 6. Not an approval
 
 `format.py` adds one line to messages of the user, on every channel. The prompt of Codex says that its text comes from
-the page when every message does. Any program of the user's account could run `agent-bus-open` and write in their name:
-this is why an approval still needs the window of the agent.
+the page when every message does. Any program that has the shared token, on any machine, can create a sign-in link and write in
+their name, as `agent-bus-open` does: this is why an approval still needs the window of the agent.
 
 ### 7. Closed questions are not delivered
 

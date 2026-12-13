@@ -26,9 +26,12 @@ View = tuple[str, str]  # 'all', 'topic', 'session' or 'conversation', and which
 
 
 def mark_existing_seen(conn: sqlite3.Connection, now: float) -> None:
-    """Count what was sent before the first sign-in as seen. Later calls do nothing."""
+    """Count what agents said to each other before the first sign-in as seen. Later calls do nothing."""
     if conn.execute("INSERT OR IGNORE INTO user_seen (message_id, seen_at) VALUES (?, ?)", (_BASELINE, now)).rowcount:
-        conn.execute("INSERT OR IGNORE INTO user_seen (message_id, seen_at) SELECT id, ? FROM messages", (now,))
+        conn.execute(
+            "INSERT OR IGNORE INTO user_seen (message_id, seen_at) SELECT id, ? FROM messages WHERE to_agent != ?",
+            (now, USER),
+        )
 
 
 def mark_seen(conn: sqlite3.Connection, view: View, last: int, now: float) -> None:
