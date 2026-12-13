@@ -8,7 +8,7 @@ the user settles it. Requests between agents keep their own rule.
 
 #### Scenario: Reply that solves nothing
 - **WHEN** the user asks every session "Who owns PR #123?" and one replies "Not mine"
-- **THEN** the question shows "1 reply" and stays in the "Waiting" filter
+- **THEN** the question shows "1 reply" and stays in progress
 
 #### Scenario: Settled before being read
 - **WHEN** the user settles a question that two recipients have not read
@@ -24,8 +24,8 @@ it because they were not seen in the last 24 hours, with their folder, task and 
 - **THEN** the question says that three inactive sessions did not receive it, and lists them
 
 ### Requirement: Messages to the user stand out
-The page SHALL show "Waiting for you" on a request to the user without a reply, put it first in the "Waiting" filter
-with the awaited approvals, and never fold a message from or to the user.
+The page SHALL show "Waiting for you" on a request to the user without a reply, put its conversation
+at the top of the list with the awaited approvals, and never fold a message from or to the user.
 
 #### Scenario: Request to the user
 - **WHEN** an agent sends the user a request that has no reply yet

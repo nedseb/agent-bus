@@ -4,17 +4,21 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import {
-  arrange,
-  arrangeWaiting,
+  address,
+  approvalEntries,
   decisionsAwaited,
-  describe,
   firstLines,
-  linkify,
-  merge,
+  lineColor,
   newDecisions,
+  peopleNames,
   pickLanguage,
+  progress,
+  readAddress,
   sessionNames,
   sessionsAwaiting,
+  stops,
+  subjectChange,
+  who,
 } from "../../agent_bus/web/logic.js";
 import { TEXTS, translator } from "../../agent_bus/web/texts.js";
 
@@ -26,43 +30,11 @@ const agent = (client, session, task = "", fields = {}) => ({
   machine: "pc",
   folder: "x",
   since: 7,
+  identified: true,
   ...fields,
 });
-const message = (id, fields = {}) => ({
-  id,
-  from: "claude@pc:a",
-  to: "codex@pc:b",
-  topic: "",
-  body: "",
-  reply_to: null,
-  expects_reply: "",
-  status: { state: "unread", read: 0, total: 1, answered: 0, recipients: [] },
-  ...fields,
-});
-const ids = (threads) => threads.map((t) => [t.message.id, ...t.replies.map((r) => r.id)]);
-
-test("addresses become links, and nothing else does", () => {
-  assert.deepEqual(linkify("see https://a.b/c?d=1#e, then http://x.y."), [
-    "see ",
-    { url: "https://a.b/c?d=1#e" },
-    ", then ",
-    { url: "http://x.y" },
-    ".",
-  ]);
-  assert.deepEqual(linkify("(https://a.b/c_(d)) `https://a.b`"), [
-    "(",
-    { url: "https://a.b/c_(d)" },
-    ") `",
-    { url: "https://a.b" },
-    "`",
-  ]);
-  for (const text of ["javascript:alert(1)", "file:///etc/passwd", "<img src=x onerror=alert(1)>", "https://", ""]) {
-    assert.deepEqual(linkify(text).filter((part) => typeof part !== "string"), [], text);
-    assert.equal(linkify(text).join(""), text);
-  }
-});
-
-const at = (seconds) => `at ${seconds}`;
+const labels = { when: (seconds) => `at ${seconds}`, unidentified: "unidentified session" };
+const texts = (names) => Object.fromEntries([...names].map(([id, { text }]) => [id, text]));
 
 test("a session is named by its task, or its title, or its folder and first time", () => {
   const names = sessionNames(
@@ -74,26 +46,31 @@ test("a session is named by its task, or its title, or its folder and first time
       "copilot-vscode@pc:5": agent("copilot-vscode", "s5", "docs"),
       "opencode@pc:6": agent("opencode", "s6", "", { folder: "" }),
       "new-client@pc:7": agent("new-client", "s7", "docs"),
+      "codex@pc": agent("codex", "codex@pc", "", { identified: false }),
+      "claude@pc": agent("claude", "claude@pc", "wiki", { identified: false }),
     },
-    at,
+    labels,
   );
-  assert.deepEqual(Object.fromEntries(names), {
+  assert.deepEqual(texts(names), {
     "codex@pc:1": "Codex · review",
-    "codex@pc:2": "Codex · Review of the installer · x",
-    "claude@pc:3": "Claude · x · at 7",
-    "copilot-cli@pc:4": "Copilot · x · at 7",
+    "codex@pc:2": "Codex · Review of the installer",
+    "claude@pc:3": "Claude · x, at 7",
+    "copilot-cli@pc:4": "Copilot · x, at 7",
     "copilot-vscode@pc:5": "Copilot (VS Code) · docs",
-    "opencode@pc:6": "OpenCode · pc · at 7",
+    "opencode@pc:6": "OpenCode · pc, at 7",
     "new-client@pc:7": "new-client · docs",
+    "codex@pc": "Codex · unidentified session",
+    "claude@pc": "Claude · wiki",
   });
+  assert.deepEqual(names.get("codex@pc:1"), { client: "Codex", name: "review", text: "Codex · review" });
 });
 
 test("a long title is cut in the name", () => {
-  const name = (title) => sessionNames({ a: agent("codex", "s1", "", { title }) }, at).get("a");
-  assert.equal(name("a".repeat(40)), `Codex · ${"a".repeat(40)} · x`);
-  assert.equal(name("Fix the login page on small screens and check it"), "Codex · Fix the login page on small screens and… · x");
-  assert.equal(name("a".repeat(41)), `Codex · ${"a".repeat(39)}… · x`);
-  assert.equal(name("😀".repeat(41)), `Codex · ${"😀".repeat(39)}… · x`);
+  const name = (title) => sessionNames({ a: agent("codex", "s1", "", { title }) }, labels).get("a").name;
+  assert.equal(name("a".repeat(60)), "a".repeat(60));
+  assert.equal(name(`${"word ".repeat(11)}words and more`), `${"word ".repeat(11).trim()}…`);
+  assert.equal(name("a".repeat(61)), `${"a".repeat(59)}…`);
+  assert.equal(name("😀".repeat(61)), `${"😀".repeat(59)}…`);
 });
 
 test("two sessions never share a name, but two names of a session can", () => {
@@ -102,138 +79,197 @@ test("two sessions never share a name, but two names of a session can", () => {
       "codex@pc:01": agent("codex", "s1", "review", { since: 1 }),
       "codex@pc:02": agent("codex", "s2", "review", { since: 2 }),
       "codex@pc:03": agent("codex", "s3", "", { title: "Same", since: 3 }),
-      "codex@pc:04": agent("codex", "s4", "", { title: "Same", since: 4 }),
+      "claude@pc:04": agent("claude", "s4", "", { title: "Same", since: 4 }),
       "claude@pc:05": agent("claude", "s5", "docs"),
       "claude@pc:docs": agent("claude", "s5", "docs"),
       "claude@pc1:06": agent("claude", "s6", "", { machine: "pc1" }),
       "claude@pc2:06": agent("claude", "s7", "", { machine: "pc2" }),
     },
-    at,
+    labels,
   );
-  assert.deepEqual(Object.fromEntries(names), {
+  assert.deepEqual(texts(names), {
     "codex@pc:01": "Codex · review (at 1)",
     "codex@pc:02": "Codex · review (at 2)",
-    "codex@pc:03": "Codex · Same · x (at 3)",
-    "codex@pc:04": "Codex · Same · x (at 4)",
+    "codex@pc:03": "Codex · Same",
+    "claude@pc:04": "Claude · Same",
     "claude@pc:05": "Claude · docs",
     "claude@pc:docs": "Claude · docs",
-    "claude@pc1:06": "claude@pc1:06",
-    "claude@pc2:06": "claude@pc2:06",
+    "claude@pc1:06": "Claude · claude@pc1:06",
+    "claude@pc2:06": "Claude · claude@pc2:06",
   });
 });
 
-test("a name chosen by a session never hides another one", () => {
-  const names = sessionNames(
-    { "Codex · docs": agent("claude", "s1"), b: agent("claude", "s2"), c: agent("codex", "s3", "docs") },
-    at,
-  );
-  assert.deepEqual([...names.values()], ["Codex · docs", "b", "c"]);
+const agents = {
+  "claude@pc:a": agent("claude", "sa", "web page"),
+  "claude@pc:b": agent("claude", "sb", "measures"),
+  "claude@pc:a2": agent("claude", "sa", "web page"),
+  "codex@pc:c": agent("codex", "sc", "installer"),
+  "copilot-cli@pc:d": agent("copilot-cli", "sd"),
+};
+const names = sessionNames(agents, labels);
+const t = translator("en");
+const conversation = (fields) => ({ id: 1, to: "", people: ["claude@pc:a", "codex@pc:c"], count: 1, pending: [], approvals: [], ...fields });
+
+test("in a conversation the client is enough, unless two of its sessions take part", () => {
+  const short = (ids) => Object.fromEntries(peopleNames(ids, names, agents));
+  assert.deepEqual(short(["claude@pc:a", "codex@pc:c", "claude@pc:a2"]), {
+    "claude@pc:a": { client: "Claude", detail: "" },
+    "codex@pc:c": { client: "Codex", detail: "" },
+    "claude@pc:a2": { client: "Claude", detail: "" },
+  });
+  assert.deepEqual(short(["claude@pc:a", "claude@pc:b", "codex@pc:c"]), {
+    "claude@pc:a": { client: "Claude", detail: "web page" },
+    "claude@pc:b": { client: "Claude", detail: "measures" },
+    "codex@pc:c": { client: "Codex", detail: "" },
+  });
+  assert.deepEqual(short(["gone@pc:x"]), { "gone@pc:x": { client: "gone@pc:x", detail: "" } });
 });
 
-test("replies go under their question, whatever their depth", () => {
-  const list = [message(1), message(2), message(3, { reply_to: 1 }), message(4, { reply_to: 3 }), message(5, { reply_to: 2 })];
-  assert.deepEqual(ids(arrange(list)), [[1, 3, 4], [2, 5]]);
+test("who takes part in a conversation, in words", () => {
+  const say = (fields, language = "en") => who(conversation(fields), names, agents, translator(language), language);
+  assert.equal(say({}), "Claude and Codex");
+  assert.equal(say({ count: 3 }), "Claude and Codex, 3 messages");
+  assert.equal(say({ count: 3 }, "fr"), "Claude et Codex, 3 messages");
+  assert.equal(say({ people: ["claude@pc:a", "codex@pc:c", "copilot-cli@pc:d"] }), "Claude, Codex, and Copilot");
+  assert.equal(say({ people: ["claude@pc:a", "claude@pc:b", "codex@pc:c"] }), "2 Claude and Codex");
+  assert.equal(say({ people: ["claude@pc:a", "claude@pc:a2"] }), "Claude");
+  assert.equal(say({ to: "#wiki", people: ["claude@pc:a"] }), "Claude to the group wiki");
+  assert.equal(say({ to: "all", people: ["claude@pc:a"] }, "fr"), "Claude à tout le monde");
+  assert.equal(say({ to: "#wiki", count: 2 }), "Claude to the group wiki, 2 messages");
 });
 
-test("a reply to a message that is not loaded stays at its own date", () => {
-  assert.deepEqual(ids(arrange([message(8), message(9, { reply_to: 2 }), message(10, { reply_to: 9 })])), [[8], [9, 10]]);
+const pending = (fields) => ({ request: 1, to: "codex@pc:c", expects_reply: "one", answered: 0, total: 1, missing: ["codex@pc:c"], ...fields });
+const everyone = (answered, missing, total = answered + missing.length) =>
+  pending({ to: "#wiki", expects_reply: "everyone", answered, total, missing });
+
+test("what a conversation waits for, in words", () => {
+  const say = (...list) => progress(conversation({ pending: list }), names, agents, t, "en");
+  assert.equal(say(), "");
+  assert.equal(say(pending()), "Waiting for Codex");
+  assert.equal(say(pending({ to: "#wiki", total: 3, missing: ["codex@pc:c", "claude@pc:b", "copilot-cli@pc:d"] })), "Waiting for an answer");
+  assert.equal(say(pending({ to: "#wiki", total: 0, missing: [] })), "No active session received it");
+  assert.equal(say(everyone(2, ["codex@pc:c"])), "2 of 3 replies, missing: Codex");
+  assert.equal(say(everyone(0, ["codex@pc:c", "copilot-cli@pc:d"])), "0 of 2 replies, missing: Codex and Copilot");
+  assert.equal(say(everyone(1, ["claude@pc:a", "claude@pc:b"])), "1 of 3 replies, missing: 2 Claude");
+  assert.equal(say(pending({ missing: [] })), ""); // the only person asked waits for the user
+  assert.equal(say(everyone(2, [], 3)), "2 of 3 replies");
+  assert.equal(say(pending(), everyone(2, ["codex@pc:c"])), "2 of 3 replies, missing: Codex"); // the last request
 });
 
-test("waiting requests: approvals first, abandoned ones apart", () => {
-  const state = (name) => ({ ...message(0).status, state: name });
-  const request = (id, name, older = false) => message(id, { expects_reply: "one", older, status: state(name) });
-  const list = [
-    request(1, "unread", true),
-    request(2, "waiting"),
-    request(3, "needs_user"),
-    message(4, { reply_to: 3 }),
-    request(5, "needs_user", true),
-  ];
-  const { current, older } = arrangeWaiting(list);
-  assert.deepEqual(ids(current), [[3, 4], [2]]);
-  assert.deepEqual(ids(older), [[5], [1]]);
+test("each missing reply has its stop", () => {
+  const of = (...list) => stops(conversation({ pending: list }), names, agents, t);
+  const texts = (...list) => of(...list).missing.map((stop) => stop.text);
+  assert.deepEqual(of(), { answered: 0, missing: [] });
+  assert.deepEqual(of(pending()), { answered: 1, missing: [{ agent: "codex@pc:c", text: "Reply expected from Codex" }] }); // the question itself
+  assert.deepEqual(of(everyone(2, ["codex@pc:c"])), { answered: 2, missing: [{ agent: "codex@pc:c", text: "Reply expected from Codex" }] });
+  assert.deepEqual(texts(pending({ to: "#wiki", total: 2, missing: ["codex@pc:c", "claude@pc:b"] })), ["A reply is expected"]);
+  assert.deepEqual(texts(everyone(0, ["claude@pc:a", "claude@pc:b"])), ["Reply expected from Claude (web page)", "Reply expected from Claude (measures)"]);
+  const many = Array.from({ length: 7 }, (_, i) => `codex@pc:${i}`);
+  assert.deepEqual(of(everyone(1, many.slice(0, 5))).missing.length, 5);
+  assert.deepEqual(of(everyone(0, many)), { answered: 0, missing: [{ agent: null, text: "7 replies expected" }] });
+  assert.deepEqual(texts(pending(), everyone(0, ["codex@pc:c"])), ["Reply expected from Codex"]); // one stop per person
 });
 
-test("a waiting request that is itself a reply keeps its own entry", () => {
-  const waiting = { ...message(0).status, state: "waiting" };
-  const list = [
-    message(1, { expects_reply: "one", older: false, status: waiting }),
-    message(2, { expects_reply: "one", older: false, status: waiting, reply_to: 1 }),
-  ];
-  assert.deepEqual(ids(arrangeWaiting(list).current), [[1, 2], [2]]);
-});
-
-test("the state of a message in words", () => {
-  const t = translator("en");
-  const names = new Map([["codex@pc:b", "Codex"], ["claude@pc:a", "Claude"]]);
-  const person = (reply, read = true, agent_id = "codex@pc:b") => ({ agent_id, reply, read });
-  const say = (fields, state, people, counts = {}) =>
-    describe(message(1, { ...fields, status: { state, read: 0, answered: 0, total: people.length, recipients: people, ...counts } }), names, t).text;
-  const one = { expects_reply: "one" };
-  const group = { to: "#wiki", expects_reply: "one" };
-  const everyone = { to: "#wiki", expects_reply: "everyone" };
-  assert.equal(say({}, "unread", [person("", false)]), "Not read yet");
-  assert.equal(say({}, "read", [person("")]), "Read");
-  assert.equal(say({ to: "#wiki" }, "unread", [person(""), person("", false)], { read: 1 }), "Read by 1 of 2");
-  assert.equal(say({ to: "#wiki" }, "read", []), "No active session received it");
-  assert.equal(say(one, "unread", [person("", false)]), "Not read yet");
-  assert.equal(say(one, "waiting", [person("")]), "Waiting for Codex");
-  assert.equal(say(one, "needs_user", [person("needs_user")]), "Codex waits for your approval");
-  assert.equal(say(one, "answered", [person("answered")]), "Answered by Codex");
-  assert.equal(say(one, "closed", [person("")]), "Closed");
-  assert.equal(say(group, "waiting", [person(""), person("", false)], { read: 1 }), "Waiting for an answer · read by 1 of 2");
-  assert.equal(say(group, "answered", [person("answered"), person("", false, "claude@pc:a")]), "Answered by Codex");
-  assert.equal(say(everyone, "waiting", [person("answered"), person("answered"), person("")], { answered: 2 }), "2 of 3 answered");
-  assert.equal(
-    say(everyone, "needs_user", [person("answered", true, "claude@pc:a"), person("needs_user")], { answered: 1 }),
-    "1 of 2 answered · Codex waits for your approval",
-  );
+test("a subject is shown again only when it changes", () => {
+  assert.equal(subjectChange("Login", "Login"), false);
+  assert.equal(subjectChange("Login", "Re: login"), false);
+  assert.equal(subjectChange("RE: re: Login", "Login"), false);
+  assert.equal(subjectChange("Login", ""), false);
+  assert.equal(subjectChange("Login", "Installer"), true);
 });
 
 test("long messages are cut at a line or a word", () => {
   assert.equal(firstLines("short\nmessage"), null);
   assert.equal(firstLines(Array.from({ length: 20 }, (_, i) => `line ${i}`).join("\n")).split("\n").length, 6);
   const cut = firstLines("word ".repeat(800));
-  assert.ok(cut.length <= 600 && cut.endsWith("word"));
-  assert.ok(firstLines("x".repeat(4000)).length <= 600);
+  assert.ok(cut.length <= 601 && cut.endsWith("word…"));
+  assert.ok(firstLines("x".repeat(4000)).length <= 601);
   assert.equal(firstLines("a\nb\nc\nd\ne\nf\ng"), null); // hiding a single line would not help
+  const code = `\`\`\`sh\n${"line\n".repeat(20)}\`\`\``;
+  assert.ok(firstLines(code).endsWith("line\n```")); // a block that is cut stays a block
 });
 
-test("what waits for the user comes from replies and from reports", () => {
-  const waiting = {
-    approvals: [{ request: 1, reply: 2, agent: "codex@pc:a" }],
-    waits: [
-      { id: 2, agent: "codex@pc:new", question: "Merge?", older: false, gone: false, session: "s1" },
-      { id: 3, agent: "codex@pc:a", question: "Publish?", older: false, gone: true, session: "s2" },
-      { id: 4, agent: "claude@pc:c", question: "Old?", older: true },
+const state = {
+  conversations: [
+    { id: 1, title: "Merge it?", group: "approval", topic: "wiki", at: 90, approvals: [{ request: 1, reply: 2, agent: "codex@pc:c", at: 30 }, { request: 3, reply: 4, agent: "claude@pc:a", at: 40 }] },
+    { id: 5, title: "News", group: "recent", topic: "wiki", at: 95, approvals: [] },
+  ],
+  awaited: {
+    approvals: [
+      { request: 1, reply: 2, agent: "codex@pc:c", at: 30, conversation: 1 },
+      { request: 3, reply: 4, agent: "claude@pc:a", at: 40, conversation: 1 },
     ],
+    waits: [
+      { id: 2, agent: "codex@pc:c", question: "Publish?", older: false, gone: false, session: "sc", created_at: 20, topics: ["wiki"] },
+      { id: 3, agent: "codex@pc:c", question: "Rename?", older: false, gone: true, session: "sx", created_at: 50, topics: [] },
+      { id: 4, agent: "claude@pc:b", question: "Old?", older: true, gone: false, session: "sb", created_at: 10, topics: ["wiki"] },
+    ],
+  },
+};
+
+test("what waits for the user, oldest first, in the tabs it belongs to", () => {
+  const entries = (kind, value = "") => {
+    const { current, older } = approvalEntries(state, { kind, value });
+    return [current.map((e) => e.key), older.map((e) => e.key)];
   };
-  const decisions = decisionsAwaited(waiting);
+  assert.deepEqual(entries("all"), [["wait/2", "message/1", "wait/3"], ["wait/4"]]);
+  assert.deepEqual(entries("topic", "wiki"), [["wait/2", "message/1"], ["wait/4"]]);
+  assert.deepEqual(entries("session", "sx"), [["message/1", "wait/3"], []]); // the server chose the conversations
+  const [wait, message] = approvalEntries(state, { kind: "all", value: "" }).current;
+  assert.deepEqual([wait.title, wait.agents, wait.at], ["Publish?", ["codex@pc:c"], 20]);
+  assert.deepEqual([message.title, message.agents, message.at], ["Merge it?", ["codex@pc:c", "claude@pc:a"], 30]);
+});
+
+test("decisions of the user come from replies and from reports", () => {
+  const decisions = decisionsAwaited(state.awaited);
   assert.deepEqual(decisions, [
-    { key: "reply 2", agent: "codex@pc:a", gone: false, session: undefined, target: 1 },
-    { key: "wait 2", agent: "codex@pc:new", gone: false, session: "s1", target: "wait 2" },
-    { key: "wait 3", agent: "codex@pc:a", gone: true, session: "s2", target: "wait 3" },
+    { key: "reply 2", agent: "codex@pc:c", gone: false, session: undefined, target: "message/1" },
+    { key: "reply 4", agent: "claude@pc:a", gone: false, session: undefined, target: "message/1" },
+    { key: "wait 2", agent: "codex@pc:c", gone: false, session: "sc", target: "wait/2" },
+    { key: "wait 3", agent: "codex@pc:c", gone: true, session: "sx", target: "wait/3" },
   ]);
-  const agents = { "codex@pc:a": agent("codex", "s1"), "codex@pc:new": agent("codex", "s1") };
-  assert.equal(sessionsAwaiting(decisions, agents), 2);
-  assert.equal(sessionsAwaiting(decisions, {}), 3);
+  assert.equal(sessionsAwaiting(decisions, agents), 3); // Codex waits in two ways
+  assert.equal(sessionsAwaiting(decisions, {}), 4);
 });
 
 test("only decisions that were not known are new, and none when the page opens", () => {
-  const decision = (key) => ({ key, agent: "a", target: 1 });
+  const decision = (key) => ({ key, agent: "a", target: "wait/2" });
   assert.deepEqual(newDecisions(null, [decision("wait 2")]), []);
   assert.deepEqual(newDecisions(new Set(["wait 2"]), [decision("wait 2"), decision("reply 2")]), [decision("reply 2")]);
 });
 
-test("new pages are merged, and a hole in the history starts again", () => {
-  const known = new Map([1, 2, 3].map((id) => [id, message(id)]));
-  const changed = message(3, { seen: true });
-  const merged = merge(known, [changed, message(4)], true);
-  assert.deepEqual([...merged.keys()], [1, 2, 3, 4]);
-  assert.equal(merged.get(3), changed);
-  assert.deepEqual([...merge(known, [message(0), message(1)], true).keys()], [0, 1, 2, 3]);
-  assert.deepEqual([...merge(known, [message(8), message(9)], true).keys()], [8, 9]);
-  assert.deepEqual([...merge(known, [message(8)], false).keys()], [1, 2, 3, 8]); // nothing older exists: no hole
+test("addresses of the page, old ones included", () => {
+  const all = { kind: "all", value: "" };
+  for (const [hash, tab, open] of [
+    ["", all, null],
+    ["#all", all, null],
+    ["#waiting", all, null],
+    ["#nothing/x", all, null],
+    ["#topic/wiki", { kind: "topic", value: "wiki" }, null],
+    ["#topic/%E0%A4%A", all, null],
+    ["#topic/", all, null],
+    ["#topic/wiki/message/12", { kind: "topic", value: "wiki" }, "message/12"],
+    ["#all/message/12", all, "message/12"],
+    ["#all/wait/3", all, "wait/3"],
+    ["#all/message/x", all, null],
+    ["#all/other/3", all, null],
+    ["#session/a%2Fb%3Ac/message/1", { kind: "session", value: "a/b:c" }, "message/1"],
+  ]) {
+    assert.deepEqual(readAddress(hash), { tab, open }, hash);
+  }
+  for (const [tab, open] of [[all, null], [all, "wait/3"], [{ kind: "session", value: "a/b:é" }, "message/1"], [{ kind: "topic", value: "wiki" }, null]]) {
+    assert.deepEqual(readAddress(address(tab, open)), { tab, open });
+  }
+});
+
+test("a topic always has the same color, and no topic has none", () => {
+  assert.equal(lineColor(""), "");
+  assert.equal(lineColor("wiki"), lineColor("wiki"));
+  const colors = new Set(Array.from({ length: 50 }, (_, i) => lineColor(`topic-${i}`)));
+  assert.deepEqual([...colors].sort(), ["line-1", "line-2", "line-3", "line-4", "line-5"]);
+  const few = (...topics) => new Set(topics.map(lineColor)).size;
+  assert.equal(few("api", "backup", "website"), 3);
+  assert.ok(few("docs", "frontend", "backend", "infra") >= 3);
 });
 
 test("the page speaks the preferred language of the browser", () => {
@@ -250,18 +286,19 @@ test("both languages have the same texts, with the same blanks", () => {
   for (const key of Object.keys(TEXTS.en)) {
     assert.deepEqual(blanks(TEXTS.fr[key]), blanks(TEXTS.en[key]), key);
   }
-  assert.equal(translator("en")("messages", { n: 1 }), "1 new message");
-  assert.equal(translator("fr")("messages", { n: 2 }), "2 nouveaux messages");
+  assert.equal(translator("en")("messageCount", { n: 1 }), "1 message");
+  assert.equal(translator("fr")("messageCount", { n: 2 }), "2 messages");
   assert.throws(() => translator("en")("nothing"));
 });
 
-test("every text the page uses, and every error of the server, exists", () => {
+test("the page has the texts that it uses, and every error of the server, and no other", () => {
   const source = (name) => readFileSync(new URL(`../../agent_bus/${name}`, import.meta.url), "utf8");
-  const exists = (key) => key in TEXTS.en || `${key}_one` in TEXTS.en;
-  const used = [...(source("web/app.js") + source("web/logic.js")).matchAll(/\bt\("(\w+)"/g)].map((m) => m[1]);
-  assert.ok(used.length > 20);
-  for (const key of used) assert.ok(exists(key), key);
-  const errors = [...source("web.py").matchAll(/Refused\(HTTPStatus\.\w+, "(\w+)"\)/g)].map((m) => m[1]);
+  const errors = [...source("web.py").matchAll(/Refused\(HTTPStatus\.\w+, "(\w+)"\)/g)].map((m) => `error_${m[1]}`);
   assert.ok(errors.length > 5);
-  for (const code of errors) assert.ok(exists(`error_${code}`), code);
+  const scripts = source("web/app.js") + source("web/logic.js");
+  const used = [...scripts.matchAll(/\bt\(\s*"(\w+)"/g)].map((m) => m[1]);
+  assert.ok(used.length > 20);
+  const texts = new Set(Object.keys(TEXTS.en).map((key) => key.replace(/_(one|other)$/, "")));
+  for (const key of [...used, ...errors]) assert.ok(texts.has(key), key);
+  for (const key of texts) assert.ok(scripts.includes(`"${key}"`) || errors.includes(key) || key === "error_unreachable", `${key} is not used`);
 });

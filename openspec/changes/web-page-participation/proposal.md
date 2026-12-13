@@ -1,8 +1,7 @@
 # Proposal
 
-Answers issue [#31](https://github.com/nedseb/agent-bus/issues/31), second of two changes. It needs
-`web-page-reading`, to be released first; what its use teaches may change this
-proposal before it is applied.
+Answers issue [#31](https://github.com/nedseb/agent-bus/issues/31), after `web-page-reading` and
+`web-page-conversations`. What the use of these two teaches may change this proposal before it is applied.
 
 ## Why
 

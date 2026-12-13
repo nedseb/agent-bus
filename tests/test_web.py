@@ -6,6 +6,7 @@ import contextlib
 import http.client
 import io
 import json
+import re
 import sqlite3
 import tempfile
 import threading
@@ -285,6 +286,7 @@ class StaticFilesTest(WebTestCase):
             ("/static/app.js", "text/javascript; charset=utf-8"),
             ("/static/style.css", "text/css; charset=utf-8"),
             ("/static/icon.svg", "image/svg+xml"),
+            ("/static/barlow-600.woff2", "font/woff2"),
         ):
             reply = self.request("GET", path)
             self.assertEqual((reply.status, reply.headers["Content-Type"]), (200, kind), path)
@@ -294,7 +296,13 @@ class StaticFilesTest(WebTestCase):
         for path in ("/", "/static/app.js", "/web/state"):
             headers = self.request("GET", path).headers
             policy = headers["Content-Security-Policy"]
-            for rule in ("default-src 'none'", "script-src 'self'", "connect-src 'self'", "frame-ancestors 'none'"):
+            for rule in (
+                "default-src 'none'",
+                "script-src 'self'",
+                "font-src 'self'",
+                "connect-src 'self'",
+                "frame-ancestors 'none'",
+            ):
                 self.assertIn(rule, policy)
             self.assertNotIn("unsafe", policy)
             self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
@@ -305,6 +313,19 @@ class StaticFilesTest(WebTestCase):
         page = self.request("GET", "/").raw.decode()
         self.assertNotRegex(page, r"<style|style=|\son\w+=|https?://")
         self.assertNotRegex(page, r"<script(?![^>]*\ssrc=)")
+
+    def test_every_file_that_the_page_names_is_served(self) -> None:
+        named = set(re.findall(r"/static/[\w.-]+", self.request("GET", "/").raw.decode()))
+        named |= set(re.findall(r"/static/[\w.-]+", self.request("GET", "/static/style.css").raw.decode()))
+        pending = ["/static/app.js"]
+        while pending:
+            script = pending.pop()
+            named.add(script)
+            imports = re.findall(r'from "\./([\w.-]+)"', self.request("GET", script).raw.decode())
+            pending += [f"/static/{name}" for name in imports if f"/static/{name}" not in named]
+        self.assertGreaterEqual(len(named), 9)
+        for path in named:
+            self.assertEqual(self.request("GET", path).status, 200, path)
 
     def test_other_paths_are_refused(self) -> None:
         for path in ("/static/../web.py", "/static/%2e%2e/web.py", "/static/..%2fweb.py", "/static/x.js"):
