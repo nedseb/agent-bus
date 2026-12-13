@@ -36,7 +36,7 @@ Each task starts with a test that fails without it. `make ci` is green at the en
 
 - [x] 5.1 Full scenario on an isolated bus, with a 1.2 client among the agents: a request goes from "Not read yet" to "Waiting", to an awaited approval, then to "Answered"; verify each state in the page
 - [x] 5.2 Describe the page, its sign-in and its limits in the README, with a screenshot of invented messages; verify that the instructions work on a new installation
-- [ ] 5.3 `make ci` on Python 3.11 to 3.14
+- [x] 5.3 `make ci` on Python 3.11 to 3.14
 
 ## Workflow follow-up
 
