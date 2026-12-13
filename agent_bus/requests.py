@@ -7,6 +7,17 @@ from typing import Any
 
 EXPECTS = ("", "one", "everyone")  # nobody has to reply, one reply is enough, every recipient must reply
 
+# The reply `r` comes from the plain name of the client of `:agent`, on the same machine and in the same folder.
+# The MCP server of a session whose hooks do not run has no other name. A name that a known session uses is not
+# concerned: its key is then the identifier of this session.
+_UNIDENTIFIED = """EXISTS (
+    SELECT 1 FROM agents s
+    JOIN agents a ON a.client_type = s.client_type AND a.hostname = s.hostname AND a.repo = s.repo
+    WHERE s.agent_id = r.from_agent AND r.from_key = r.from_agent
+      AND s.agent_id = s.client_type || '@' || s.hostname
+      AND a.agent_id = :agent AND a.repo != ''
+)"""
+
 
 def _recipient_status(
     conn: sqlite3.Connection, message: sqlite3.Row, session_key: str, agent_id: str, direct: bool
@@ -21,10 +32,10 @@ def _recipient_status(
     }
     # Keys identify sessions, whatever their names. A direct message is for whoever holds the name.
     last_reply = conn.execute(
-        """
+        f"""
         SELECT r.id, r.awaiting_user FROM messages r
         WHERE r.reply_to = :message AND r.id > :message
-          AND (r.from_key = :key OR (:direct AND r.from_agent = :agent))
+          AND (r.from_key = :key OR (:direct AND (r.from_agent = :agent OR {_UNIDENTIFIED})))
           AND (  -- the reply must reach the session that asked
               r.to_agent = :asker
               OR (:asker_key != '' AND r.to_key = :asker_key)

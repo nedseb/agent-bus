@@ -447,6 +447,58 @@ class RequestStatusTest(TopicTestCase):
             self.send("b-docs", "a", reply_to=q)
             self.assertEqual(self.state(q), "answered")
 
+    def test_reply_under_the_client_name_answers_a_direct_request(self) -> None:
+        # The MCP server of a session without hooks only knows the name of its client
+        self.session("codex@h:b", "s-codex")
+        self.session("codex@h")
+        q = self.send("a", "codex@h:b", expects_reply="one")
+        self.send("codex@h", "a", reply_to=q, awaiting_user=True)
+        self.assertEqual(self.state(q), "needs_user")
+        self.send("codex@h", "a", reply_to=q)
+        status = self.status(q)
+        self.assertEqual((status["state"], status["read"]), ("answered", 1))
+        self.assertEqual(status["recipients"][0]["agent_id"], "codex@h:b")
+
+    def test_reply_under_another_name_does_not_answer(self) -> None:
+        self.session("codex@h:b", "s-codex")
+        self.session("codex@h:c", "s-other")  # an identified session
+        self.db.touch_agent("codex@g", "codex", "g", "steamicc")  # another machine
+        self.session("claude@h")  # another client
+        self.db.register_agent("reviewer", "codex", "h", repo="steamicc")  # a chosen name
+        q = self.send("a", "codex@h:b", expects_reply="one")
+        for sender in ("codex@h:c", "codex@g", "claude@h", "reviewer"):
+            with self.subTest(sender=sender):
+                self.send(sender, "a", reply_to=q)
+                self.assertEqual(self.state(q), "unread")
+
+    def test_reply_from_another_folder_does_not_answer(self) -> None:
+        for repo, sender_repo in (("steamicc", "r510"), ("", "")):
+            with self.subTest(repo=repo):
+                self.session("codex@h:b", "s-codex", repo=repo)
+                self.session("codex@h", repo=sender_repo)
+                self.execute("UPDATE agents SET repo = ? WHERE agent_id = 'codex@h:b'", repo)
+                self.execute("UPDATE agents SET repo = ? WHERE agent_id = 'codex@h'", sender_repo)
+                q = self.send("a", "codex@h:b", expects_reply="one")
+                self.send("codex@h", "a", reply_to=q)
+                self.assertEqual(self.state(q), "unread")
+
+    def test_client_name_taken_by_an_identified_session_does_not_answer(self) -> None:
+        self.session("codex@h:b", "s-codex")
+        self.session("codex@h", "s-other")
+        q = self.send("a", "codex@h:b", expects_reply="one")
+        self.send("codex@h", "a", reply_to=q)
+        self.assertEqual(self.state(q), "unread")
+
+    def test_nobody_agrees_in_place_of_a_group_member(self) -> None:
+        self.session("codex@h:b", "s-codex")
+        self.db.join_topic("codex@h:b", "cours")
+        self.session("codex@h")
+        for expected in ("one", "everyone"):
+            with self.subTest(expected=expected):
+                q = self.send("a", "#cours", expects_reply=expected)
+                self.send("codex@h", "a", reply_to=q)
+                self.assertEqual(self.state(q), "unread")
+
     def test_close_request(self) -> None:
         q = self.send("a", "b", expects_reply="one")
         self.assertTrue(self.db.close_request(q))
