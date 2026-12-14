@@ -17,8 +17,8 @@ from typing import Any
 
 from .config import (
     DEFAULT_CONFIG_DIR,
-    _proc_parent_and_comm,
     detect_ancestor_scope,
+    has_ended,
     load_config,
     short_hostname,
 )
@@ -284,9 +284,8 @@ def _remove_ended_processes(directory: Path) -> None:
         return
     with contextlib.suppress(OSError):
         for path in directory.glob("agent_id_*_pid_*"):
-            found = re.search(r"_pid_(\d+)(?:_(\d+))?\.(?:txt|sessions)$", path.name)
+            found = re.search(r"_(pid_\d+(?:_\d+)?)\.(?:txt|sessions)$", path.name)
             if not found or time.time() - path.stat().st_mtime < _ENDED_PROCESS_SECONDS:
                 continue
-            pid, started = int(found[1]), found[2] or ""
-            if not Path(f"/proc/{pid}").exists() or (started and _proc_parent_and_comm(pid)[2] != started):
+            if has_ended(found[1]):
                 path.unlink(missing_ok=True)

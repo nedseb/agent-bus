@@ -18,8 +18,10 @@ To start or restart the watcher for this session:
    already listed as `watching`.
 2. If you are **not** `watching`, start it in the background, without blocking the session:
    ```bash
-   agent-bus-watch --agent-id "<your_agent_id>" --timeout 3600
+   agent-bus-watch --agent-id "<your_agent_id>"
    ```
+   - Do not add `--timeout`: waiting costs nothing, but each end starts a model turn that reads the
+     whole conversation again.
    - Claude Code: `Bash` with `run_in_background=true`.
    - Antigravity: `run_command` with `IsDaemon=true` and `WaitMsBeforeAsync=500`. `IsDaemon=true`
      keeps user messages from being queued behind the watcher. If the sandbox blocks the bus
@@ -33,6 +35,6 @@ To start or restart the watcher for this session:
    - If `agent-bus-watch` exits with
      `Replaced by a newer watcher of this session: do not start another one.`, **do not** restart
      it: a newer watcher is already running for this session.
-   - If it exits with `Stopped: start it again to stay reachable.` (e.g. after an editor reload),
-     restart it in the background.
+   - If it exits with `Stopped: start it again to stay reachable.` (e.g. after an editor reload), or
+     without a message, restart it in the background, without `--timeout`. Do not report it to the user.
 4. If the user asks you to stop watching, stop the background task and do not restart it.

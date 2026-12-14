@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import signal
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -431,6 +435,34 @@ class WatcherTest(IdentityTestCase):
             watch.main()
         self.assertEqual(stopped.exception.code, 2)
         self.assertIn("--agent-id", "".join(str(c.args[0]) for c in stderr.write.call_args_list))
+
+    @unittest.skipUnless(Path("/proc/self/stat").is_file(), "requires /proc")
+    def test_the_watcher_stops_when_its_client_is_gone(self) -> None:
+        # The client is killed, and the shell between it and the watcher stays, as with Claude Code.
+        watcher = Path(__file__).resolve().parent.parent / "bin" / "agent-bus-watch"
+        name = session_agent_id("antigravity", A)
+        command = f"'{sys.executable}' '{watcher}' --agent-id '{name}' --interval 0.5 --config '{self.config}'; :"
+        client = self.dir / "agy"
+        client.write_text(f'#!/bin/sh\nsh -c "{command}" &\nwait\n', encoding="utf-8")
+        client.chmod(0o755)
+        environment = {k: v for k, v in os.environ.items() if k != "AGENT_BUS_SCOPE"}
+        with subprocess.Popen(
+            [str(client)], stdout=subprocess.PIPE, text=True, env=environment, start_new_session=True
+        ) as process:
+            try:
+                deadline = time.monotonic() + 10
+                while not self.db.list_agents() and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                self.assertTrue(self.db.list_agents(), "the watcher did not start")
+                process.kill()
+                process.wait()
+                self.db.send_message("claude@h:1", name, "Still there?")
+                output, _ = process.communicate(timeout=10)  # ends with the watcher
+            finally:
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(process.pid, signal.SIGKILL)
+        self.assertNotIn("Still there?", output)
+        self.assertEqual(len(self.db.fetch_inbox(name, mark_read=False)), 1)
 
 
 if __name__ == "__main__":

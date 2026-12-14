@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import socket
 from pathlib import Path
 from typing import Any
@@ -168,6 +169,20 @@ def detect_ancestor_scope(client_type: str) -> str:
             return f"pid_{pid}_{starttime}" if starttime else f"pid_{pid}"
         pid = ppid
     return ""
+
+
+def has_ended(scope: str) -> bool:
+    """Tell whether the process found by `detect_ancestor_scope` is gone.
+
+    Say no for any other scope, and where processes cannot be seen.
+    """
+    found = re.fullmatch(r"pid_(\d+)(?:_(\d+))?", scope)
+    if not found or not Path("/proc/self/stat").exists():
+        return False
+    pid, started = int(found[1]), found[2]
+    if not Path(f"/proc/{pid}").exists():
+        return True
+    return bool(started) and _proc_parent_and_comm(pid)[2] != started
 
 
 def folder_name(cwd: str | Path) -> str:

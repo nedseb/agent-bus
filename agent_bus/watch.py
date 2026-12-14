@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from .client import AgentBusClient, AgentBusError
-from .config import _proc_arguments, load_config, short_hostname
+from .config import _proc_arguments, detect_ancestor_scope, has_ended, load_config, short_hostname
 from .format import approval_hint, message_lines, missed_line
 from .identity import identify_caller, resolve_agent_id
 
@@ -148,6 +148,7 @@ def watch_once(
     client: AgentBusClient | None = None,
     missed: dict[str, int] | None = None,
     stop_event: threading.Event | None = None,
+    scope: str = "",
 ) -> list[dict[str, Any]]:
     """Wait for messages and return them.
 
@@ -157,6 +158,9 @@ def watch_once(
     When `stop_event` is set (for example on SIGTERM from a newer watcher), any in-flight inbox
     poll finishes so read messages are never dropped, and the loop exits cleanly before the next
     poll or immediately from the inter-poll wait.
+
+    `scope` is the process of the client. Once it is gone, nobody would see the messages: stop without
+    reading them.
     """
     cfg = load_config(config_path)
     resolved_id = agent_id or resolve_agent_id(client_type, cfg)
@@ -166,6 +170,8 @@ def watch_once(
 
     while True:
         if stop_event is not None and stop_event.is_set():
+            return []
+        if has_ended(scope):
             return []
         try:
             inbox = bus.fetch_inbox_full(
@@ -271,6 +277,7 @@ def main() -> None:
                 config_path=args.config,
                 missed=missed,
                 stop_event=stop_event,
+                scope=detect_ancestor_scope(inferred_client),
             )
     finally:
         signal.signal(signal.SIGTERM, previous_sigterm)
