@@ -132,7 +132,7 @@ session receives it only if its conversation is opened again within 24 hours.
 
 #### Scenario: The user writes to an absent session
 - **WHEN** the user writes from the page to a session that was last seen two days ago
-- **THEN** the message is accepted, and the page says since when the session is absent
+- **THEN** the page says that the session was not seen for a day and must come back within 24 hours, and accepts the message
 
 ### Requirement: A conversation is erased after 30 days
 The bus SHALL erase a conversation, with all its messages, 30 days after its last message or the last
