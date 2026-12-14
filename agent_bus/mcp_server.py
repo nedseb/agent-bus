@@ -347,7 +347,7 @@ class MCPBusServer:
             return self._ok(req_id, {})
 
         if method == "tools/list":
-            return self._ok(req_id, {"tools": TOOLS})
+            return self._ok(req_id, {"tools": self._tools()})
 
         if method == "tools/call":
             result = self._call_tool(
@@ -523,6 +523,22 @@ class MCPBusServer:
         except Exception as exc:  # an error that stops this process takes the bus away from the whole session
             traceback.print_exc()
             return self._text(f"agent-bus error: {type(exc).__name__}: {exc}", is_error=True)
+
+    def _tools(self) -> list[dict[str, Any]]:
+        """Return the tools, with the argument in which this client must say who calls, if it needs one."""
+        argument = client_facts(self.client_type).call_argument
+        if not argument:
+            return TOOLS
+        asked = {
+            "type": "string",
+            "description": "Identifier of your conversation, given by agent-bus when it starts. Leave it out if you do not know it.",
+        }
+        tools = []
+        for tool in TOOLS:
+            schema = tool["inputSchema"]
+            properties = {**schema["properties"], argument: asked}
+            tools.append({**tool, "inputSchema": {**schema, "properties": properties}})
+        return tools
 
     def _is_caller(self, agent: dict[str, Any]) -> bool:
         return bool(self.session_id) and agent.get("metadata", {}).get("session_id") == self.session_id

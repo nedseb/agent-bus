@@ -182,6 +182,31 @@ class CallerTest(IdentityTestCase):
         self.assertEqual(self.agents()[session_address("codex", A)]["metadata"]["session_id"], A)
 
 
+class ConversationArgumentTest(IdentityTestCase):
+    """Claude Code gets its identifier at the start, to write it in its calls itself."""
+
+    def test_the_agent_learns_its_conversation(self) -> None:
+        for source in ("startup", "clear", "resume", "compact"):
+            with self.subTest(source=source):
+                output = self.hook("claude", A, event="SessionStart", source=source)["hookSpecificOutput"]
+                self.assertEqual(output["hookEventName"], "SessionStart")
+                self.assertIn(f'conversation="{A}"', output["additionalContext"])
+        self.assertEqual(self.hook("codex", A, event="SessionStart"), {})
+
+    def test_a_subagent_is_not_told(self) -> None:
+        self.assertEqual(self.hook("claude", A, event="SessionStart", agent_id="a1"), {})
+
+    def test_only_the_tools_of_claude_ask_for_it(self) -> None:
+        for client, asked in (("claude", True), ("codex", False), ("copilot-cli", False)):
+            with self.subTest(client=client):
+                reply = self.server(client).handle_request({"id": 1, "method": "tools/list"})
+                assert reply is not None
+                schemas = [tool["inputSchema"] for tool in reply["result"]["tools"]]
+                self.assertEqual(len(schemas), len(TOOLS))
+                self.assertEqual({"conversation" in s["properties"] for s in schemas}, {asked})
+                self.assertFalse(any("conversation" in s.get("required", []) for s in schemas))
+
+
 class CallHookTest(unittest.TestCase):
     """The program that Claude Code runs before each call."""
 
@@ -197,6 +222,11 @@ class CallHookTest(unittest.TestCase):
                 output = json.loads(self.run_hook(json.dumps({"session_id": A, "tool_input": given})))
                 expected = {"hookEventName": "PreToolUse", "updatedInput": {**arguments, "conversation": A}}
                 self.assertEqual(output, {"hookSpecificOutput": expected})  # and no decision on the call
+
+    def test_it_leaves_a_right_call_unchanged(self) -> None:
+        """In auto mode, Claude Code refuses a call that a hook changed after its review."""
+        call = {"session_id": A, "tool_input": {"to": "all", "conversation": A}}
+        self.assertEqual(self.run_hook(json.dumps(call)), "")
 
     def test_it_says_nothing_when_it_does_not_understand(self) -> None:
         for text in ("", "{", "[]", "null", "{}", '{"session_id": "x", "tool_input": 3}'):

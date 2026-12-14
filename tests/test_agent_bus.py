@@ -1431,7 +1431,7 @@ class TestAgentBus(unittest.TestCase):
         name = session_address("claude", session)
         self.window_hook("claude", session, "UserPromptSubmit")
         self.db.send_message("codex@h:x", name, "hello")
-        self.assertEqual(self.window_hook("claude", session, "SessionStart"), {})
+        self.assertNotIn("hello", json.dumps(self.window_hook("claude", session, "SessionStart")))
         self.assertIn("hello", json.dumps(self.window_hook("claude", session, "UserPromptSubmit")))
 
     @unittest.skipUnless(Path("/proc/self/cmdline").is_file(), "requires /proc")
