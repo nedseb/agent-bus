@@ -4,7 +4,8 @@ Each behavior starts with a test that fails without it. Each group is one pull r
 
 ## 1. Before coding
 
-- [ ] 1.1 Try the hook of Claude Code in VS Code: new conversation, `/clear`, resumed conversation, subagent
+- [x] 1.1 Try the hook of Claude Code in VS Code: right after a new conversation, `/clear`, a resumed conversation and in a
+  subagent
 - [x] 1.2 Try what becomes of the watcher after `/clear`, in a terminal: it goes on, so it must be stopped (done in 1.12.1)
 - [x] 1.3 Try Copilot CLI after `/clear`: its environment variable gives the new conversation
 - [ ] 1.4 Try Antigravity in its editor: a call from a subagent, and from a resumed conversation

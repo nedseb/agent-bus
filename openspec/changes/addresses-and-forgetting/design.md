@@ -55,6 +55,10 @@ old conversation and woke the new one with it. This is corrected since version 1
 hook of the new conversation runs. That correction finds the conversation of the window in a local file, so this
 information must outlive the files used for identity.
 
+The same trial in VS Code gave the right conversation in the five cases: new conversation, `/clear`, second conversation in
+the window, resumed conversation, and subagent. VS Code runs one Claude Code process for each open conversation. The watcher
+stopped 2 seconds after `/clear`.
+
 Tried with Copilot CLI 1.0.125: `/clear` starts a new tool server, whose variable gives the new conversation.
 
 Codex CLI 0.177.4 was also checked with a real session: each call carries its conversation.
