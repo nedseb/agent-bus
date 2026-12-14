@@ -12,27 +12,30 @@ Each behavior starts with a test that fails without it. Each group is one pull r
 
 ## 2. Addresses
 
-- [ ] 2.1 One rule for the six clients; verify that old addresses still reach their session
+- [ ] 2.1 Automatic names become the only addresses; a chosen name still reaches its session for 24 hours
 - [ ] 2.2 The hook of Claude Code writes the conversation on each call; install it, and verify `/clear`
 - [ ] 2.3 Refuse a call without a conversation, and an address shared by two sessions
 - [ ] 2.4 Remove chosen names, the fixed name, the search by process and the local files; `agent-bus-watch` asks for `--agent-id`
 - [ ] 2.5 Titles in `bus_list_agents`; verify `share_titles`
 
-## 3. Forgetting
+## 3. Archiving and erasing
 
-- [ ] 3.1 Expire unread messages and requests after 24 hours; tell both sides once, without waking them
-- [ ] 3.2 Keep what waits for the user
-- [ ] 3.3 Forget silent sessions; verify one that comes back
-- [ ] 3.4 Erase conversations after 30 days; verify `history_days`, and a long conversation that is still active
+- [ ] 3.1 Archive conversations: no delivery and no wake-up, except for what waits for the user
+- [ ] 3.2 A reply makes a conversation active, without delivering its old messages; `bus_history` gives a whole conversation
+- [ ] 3.3 Tell the sender once, without waking it, that a message was not read or that nobody replied
+- [ ] 3.4 Absent sessions: refuse a new conversation, accept a reply, keep the topics; verify a return after three days
+- [ ] 3.5 Erase conversations and forget sessions after 30 days; verify `history_days`, and a long conversation still active
 
 ## 4. The page
 
 - [ ] 4.1 The title beside the client in a message, and a link to the box of the session; verify in a browser
 - [ ] 4.2 Sent and received in the tab of a session; verify in a browser, at 360 pixels too
-- [ ] 4.3 "Expired unread" and "Send again"; verify in a browser
+- [ ] 4.3 Archived conversations: less visible, hidden with one control; try it with the user, who then chooses the default
+- [ ] 4.4 "Not read" and "Send again"; what waits for the user stays first after a day; verify in a browser
 
 ## 5. End
 
 - [ ] 5.1 Correct `web-page-participation` and `GLOSSARY.md`
-- [ ] 5.2 README, release notes that announce version 2.0.0, the erasing and the end of chosen names, `make ci`
+- [ ] 5.2 README, `make ci`, and release notes that start with the end of chosen names and the erasing. No `!` in the commits: the
+  version stays 1.x
 - [ ] 5.3 Review by two other agents, then archive

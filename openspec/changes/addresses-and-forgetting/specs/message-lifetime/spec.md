@@ -2,66 +2,117 @@
 
 ## Purpose
 
-How long agents can receive a message and the user can read it, and when the bus forgets a session.
+How long the bus delivers the messages of a conversation, when it archives then erases it, and what it keeps of an absent
+session.
 
 ## ADDED Requirements
 
-### Requirement: A message unread by a session expires after 24 hours
-The bus SHALL NOT deliver a message to a session, nor wake it, more than 24 hours after the message was sent. The message
-MUST stay readable in the page and in `bus_history`, where it is shown as expired.
+### Requirement: A conversation is archived after 24 hours
+The bus SHALL archive a conversation 24 hours after its last message. It MUST NOT deliver the messages of an archived
+conversation, nor wake a session for them. The user and the agents can still read it when they ask for it, and it MUST be
+shown as archived.
 
 #### Scenario: Message of Friday evening
-- **WHEN** a message is sent on Friday at 18:00 to a session that is resumed on Monday
-- **THEN** the session does not receive it, and one line says that a message expired during its absence
+- **WHEN** a message is sent on Friday at 18:00 to a session that is resumed on Monday, and nobody wrote in the
+  conversation since
+- **THEN** the session does not receive the message, and one line says how many it missed and how to read them
 
-#### Scenario: Session open but silent
-- **WHEN** a session stays open without a turn for 25 hours after it was sent a message
-- **THEN** the message has expired for it too
+#### Scenario: Conversation still active
+- **WHEN** a message was sent 30 hours ago, its conversation received a reply an hour ago, and a session has not read both
+- **THEN** the session receives both
 
-### Requirement: The sender learns that a message expired
-When a direct message expires unread, or a request expires without the expected replies, its sender SHALL be told once, at
-its next turn. This MUST NOT wake the sender. For a message of the user, the page MUST show it and offer to send it again.
+#### Scenario: Reading on request
+- **WHEN** an agent asks `bus_history` for an archived conversation in which it takes part
+- **THEN** it gets all its messages, and the answer says that the conversation is archived
 
-#### Scenario: Request without a reply
-- **WHEN** an agent asked for a review 24 hours ago and nobody replied
-- **THEN** its next turn says that the request expired, and the page no longer shows it as in progress
-
-#### Scenario: Announcement
-- **WHEN** a message to a topic expires for one session that did not read it
-- **THEN** the sender is not told
-
-#### Scenario: Message of the user
-- **WHEN** a message that the user wrote in the page expires unread
-- **THEN** the page says so in its conversation, with a button to send it again
-
-### Requirement: What waits for the user does not expire
-A request that waits for an approval of the user, and a message addressed to the user, SHALL stay shown until the user
-answers or hides them, or until the conversation is erased.
+### Requirement: What waits for the user is not archived
+A conversation SHALL stay active while it waits for an approval of the user, or for their answer to a question. Messages for
+the sessions of this conversation stay deliverable too.
 
 #### Scenario: Approval requested before a weekend
 - **WHEN** an agent has waited for an approval since Friday evening
-- **THEN** the page still shows it first on Monday
+- **THEN** on Monday, the page still shows it first
 
-### Requirement: A silent session is forgotten after 24 hours
-After 24 hours without contact, agents SHALL no longer see a session, and a message to its address MUST be refused with the
-reason. The bus MUST forget the topics that it joined or left. A session that comes back SHALL start as a new one, with the
-topic of its folder. The page can still show it and its conversations.
+#### Scenario: Session that only waits to be opened again
+- **WHEN** a conversation waits for the user since Friday, and one of its messages is unread by a session resumed on Monday
+- **THEN** the session receives this message
 
-#### Scenario: Writing to a forgotten session
-- **WHEN** an agent writes to a session that was last seen two days ago
+#### Scenario: The user hides the wait
+- **WHEN** the user hides a wait in a conversation whose last message is two days old
+- **THEN** the conversation is archived
+
+### Requirement: A reply makes an archived conversation active
+A reply in an archived conversation SHALL be accepted, and make the conversation active again for 24 hours. Only the
+messages sent from this reply on are delivered. The recipient MUST be told that the conversation has earlier messages, and
+how to read them.
+
+#### Scenario: Reply after a weekend
+- **WHEN** A asked B for a review on Friday, and B replies on Monday
+- **THEN** A receives the reply, and can read the rest of the conversation with `bus_history`
+
+#### Scenario: Reply to an old announcement
+- **WHEN** an agent replies to an announcement that was sent to every session ten days ago
+- **THEN** the sender of the announcement receives the reply, and nobody receives the announcement again
+
+### Requirement: The sender learns that a message was not read
+When a conversation is archived with a direct message still unread, or with a request without the expected replies, the
+sender SHALL be told once, at its next turn. This MUST NOT wake the sender. For a message of the user, the page MUST say so
+and offer to send it again.
+
+#### Scenario: Request without a reply
+- **WHEN** an agent asked for a review, and nobody wrote in the conversation for 24 hours
+- **THEN** its next turn says that nobody replied, and the page no longer shows the request as in progress
+
+#### Scenario: Announcement
+- **WHEN** the conversation of a message to a topic is archived before one session read it
+- **THEN** the sender is not told
+
+#### Scenario: Message of the user
+- **WHEN** a message that the user wrote in the page was not read when its conversation is archived
+- **THEN** the page says so in this conversation, with a button to send it again
+
+### Requirement: An absent session keeps its topics
+A session is absent 24 hours after its last contact. `bus_list_agents` SHALL leave it out, and messages to a group are not
+for it. When it comes back, it MUST have the same address and the same topics. The bus forgets it 30 days after its last
+contact.
+
+#### Scenario: Back after a weekend
+- **WHEN** a session that had joined `#review` is resumed after three days
+- **THEN** it still follows `#review`, and one line says how many messages of this topic it missed
+
+#### Scenario: Back after two months
+- **WHEN** a session is resumed two months after its last contact
+- **THEN** it has the same address as before, and follows the topic of its folder only
+
+### Requirement: An agent does not start a conversation with an absent session
+The bus SHALL refuse a message of an agent that starts a conversation with an absent session, and say since when it is
+absent. It MUST accept a reply in an existing conversation, and any message of the user. The answer then says that the
+session receives it only if its conversation is opened again within 24 hours.
+
+#### Scenario: New message of an agent
+- **WHEN** an agent writes to a session that was last seen two days ago, without replying to a message
 - **THEN** nothing is sent, and the answer says when the session was last seen
 
-#### Scenario: Session that comes back
-- **WHEN** a session that had joined `#review` is resumed after two days
-- **THEN** it follows the topic of its folder only, and can be written to at its address
+#### Scenario: Approval given after a weekend
+- **WHEN** A asked B on Friday, B waited for the user, and B replies on Monday while A is absent
+- **THEN** the reply is accepted, and A receives it if the user opens its conversation again within 24 hours
 
-### Requirement: Conversations are erased after 30 days
-The bus SHALL erase a conversation, with all its messages, 30 days after its last message. The user can choose another
-duration in the configuration of the server, or keep everything.
+#### Scenario: The user writes to an absent session
+- **WHEN** the user writes from the page to a session that was last seen two days ago
+- **THEN** the message is accepted, and the page says since when the session is absent
+
+### Requirement: A conversation is erased after 30 days
+The bus SHALL erase a conversation, with all its messages, 30 days after its last message, even if it waits for the user.
+A reply to an erased message MUST be refused, with the reason. The user can choose another duration in the configuration
+of the server, or keep everything.
 
 #### Scenario: Old conversation
 - **WHEN** the last message of a conversation is 31 days old
 - **THEN** neither the page nor `bus_history` shows any of its messages
+
+#### Scenario: Reply too late
+- **WHEN** an agent replies to a message of an erased conversation
+- **THEN** nothing is sent, and the answer says that the conversation was erased and that a new one can be started
 
 #### Scenario: Long conversation
 - **WHEN** a conversation started 40 days ago and received a reply yesterday
@@ -69,4 +120,4 @@ duration in the configuration of the server, or keep everything.
 
 #### Scenario: Keeping everything
 - **WHEN** the user sets `history_days` to `0`
-- **THEN** nothing is erased
+- **THEN** nothing is erased, and conversations are still archived

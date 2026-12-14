@@ -16,8 +16,11 @@ of 10 within 6 minutes, and the slowest after 2 hours. This is one day on one ma
 
 ### 1. The address is computed, never stored
 
-`<client>@<host>:<last 8 letters or digits of the identifier>`. The end is random for the six clients, while the
-beginning is a date for Codex and OpenCode. One rule replaces two.
+`<client>@<host>:<8 letters or digits of the identifier>`: the last ones for Codex and OpenCode, whose identifiers start
+with a date, and the first ones for the other clients. This is the automatic name of today, so no address changes.
+
+*Alternative: the last 8 for every client.* One rule instead of two, but it changes the addresses of four clients. The
+difference is one line in the table of `agent_bus/clients.py`.
 
 A forgotten session that comes back computes the same address: forgetting cannot turn A into B.
 
@@ -31,7 +34,8 @@ better served by a topic: `#review` reaches whoever follows it.
 
 They give 4.3 billion values. Among 1,000 sessions of one client on one machine, the risk that two share an address is
 1 in 8,600. As Git does with short commit numbers, the bus refuses an address that matches two sessions, and gives a
-longer form of each. Only the sessions that agents can still write to count, not those that the bus forgot. The rare case costs one more call, never a message to the wrong session.
+longer form of each. Only the sessions that agents can still write to count, not the absent ones. A reply
+goes to the session that wrote the message, whatever its address matches. The rare case costs one more call, never a message to the wrong session.
 
 ### 3. The client says who calls
 
@@ -52,29 +56,38 @@ Without its source, a call is refused, with the reason. For Claude Code, the ans
 variable is not used instead of the hook, since it would be wrong after `/clear`. `agent-bus-watch` needs `--agent-id`,
 which agents already give. The process of the client, the last hook and the local files are no longer used for identity.
 
-### 4. One duration for agents
+### 4. Archived before it is erased
 
-24 hours is already the delay after which a session no longer receives group messages. It now applies to everything:
+| State | When | What happens |
+| --- | --- | --- |
+| Active | less than 24 hours after the last message, or while it waits for the user | messages are delivered |
+| Archived | from 24 hours to 30 days | nothing is delivered; it can be read on request; a reply makes it active |
+| Erased | 30 days after the last message, waiting or not | it is gone; a reply is refused |
 
-- an unread message, counted from when it was sent;
-- a request, counted from its last message;
-- a session, counted from its last contact, with the topics that it joined or left.
+There is one clock, the last message of the conversation, and not one for each message. 24 hours is already the delay after
+which a session no longer receives group messages. After a weekend, an agent starts again from the state of the repository,
+not from an instruction of Friday.
 
-After a weekend, an agent starts again from the state of the repository, not from an instruction of Friday.
+What waits for the user is the exception: an approval requested on Friday still matters on Monday. The cost is that a
+wait forgotten by its agent stays at the top of the page until the user hides it, or for 30 days.
 
-What waits for the user is the exception. An approval requested on Friday still matters on Monday, so it does not expire,
-nor does a message addressed to the user.
+The state is computed from the dates, not stored. One date is stored: when a reply made the conversation active again.
+Messages older than this date are not delivered. Otherwise a reply to an old announcement would send it again to
+everyone who had not read it.
 
-### 5. Expired is not erased
+### 5. Absent is not forgotten
 
-An expired message stays readable in the page and in `bus_history`. It is only no longer delivered. Both sides learn it
-at their next turn, in one line and without being woken, as for missed group messages today.
+A session absent for 24 hours keeps its address, its title and its topics for 30 days. It only stops being a recipient of
+groups, as today. Agents cannot start a conversation with it, because nobody would read the message.
+
+A reply, or a message of the user, is accepted: the address never passes to another session, so it cannot reach the wrong
+one. It is delivered if the session comes back within 24 hours. The wake service leaves absent sessions alone, as today.
 
 ### 6. Erasing whole conversations
 
-A conversation is erased 30 days after its last message, with all its replies, so that no half conversation remains. The
-server does it at start and once a day. `history_days` changes the duration, and `0` keeps everything. Backups made by
-the user are not touched.
+All the replies go with the conversation, so that no half of it remains. The server does it at start and once a day.
+`history_days` changes the duration, and `0` keeps everything. Backups made by the user are not touched: they keep the
+erased messages until the user deletes them.
 
 A decision worth keeping belongs in an issue, a pull request or the instructions of the project.
 
@@ -93,25 +106,25 @@ what tells two sessions of one folder apart, so this choice is reversed. `share_
 
 - [The hook of Claude Code costs a short program at each call to the bus] → Only for the tools of agent-bus. To measure.
 - [A client stops giving its identifier] → Its calls are refused with a clear reason, instead of using a wrong address.
-- [The user expects an old message to be delivered] → The page says that it expired unread, and offers to send it again.
+- [The user expects an old message to be delivered] → The page says that it was not read, and offers to send it again.
+- [Archived conversations fill the list] → One control hides them. Whether they are hidden at first is to try with the user.
 - [A client behaves differently from what was tried] → The first tasks try each one, before the old way is removed.
 
 ## Migration Plan
 
-1. The server accepts the old and the new addresses of a session. An old address or a chosen name still reaches its
-   session, until this session is forgotten.
+1. Automatic names do not change. A chosen name still reaches its session for 24 hours after the update.
 2. Tool servers of the previous version keep working: they send the identifier, and the server computes the address.
 3. Local name files are no longer read. They can be deleted one version later.
 
-Going back to the previous version is possible: the format of the database does not change. Erased conversations are only
+Going back to the previous version is possible: it ignores the column that this version adds to the
+database, and delivers unread messages of archived conversations again. Erased conversations are only
 in the backups.
 
 ## Open Questions
 
-- **Presence.** Here a session is forgotten 24 hours after its last contact. A session left open without activity is
-  forgotten too, which costs it only the topics that it joined. Sessions are not equal here: the watcher of Claude Code
-  and Antigravity contacts the bus every 2 seconds, so an open session with a watcher is never forgotten, while an open
-  Codex session is forgotten after a weekend. A heartbeat would avoid it, and would show at once which
-  sessions are open. To decide with the measurements of issue #36.
+- **Presence.** A session is absent 24 hours after its last contact. The watcher of Claude Code and Antigravity contacts the
+  bus every 2 seconds, so an open session with a watcher is never absent, while an open Codex session is absent after a
+  weekend. It loses nothing, but agents cannot start a conversation with it. A heartbeat would avoid it, and would show at
+  once which sessions are open. To decide with the measurements of issue #36.
 - **Watcher after `/clear`.** The watcher of the old conversation may go on in the same window, and wake the new one with
   messages that are not for it. To try before coding.

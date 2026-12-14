@@ -10,6 +10,23 @@ MUST open the tab of this session.
 - **WHEN** the user selects the name of a Claude session in a message
 - **THEN** the tab of this session opens, with its title, address, folder and state
 
+### Requirement: Archived conversations can be hidden
+The page SHALL show an archived conversation at its place in the list, less visible than the others, with the word
+"Archived". One control MUST hide or show all the archived conversations, and the page MUST remember this choice. Writing
+in an archived conversation makes it active again.
+
+#### Scenario: Hiding them
+- **WHEN** the user hides the archived conversations
+- **THEN** every tab shows active conversations only, and says how many are hidden
+
+#### Scenario: Opening the page again
+- **WHEN** the user hid the archived conversations, and opens the page the next day in the same browser
+- **THEN** they are still hidden
+
+#### Scenario: Reply of the user
+- **WHEN** the user replies in an archived conversation
+- **THEN** it is shown as active, and the session receives the reply
+
 ## MODIFIED Requirements
 
 ### Requirement: A session can be followed alone
@@ -24,6 +41,51 @@ close it.
 #### Scenario: What a session received
 - **WHEN** the user keeps only what the session received
 - **THEN** the tab shows the conversations with a message for this session, including those of its topics and to everyone
+
+### Requirement: What waits for the user comes first
+The page SHALL order conversations in three groups: those that wait for the user's approval, those with a request
+still waiting for an agent, and the others. The first group starts with the oldest wait, the two others with the
+latest activity. The first group MUST stand out by its size, its place and a color used for nothing else; its first
+entry is large, and the next ones are compact. When it is empty, the page SHALL say that no approval was reported, not
+that nothing waits.
+
+#### Scenario: Older approval
+- **WHEN** a request waits for the user's approval since this morning and ten announcements were sent since
+- **THEN** the request is above the announcements
+
+#### Scenario: Agent blocked outside any conversation
+- **WHEN** a session reported that it waits for its user, without a request from another agent
+- **THEN** an entry of the first group shows its question, and selecting it shows the window in which to answer and the
+  conversations of this session
+
+#### Scenario: Three waits
+- **WHEN** three sessions wait for the user, one of them since this morning
+- **THEN** the title says "3 approvals awaited" and the one of this morning is first, in large
+
+#### Scenario: Nothing reported
+- **WHEN** no session reported that it waits for its user
+- **THEN** the top of the list reads "No approval reported"
+
+#### Scenario: Abandoned request
+- **WHEN** a request and its replies are all more than 24 hours old and it is still waiting
+- **THEN** its conversation is archived, and the request is no longer counted
+
+### Requirement: Questions to the user come first
+The page SHALL show a conversation where an agent waits for a reply of the user with those that wait for an approval,
+say that the reply is given here, and count it in the title of the tab. The question
+stays there until the user answers or hides it, or for 30 days.
+
+#### Scenario: Question to the user
+- **WHEN** an agent sends the user a request
+- **THEN** its conversation is at the top, and the box to reply is under its messages
+
+#### Scenario: Answered
+- **WHEN** the user replies
+- **THEN** the conversation moves to the recent ones
+
+#### Scenario: Question asked before a weekend
+- **WHEN** an agent asked the user a question on Friday evening
+- **THEN** on Monday, its conversation is still at the top and counted
 
 ## REMOVED Requirements
 

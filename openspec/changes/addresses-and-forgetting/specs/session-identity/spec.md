@@ -11,20 +11,24 @@ Neither an agent nor the configuration can choose it.
 - **WHEN** a session is resumed a month after its last contact
 - **THEN** it has the same address as before
 
+#### Scenario: Update of the bus
+- **WHEN** the bus is updated to the version that brings addresses
+- **THEN** a session that had not chosen a name has its automatic name as its address
+
 #### Scenario: Agent that asks for a name
 - **WHEN** an agent calls `bus_register` with a name
 - **THEN** its folder and task are saved, its address does not change, and the answer says so
 
 ### Requirement: A message never goes to the wrong session
 When an address matches two sessions seen in the last 24 hours, the bus SHALL refuse the message and give a longer address for
-each of them, with its title and folder.
+each of them, with its title and folder. A reply goes to the session that wrote the message, even then.
 
 #### Scenario: Two sessions with the same last characters
 - **WHEN** two sessions of one client on one machine share their address, and an agent writes to it
 - **THEN** nothing is sent, and the agent gets two longer addresses that work
 
-#### Scenario: Address used before an update
-- **WHEN** a new version changes the address of a session, and an agent writes to the old one within 24 hours
+#### Scenario: Name chosen before the update
+- **WHEN** a session had chosen a name, and an agent writes to this name within 24 hours after the update
 - **THEN** the session receives the message
 
 ### Requirement: An unknown caller is refused
@@ -51,12 +55,12 @@ The address of a session SHALL use characters of its identifier that do not come
 - **THEN** only the first one receives it
 
 ### Requirement: A queued wake-up survives an update
-When Codex starts a wake-up queued before an update that changed its address, the messages of this wake-up SHALL be marked
+When Codex starts a wake-up queued under a name chosen before the update, the messages of this wake-up SHALL be marked
 as read, and MUST NOT wake the session again. Those of another session MUST stay unread. An acknowledgement that fails
 MUST NOT hide other messages.
 
 #### Scenario: Update while a wake-up is queued
-- **WHEN** a wake-up is queued for a Codex session, and an update changes its address before this turn starts
+- **WHEN** a wake-up is queued for a Codex session, and the update replaces its chosen name by its address before this turn starts
 - **THEN** the message is marked as read when the turn starts
 
 #### Scenario: Prompt of a wake-up copied into another conversation
@@ -109,9 +113,9 @@ conversation.
 **Migration**: None.
 
 ### Requirement: Sessions started together have different automatic names
-**Reason**: Replaced by "Sessions started together have different addresses", and by the scenario on addresses used before an update.
+**Reason**: Replaced by "Sessions started together have different addresses", and by the scenario on names chosen before the update.
 **Migration**: None.
 
 ### Requirement: A queued wake-up survives a change of name
-**Reason**: Replaced by "A queued wake-up survives an update": only an update can change an address.
+**Reason**: Replaced by "A queued wake-up survives an update": only the update that ends chosen names changes one.
 **Migration**: None.
