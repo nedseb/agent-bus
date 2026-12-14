@@ -5,7 +5,9 @@ from __future__ import annotations
 import argparse
 import hmac
 import json
+import sqlite3
 import sys
+import threading
 import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -219,6 +221,10 @@ class AgentBusHandler(BaseHTTPRequestHandler):
                 missed := self.server.db.take_missed(agent_id, keep=not consume_meta)
             ):
                 inbox["missed"] = missed
+            if qs.get("include_unread", ["0"])[0] in ("1", "true", "yes") and (
+                unread := self.server.db.take_unread(agent_id, keep=not consume_meta)
+            ):
+                inbox["unread"] = unread
             self._send_json(HTTPStatus.OK, inbox)
             return
 
@@ -259,6 +265,9 @@ class AgentBusHandler(BaseHTTPRequestHandler):
             except ValueError:
                 limit = 30
             try:
+                if number := qs.get("conversation", [""])[0].strip():
+                    self._send_json(HTTPStatus.OK, self.server.db.conversation(filter_id or "", int(number)))
+                    return
                 messages = self.server.db.list_messages(
                     agent_id=filter_id, limit=limit, topic=qs.get("topic", [""])[0].strip()
                 )
@@ -477,6 +486,17 @@ class AgentBusHandler(BaseHTTPRequestHandler):
         self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
 
 
+def erase_regularly(db: AgentBusDB, history_days: float, stop: threading.Event, every: float = 3600.0) -> None:
+    """Erase what is older than `history_days`, now then every hour: a day would not pass on a laptop that sleeps."""
+    while True:
+        try:
+            db.erase(history_days)
+        except sqlite3.Error as exc:
+            sys.stderr.write(f"[agent-bus] Old conversations were not erased: {exc}\n")
+        if stop.wait(every):
+            return
+
+
 def run_server(
     host: str = "127.0.0.1",
     port: int = 8765,
@@ -494,12 +514,15 @@ def run_server(
 
     db = AgentBusDB(db_path or cfg["db_path"])
     httpd = AgentBusHTTPServer((host, port), db=db, token=resolved_token)
+    stop = threading.Event()
+    threading.Thread(target=erase_regularly, args=(db, cfg["history_days"], stop), daemon=True).start()
     sys.stderr.write(f"[agent-bus] Listening on http://{host}:{port} (db: {db.db_path})\n")
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
         sys.stderr.write("\n[agent-bus] Shutting down.\n")
     finally:
+        stop.set()
         httpd.server_close()
 
 

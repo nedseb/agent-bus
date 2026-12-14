@@ -58,9 +58,20 @@ def reply_hint(message: dict[str, Any]) -> str:
     return f"[{request}: use reply_to={message['id']}.]"
 
 
+def _earlier_hint(message: dict[str, Any]) -> str:
+    """Return how to read the beginning of a conversation that was archived, for the message that opened it again."""
+    if not message.get("earlier"):
+        return ""
+    return (
+        f"[This old conversation has {message['earlier']} earlier message(s): read them with bus_history, "
+        f"conversation_of={message['conversation']}.]"
+    )
+
+
 def hints(message: dict[str, Any]) -> list[str]:
-    """Return the lines added under a message: who the user is, and whether a reply is expected."""
-    return [hint for hint in (USER_HINT if message["from_agent"] == USER else "", reply_hint(message)) if hint]
+    """Return the lines added under a message: who the user is, what came before, and whether a reply is expected."""
+    from_user = USER_HINT if message["from_agent"] == USER else ""
+    return [hint for hint in (from_user, _earlier_hint(message), reply_hint(message)) if hint]
 
 
 def message_lines(message: dict[str, Any], *, time: bool = True, tags: str = "") -> list[str]:
@@ -84,9 +95,39 @@ def approval_hint(messages: list[dict[str, Any]]) -> str:
 
 
 def missed_line(missed: dict[str, int]) -> str:
-    """Return one line per topic whose messages were sent during a long absence."""
+    """Return one line per topic for the messages that a session will not receive, and one for those sent to it."""
     return "\n".join(
-        f"[agent-bus] You missed {count} message(s) in #{topic} while you were away. "
-        f'Use bus_history with topic="{topic}" to read them.'
+        f"[agent-bus] You missed {count} message(s) "
+        + (
+            f'in #{topic} while you were away. Use bus_history with topic="{topic}" to read them.'
+            if topic
+            else "sent to you or to everyone, in conversations that are now archived. Use bus_history to read them."
+        )
         for topic, count in missed.items()
     )
+
+
+def archive_lines(inbox: dict[str, Any]) -> str:
+    """Return what a session must know of conversations that were archived: what it missed, and what others did."""
+    return "\n".join(filter(None, [missed_line(inbox.get("missed") or {}), unread_lines(inbox.get("unread") or [])]))
+
+
+def unread_lines(messages: list[dict[str, Any]]) -> str:
+    """Tell a sender which of its messages were archived without a reader, or without the expected replies."""
+    if not messages:
+        return ""
+    lines = ["[agent-bus] Nobody wrote for 24 hours in these conversations, which are now archived:"]
+    for message in messages:
+        status = message["status"]
+        if not message["expects_reply"] or (not status["read"] and status["total"] == 1):
+            fate = "was not read"
+        elif message["expects_reply"] == "everyone" and status["total"] > 1:
+            fate = f"got {status['answered']} of {status['total']} replies"
+        else:
+            fate = "got no reply"
+        subject = " ".join(str(message["subject"]).split())
+        lines.append(
+            f"- your message #{message['id']} to `{message['to_agent']}`{f' — {subject}' if subject else ''} {fate}"
+        )
+    lines.append("If one still matters, write again with its number in reply_to.")
+    return "\n".join(lines)

@@ -294,16 +294,16 @@ function sessionHeader() {
 }
 
 function renderList() {
-  const { current, older } = approvalEntries(data, place.tab);
+  const awaited = approvalEntries(data, place.tab);
   const groups = { running: [], recent: [], older: [] };
   for (const conversation of data.conversations) groups[conversation.group]?.push(conversation);
   const content = [];
   if (place.tab.kind === "session") content.push(sessionHeader());
-  if (current.length > 1) {
-    content.push(heading("approvals", t(current.some((entry) => entry.question) ? "awaitedCount" : "approvalCount", { n: current.length })));
+  if (awaited.length > 1) {
+    content.push(heading("approvals", t(awaited.some((entry) => entry.question) ? "awaitedCount" : "approvalCount", { n: awaited.length })));
   }
-  content.push(...current.map((entry, index) => heroElement(entry, index === 0)));
-  if (!current.length && place.tab.kind !== "session") content.push(keep("calm", null, () => h("p", { class: "calm" }, t("noApproval"))));
+  content.push(...awaited.map((entry, index) => heroElement(entry, index === 0)));
+  if (!awaited.length && place.tab.kind !== "session") content.push(keep("calm", null, () => h("p", { class: "calm" }, t("noApproval"))));
   if (data.conversations.some((conversation) => conversation.unseen) || unseenHere()) {
     content.push(keep("mark seen", null, () => h("button", { type: "button", class: "quiet", onclick: markTabSeen }, t("markSeen"))));
   }
@@ -314,13 +314,13 @@ function renderList() {
     content.push(heading("recent", t("recent")), recent);
   }
   if (data.more) content.push(keep("more", null, () => h("button", { type: "button", class: "quiet", onclick: showOlder }, t("showOlder"))));
-  if (groups.older.length + older.length) {
+  if (groups.older.length) {
     const group = keep("older", null, () => h("details", { class: "older" }, h("summary"), h("div")));
-    group.firstChild.textContent = t("older", { n: groups.older.length + older.length });
-    sync(group.lastChild, older.map((entry) => heroElement(entry, false)), groups.older.map(rowElement));
+    group.firstChild.textContent = t("older", { n: groups.older.length });
+    sync(group.lastChild, groups.older.map(rowElement));
     content.push(group);
   }
-  if (!data.conversations.length && !current.length && !older.length) {
+  if (!data.conversations.length && !awaited.length) {
     const text = t(place.tab.kind === "all" ? "emptyAll" : "emptyTab");
     content.push(keep("empty", text, () => h("p", { class: "about" }, text)));
   }
@@ -824,7 +824,7 @@ function receive(next, asked) {
   $("sign-in").hidden = true;
   if (!before && wide.matches && !place.open) {
     const { current } = approvalEntries(data, place.tab);
-    if (current.length) {
+    if (awaited.length) {
       // Only what waits for the user opens by itself: opening a conversation marks it as seen
       history.replaceState(null, "", address(place.tab, current[0].key));
       place = readAddress(location.hash);

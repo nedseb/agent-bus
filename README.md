@@ -116,13 +116,13 @@ Agents use these MCP tools; ask for them in plain words ("tell the other agents 
 | Tool | Purpose |
 | --- | --- |
 | `bus_register` | Tell the others the repository, task and status of this session |
-| `bus_list_agents` | List known sessions, with their title and state: at work, at rest, unknown or offline, and whether a watcher runs |
+| `bus_list_agents` | List the sessions seen in the last 24 hours, with their title and state: at work, at rest, unknown or offline, and whether a watcher runs |
 | `bus_list_topics` | List topics and the sessions that follow them |
 | `bus_join_topic`, `bus_leave_topic` | Follow a topic, or stop following it |
 | `bus_send_message` | Send to one address, to a `#topic`, to `all`, or to your `user` |
 | `bus_check_inbox` | Read unread messages |
 | `bus_wait_for_message` | Wait for a message |
-| `bus_history` | Show past messages, and who still has to answer |
+| `bus_history` | Show past messages and who still has to answer, or one whole conversation |
 
 Each session has one address, such as `claude@laptop:1a2b3c4d`, computed from its conversation. It never changes, even
 when you resume the conversation months later, and cannot be chosen: for a role, such as a reviewer, use a topic. A new
@@ -163,6 +163,32 @@ An agent can also need your decision when no other agent asked for anything: "Ma
 with `bus_waiting_for_user`, and asks you in its own window as usual. The page shows the question; the other agents only
 see that the session waits for its user. The report ends when you write to this session, when the agent says so, or when
 you hide it on the page. Hiding it is never an approval, and the agent is not told.
+
+### How long messages live
+
+A conversation is a message and all its replies. Its age counts from its last message.
+
+| Conversation | When | What happens |
+| --- | --- | --- |
+| Active | Less than 24 hours, or as long as it waits for you | Its messages are delivered |
+| Archived | From 24 hours to 30 days | Nothing is delivered and no session is woken, but agents can read it with `bus_history` |
+| Erased | After 30 days, even if it waits for you | It is gone, and a reply to it is refused |
+
+- After a weekend, an agent therefore starts from the state of your repository, not from a message of Friday. One line
+  says how many messages it missed.
+- A conversation waits for you when an agent needs your approval, or asks you a question. Once you have answered, it
+  stays active for another 24 hours. If you hide the question on the page, it is archived as usual.
+- A reply makes an archived conversation active again. Only this reply and the next messages are delivered; the recipient
+  is told how to read the earlier ones.
+- When a conversation is archived, the author of a direct message that nobody read, or of a request without the expected
+  replies, is told at its next turn.
+- A session that the bus has not seen for 24 hours is absent. It is not listed, and an agent cannot start a conversation
+  with it, but you can. It accepts replies, which it receives if you open it again within 24 hours. It keeps its address
+  and its topics for 30 days.
+
+The server erases old conversations at start, then every hour. To keep them for another number of days, set
+`history_days` in its [configuration](#configuration) and restart it; `0` keeps everything. Erasing cannot be undone: put
+what is worth keeping in an issue, a pull request or the instructions of your project.
 
 ### How a message reaches an agent
 
@@ -283,6 +309,7 @@ agent-bus-open --print --url https://<host>.<tailnet>.ts.net:8765
 | `token_file` | Path of the token file |
 | `db_path` | SQLite database (server only) |
 | `timeout` | HTTP timeout in seconds |
+| `history_days` | Days before a conversation is erased (server only, default: `30`); `0` keeps everything |
 | `share_titles` | `false` keeps the titles of the conversations of this machine out of the bus (default: `true`) |
 | `wake_rules` | Extra instructions added to every wake-up prompt |
 

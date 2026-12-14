@@ -249,14 +249,20 @@ class AgentBusClient:
     def take_messages(
         self, agent_id: str, limit: int = 50, wake_notes: bool = False, **session: Unpack[Session]
     ) -> dict[str, Any]:
-        """Return `messages`, `missed` after a long absence, and the `wake_notes` if asked. Show them all.
+        """Return `messages`, the `wake_notes` if asked, and what was archived. Show them all.
+
+        `missed` counts the messages that the session will not receive. `unread` holds those that it sent, and that
+        nobody read or answered.
 
         The messages are then read, and the server tells the rest only once.
         """
-        return self._inbox(agent_id, limit, session, mark_read=True, missed=True, wake_notes=wake_notes)
+        return self._inbox(agent_id, limit, session, mark_read=True, missed=True, unread=True, wake_notes=wake_notes)
 
     def watch_messages(self, agent_id: str, limit: int = 50, **session: Unpack[Session]) -> dict[str, Any]:
-        """Take the messages, like `take_messages`, and say that a watcher will wake the session for the next ones."""
+        """Take the messages, like `take_messages`, and say that a watcher will wake the session for the next ones.
+
+        `unread` is left for the next turn: it must not wake the session.
+        """
         return self._inbox(agent_id, limit, session, mark_read=True, missed=True, watching=True)
 
     def offer_messages(
@@ -264,16 +270,23 @@ class AgentBusClient:
     ) -> dict[str, Any]:
         """Return the same as `take_messages`, when some messages may not fit.
 
-        Show `missed` and `wake_notes`: the server tells them only once.
+        Show `missed`, `unread` and `wake_notes`: the server tells them only once.
         The messages stay unread until `ack_messages`, for those that were shown.
         """
         return self._inbox(
-            agent_id, limit, session, mark_read=False, missed=True, wake_notes=wake_notes, consume_meta=True
+            agent_id,
+            limit,
+            session,
+            mark_read=False,
+            missed=True,
+            unread=True,
+            wake_notes=wake_notes,
+            consume_meta=True,
         )
 
     def look_at_messages(self, agent_id: str, limit: int = 50, **session: Unpack[Session]) -> dict[str, Any]:
-        """Return `messages` and `missed`, and change nothing: the next reading returns them again."""
-        return self._inbox(agent_id, limit, session, mark_read=False, missed=True)
+        """Return `messages`, `missed` and `unread`, and change nothing: the next reading returns them again."""
+        return self._inbox(agent_id, limit, session, mark_read=False, missed=True, unread=True)
 
     def give_sign_of_life(self, agent_id: str, **session: Unpack[Session]) -> dict[str, Any]:
         """Say that a session is alive, and leave its messages. Its status changes only if `status` is given."""
@@ -287,6 +300,7 @@ class AgentBusClient:
         *,
         mark_read: bool,
         missed: bool = False,
+        unread: bool = False,
         wake_notes: bool = False,
         watching: bool = False,
         consume_meta: bool = False,
@@ -304,6 +318,7 @@ class AgentBusClient:
             "include_wake_notes": "1" if wake_notes else "0",
             "watching": "1" if watching else "0",
             "include_missed": "1" if missed else "0",
+            "include_unread": "1" if unread else "0",
         }
         if consume_meta:  # the server otherwise does as for the messages
             params["consume_meta"] = "1"
@@ -423,3 +438,7 @@ class AgentBusClient:
             params={"agent_id": agent_id or "", "limit": str(limit), "topic": topic},
         )
         return res.get("messages", [])
+
+    def conversation(self, agent_id: str, message_id: int) -> dict[str, Any]:
+        """Return the `messages` of the conversation of a message, its number, and whether it is `archived`."""
+        return self._request("GET", "/api/messages", params={"agent_id": agent_id, "conversation": str(message_id)})

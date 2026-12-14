@@ -207,10 +207,10 @@ class ToTheUserTest(WritingTestCase):
             (self.show()["unseen"], [m["message"] for m in self.show()["awaited"]["messages"]]), (1, [message])
         )
 
-    def test_an_old_question_is_filed_as_older(self) -> None:
+    def test_an_old_question_still_waits(self) -> None:
         question = self.ask("codex@h:b", "user")
         self.age(25 * HOUR, question)
-        self.assertEqual((self.groups(), self.show()["waiting"]), ({"older": [question]}, False))
+        self.assertEqual((self.groups(), self.show()["waiting"]), ({"approval": [question]}, True))
 
     def test_the_agent_knows_when_nobody_uses_the_page(self) -> None:
         self.assertNotIn("warning", self.bus.send_message("codex@h:b", "user", "x"))

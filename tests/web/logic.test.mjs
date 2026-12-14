@@ -210,9 +210,8 @@ const state = {
       { request: 3, reply: 4, agent: "claude@pc:a", at: 40, conversation: 1 },
     ],
     waits: [
-      { id: 2, agent: "codex@pc:c", question: "Publish?", older: false, gone: false, session: "sc", created_at: 20, topics: ["wiki"] },
-      { id: 3, agent: "codex@pc:c", question: "Rename?", older: false, gone: true, session: "sx", created_at: 50, topics: [] },
-      { id: 4, agent: "claude@pc:b", question: "Old?", older: true, gone: false, session: "sb", created_at: 10, topics: ["wiki"] },
+      { id: 2, agent: "codex@pc:c", question: "Publish?", gone: false, session: "sc", created_at: 20, topics: ["wiki"] },
+      { id: 3, agent: "codex@pc:c", question: "Rename?", gone: true, session: "sx", created_at: 50, topics: [] },
     ],
     messages: [
       { message: 8, agent: "claude@pc:b", at: 60, conversation: 7, question: true },
@@ -222,14 +221,11 @@ const state = {
 };
 
 test("what waits for the user, oldest first, in the tabs it belongs to", () => {
-  const entries = (kind, value = "") => {
-    const { current, older } = approvalEntries(state, { kind, value });
-    return [current.map((e) => e.key), older.map((e) => e.key)];
-  };
-  assert.deepEqual(entries("all"), [["wait/2", "message/1", "wait/3", "message/7"], ["wait/4"]]);
-  assert.deepEqual(entries("topic", "wiki"), [["wait/2", "message/1", "message/7"], ["wait/4"]]);
-  assert.deepEqual(entries("session", "sx"), [["message/1", "wait/3", "message/7"], []]); // the server chose the conversations
-  const [wait, message, , question] = approvalEntries(state, { kind: "all", value: "" }).current;
+  const entries = (kind, value = "") => approvalEntries(state, { kind, value }).map((e) => e.key);
+  assert.deepEqual(entries("all"), ["wait/2", "message/1", "wait/3", "message/7"]);
+  assert.deepEqual(entries("topic", "wiki"), ["wait/2", "message/1", "message/7"]);
+  assert.deepEqual(entries("session", "sx"), ["message/1", "wait/3", "message/7"]); // the server chose the conversations
+  const [wait, message, , question] = approvalEntries(state, { kind: "all", value: "" });
   assert.deepEqual([wait.title, wait.agents, wait.at], ["Publish?", ["codex@pc:c"], 20]);
   assert.deepEqual([message.title, message.agents, message.at], ["Merge it?", ["codex@pc:c", "claude@pc:a"], 30]);
   assert.deepEqual([message.question, question.question, question.agents], [false, true, ["claude@pc:b"]]);

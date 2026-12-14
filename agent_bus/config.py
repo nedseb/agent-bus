@@ -6,6 +6,7 @@ import json
 import os
 import re
 import socket
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +18,18 @@ DEFAULT_CONFIG_PATH = DEFAULT_CONFIG_DIR / "config.json"
 DEFAULT_TOKEN_PATH = DEFAULT_CONFIG_DIR / "token"
 DEFAULT_DB_PATH = DEFAULT_DATA_DIR / "bus.db"
 DEFAULT_URL = "http://127.0.0.1:8765"
+ERASED_AFTER_DAYS = 30.0
+
+
+def _history_days(cfg: dict[str, Any]) -> float:
+    """Return after how many days the server erases conversations. A value that is not understood erases nothing."""
+    value = cfg.get("history_days", ERASED_AFTER_DAYS)
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not value >= 0:
+        sys.stderr.write(
+            f"[agent-bus] `history_days` must be a number of days, not {value!r:.40}: nothing is erased.\n"
+        )
+        return 0.0
+    return float(value)
 
 
 def load_config(config_path: str | Path | None = None) -> dict[str, Any]:
@@ -48,6 +61,7 @@ def load_config(config_path: str | Path | None = None) -> dict[str, Any]:
     timeout = float(os.environ.get("AGENT_BUS_TIMEOUT") or cfg.get("timeout") or 3.0)
 
     return {
+        "history_days": _history_days(cfg),
         "url": url.rstrip("/"),
         "token": token,
         "token_file": str(token_file),

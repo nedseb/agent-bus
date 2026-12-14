@@ -13,12 +13,13 @@ from typing import Any
 
 from . import conversations, topics, user_waits
 from .conversations import Conversation
-from .requests import RECENT_SECONDS, message_status
+from .requests import message_status
 from .session_state import SessionState
 from .user import USER
 
 FINISHED = 50  # conversations where nothing is expected, until the user asks for more
 LISTED_SECONDS = 30 * 86400.0  # sessions never sign off: those not seen for longer are not listed
+_SAME_DAY = 86400.0
 _BASELINE = 0  # row of `user_seen` that says that the first sign-in was handled
 
 Row = sqlite3.Row
@@ -89,7 +90,7 @@ def _twins(rows: Iterable[Row]) -> dict[str, str]:
         elif _is_plain(row) and row["repo"]:
             plain[str(row["session_key"])] = place
     twins = {key: next(iter(places[place])) for key, place in plain.items() if len(places.get(place, ())) == 1}
-    return {key: twin for key, twin in twins.items() if abs(seen[key] - seen[twin]) < RECENT_SECONDS}
+    return {key: twin for key, twin in twins.items() if abs(seen[key] - seen[twin]) < _SAME_DAY}
 
 
 def _is_plain(row: Row) -> bool:
@@ -203,7 +204,7 @@ def state(conn: sqlite3.Connection, view: View, opened: int | None, limit: int) 
     now = time.time()
     agents, sessions, aliases = _sessions(conn, now)
     found = conversations.every(conn, now)
-    waits = [wait | _context(conn, found, wait["session"], aliases) for wait in user_waits.shown(conn, now)]
+    waits = [wait | _context(conn, found, wait["session"], aliases) for wait in user_waits.shown(conn)]
     waiting = [c for c in found if c.awaited_since() is not None]
 
     def marks(topic: str | None) -> dict[str, Any]:
@@ -211,18 +212,17 @@ def state(conn: sqlite3.Connection, view: View, opened: int | None, limit: int) 
         return {
             "unseen": sum(c.unseen for c in found if topic in (None, c.topic)),
             "waiting": any(topic in (None, c.topic) for c in waiting)
-            or any(topic is None or topic in wait["topics"] for wait in waits if not wait["older"]),
+            or any(topic is None or topic in wait["topics"] for wait in waits),
         }
 
     groups: dict[str, list[Conversation]] = {"approval": [], "running": [], "recent": [], "older": []}
     for conversation in sorted(
         conversations.in_view(conn, found, *view, aliases), key=lambda c: (c.at, c.id), reverse=True
     ):
-        groups[conversation.group(now)].append(conversation)
+        groups[conversation.group()].append(conversation)
     groups["approval"].sort(key=lambda c: c.awaited_since() or 0.0)
     more = len(groups["recent"]) > limit
-    # An old request without an answer is always sent, even when its conversation went on without it
-    groups["recent"] = [c for i, c in enumerate(groups["recent"]) if i < limit or c.abandoned]
+    groups["recent"] = groups["recent"][:limit]
     selected = conversations.in_view(conn, found, "conversation", str(opened), aliases) if opened is not None else []
     last = _last_messages(conn, found, aliases)
     return {
@@ -238,9 +238,9 @@ def state(conn: sqlite3.Connection, view: View, opened: int | None, limit: int) 
             "waits": waits,
             "messages": _messages_to_user(found),
         },
-        "conversations": [conversations.summary(conn, c, now) for group in groups.values() for c in group],
+        "conversations": [conversations.summary(conn, c) for group in groups.values() for c in group],
         "more": more,
-        "open": conversations.summary(conn, selected[0], now) | {"messages": _messages(conn, selected[0])}
+        "open": conversations.summary(conn, selected[0]) | {"messages": _messages(conn, selected[0])}
         if selected
         else None,
         "last": max((c.messages[-1]["id"] for c in found), default=0),
