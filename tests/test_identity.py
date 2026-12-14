@@ -12,12 +12,14 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
+from agent_bus.client import AgentBusError
 from agent_bus.config import load_config, short_hostname
 from agent_bus.db import AgentBusDB
 from agent_bus.hook import run_hook
 from agent_bus.identity import resolve_agent_id, session_agent_id
 from agent_bus.mcp_server import MCPBusServer
 from agent_bus.server import AgentBusHTTPServer
+from agent_bus.wake_daemon import build_wake_prompt
 
 A = "aaaa1111-0000-4000-8000-000000000001"
 B = "bbbb2222-0000-4000-8000-000000000002"
@@ -188,6 +190,86 @@ class EnvironmentTest(IdentityTestCase):
         with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": A}):
             name = resolve_agent_id("claude", cfg, cwd=str(self.dir), scope_key="")
         self.assertEqual(name, session_agent_id("claude", A))
+
+
+class AutomaticNameTest(IdentityTestCase):
+    """Codex gives identifiers ordered by time: their first characters change every 65 seconds only."""
+
+    FIRST = "01a27120-aec5-7b40-bcce-8c7a1f85304a"
+    SECOND = "01a27120-f001-7abc-9def-0123456789ab"  # 17 seconds later
+
+    def test_two_codex_conversations_of_the_same_minute(self) -> None:
+        self.hook("codex", self.FIRST)
+        self.hook("codex", self.SECOND)
+        self.db.send_message("someone@x", session_agent_id("codex", self.FIRST), "for the first")
+        self.assertNotIn("for the first", json.dumps(self.hook("codex", self.SECOND)))
+        self.assertIn("for the first", json.dumps(self.hook("codex", self.FIRST)))
+
+    def test_a_conversation_named_by_the_previous_version_keeps_what_it_has(self) -> None:
+        old = f"codex@{short_hostname()}:01a27120"
+        self.db.touch_agent(old, "codex", metadata_update={"session_id": self.FIRST}, repo="folder")
+        self.db.join_topic(old, "shared", create=True)
+        self.db.send_message("someone@x", old, "direct")
+        self.db.send_message("someone@x", "#shared", "announcement")
+        received = json.dumps(self.hook("codex", self.FIRST))
+        self.assertIn("direct", received)
+        self.assertIn("announcement", received)
+        self.assertEqual(self.agents()[session_agent_id("codex", self.FIRST)]["topics"], ["shared"])
+        self.db.send_message("someone@x", old, "sent to the old name")
+        self.assertIn("sent to the old name", json.dumps(self.hook("codex", self.FIRST)))
+
+    def test_a_wake_up_queued_under_another_name_of_the_session_is_acknowledged(self) -> None:
+        old = f"codex@{short_hostname()}:01a27120"
+        automatic = session_agent_id("codex", self.FIRST)
+        for queued_for, chosen in (
+            (old, ""),
+            (old, "reviewer"),
+            ("reviewer", "other"),
+            (automatic, "other"),
+        ):
+            with self.subTest(queued_for=queued_for, chosen=chosen):
+                self.db.touch_agent(queued_for, "codex", metadata_update={"session_id": self.FIRST}, repo="folder")
+                self.db.join_topic(queued_for, "shared", create=True)
+                sent = [self.db.send_message("someone@x", to, "x") for to in (queued_for, "#shared")]
+                ids = [m["id"] for m in sent]
+                self.db.claim_messages(queued_for, ids, ttl_seconds=3600)
+                if chosen:
+                    self.call(self.server("codex"), "bus_register", {"sessionId": self.FIRST}, name=chosen)
+                prompt = build_wake_prompt(queued_for, sent, "codex")
+                self.hook("codex", self.FIRST, event="UserPromptSubmit", prompt=prompt)
+                self.assertEqual(self.db.release_claims(queued_for, ids)["released"], 0)  # none is left
+                self.assertEqual(self.db.fetch_inbox(chosen or automatic, mark_read=False), [])
+
+    def test_a_wake_up_copied_into_a_conversation_with_the_same_old_name(self) -> None:
+        old = f"codex@{short_hostname()}:01a27120"
+        self.db.touch_agent(old, "codex", metadata_update={"session_id": self.FIRST})
+        sent = self.db.send_message("someone@x", old, "for the first")
+        self.db.claim_messages(old, [sent["id"]], ttl_seconds=3600)
+        prompt = build_wake_prompt(old, [sent], "codex")
+        self.hook("codex", self.SECOND, event="UserPromptSubmit", prompt=prompt)
+        self.assertEqual(self.db.release_claims(old, [sent["id"]])["released"], 1)
+        self.assertIn("for the first", json.dumps(self.hook("codex", self.FIRST)))
+
+    def test_a_failed_acknowledgement_loses_no_message(self) -> None:
+        self.hook("codex", self.FIRST)
+        name = session_agent_id("codex", self.FIRST)
+        queued = self.db.send_message("someone@x", name, "queued")
+        self.db.claim_messages(name, [queued["id"]], ttl_seconds=3600)
+        self.db.send_message("someone@x", name, "another one")
+        prompt = build_wake_prompt(name, [queued], "codex")
+        with mock.patch("agent_bus.hook.AgentBusClient.ack_messages", side_effect=AgentBusError("offline")):
+            received = self.hook("codex", self.FIRST, event="UserPromptSubmit", prompt=prompt)
+        self.assertIn("another one", json.dumps(received))
+
+    def test_a_wake_up_of_another_session_is_not_acknowledged(self) -> None:
+        self.hook("codex", self.FIRST)
+        name = session_agent_id("codex", self.FIRST)
+        sent = self.db.send_message("someone@x", name, "x")
+        self.db.claim_messages(name, [sent["id"]], ttl_seconds=3600)
+        prompt = build_wake_prompt(name, [sent], "codex")
+        self.hook("codex", A, event="UserPromptSubmit", prompt=prompt)
+        self.assertEqual(self.db.release_claims(name, [sent["id"]])["released"], 1)
+        self.assertEqual(len(self.db.fetch_inbox(name)), 1)
 
 
 class ChosenNameTest(IdentityTestCase):

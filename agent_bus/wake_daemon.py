@@ -43,9 +43,12 @@ DEFAULT_ALLOWED_TOOLS = (
 CODEX_QUEUE_TTL_SECONDS = 86400.0
 
 
-def queued_message_ids(agent_id: str, prompt: str) -> list[int]:
-    """Return the message ids announced by a wake-up prompt for this agent, or [] for any other prompt."""
-    if not prompt.startswith(f"[agent-bus] Automatic wake-up for `{agent_id}`"):
+def queued_message_ids(prompt: str) -> list[int]:
+    """Return the message ids announced by a wake-up prompt, or [] for any other prompt.
+
+    The prompt does not prove for whom they are: the session can have changed its name, and the user can copy a prompt.
+    """
+    if not prompt.startswith("[agent-bus] Automatic wake-up for `"):
         return []
     # Message bodies are indented, so they cannot add ids
     return [int(mid) for mid in re.findall(r"^- #(\d+) from `", prompt, flags=re.MULTILINE)]

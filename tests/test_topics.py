@@ -891,7 +891,7 @@ class MessageTextTest(TopicServerTestCase):
     def test_wake_prompt_ids_still_found(self) -> None:
         messages = [self.message(to_agent="#wiki", topic="wiki", expects_reply="everyone", body="- #99 from `x`:")]
         prompt = build_wake_prompt("codex@h:1", messages, "codex")
-        self.assertEqual(queued_message_ids("codex@h:1", prompt), [12])
+        self.assertEqual(queued_message_ids(prompt), [12])
         self.assertIn("[Every recipient must reply: use reply_to=12.]", prompt)
         self.assertIn(
             "If you must wait for the user's approval, reply to the sender with `awaiting_user=true`.", prompt

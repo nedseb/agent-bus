@@ -67,12 +67,11 @@ def default_agent_id(client_type: str = "agent") -> str:
 def session_agent_id(client_type: str, session_id: str) -> str:
     """Build the automatic name of a session (e.g. claude@host:1a2b3c4d).
 
-    OpenCode session IDs start with `ses_` followed by a timestamp prefix and end with random
-    characters, so taking the trailing 8 alphanumeric characters avoids collisions between
-    sessions created close together (including subagents).
+    The identifiers of OpenCode and Codex start with their creation time: two conversations started within
+    a minute, or a conversation and its subagents, share their first characters. The last ones are random.
     """
     alnum = "".join(ch for ch in session_id if ch.isalnum())
-    short_sid = alnum[-8:] if client_type == "opencode" else alnum[:8]
+    short_sid = alnum[-8:] if client_type in ("opencode", "codex") else alnum[:8]
     if short_sid:
         return f"{client_type}@{short_hostname()}:{short_sid}"
     return default_agent_id(client_type)

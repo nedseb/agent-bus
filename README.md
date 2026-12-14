@@ -106,7 +106,8 @@ cd agent-bus
 
 To update a manual installation, run `git pull`, then the same two commands
 again, with the same options: they keep your configuration and add new commands. Then run
-`systemctl --user restart agent-bus agent-bus-wake`.
+`systemctl --user restart agent-bus agent-bus-wake`. With several machines, update the one of the
+server first: the hooks of a new version can need what it checks.
 
 ## Usage
 

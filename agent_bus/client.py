@@ -415,11 +415,12 @@ class AgentBusClient:
             payload["only_if_no_reply_since"] = only_if_no_reply_since
         return self._request("POST", "/api/messages/release", body=payload)
 
-    def ack_messages(self, agent_id: str, message_ids: list[int]) -> int:
+    def ack_messages(self, agent_id: str, message_ids: list[int], reserved_only: bool = False) -> int:
+        """Mark messages as read. With `reserved_only`, only those that a wake-up reserved for this session."""
         res = self._request(
             "POST",
             "/api/messages/ack",
-            body={"agent_id": agent_id, "message_ids": message_ids},
+            body={"agent_id": agent_id, "message_ids": message_ids, "reserved_only": reserved_only},
         )
         return int(res.get("acked", 0))
 

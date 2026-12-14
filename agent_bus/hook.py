@@ -226,10 +226,9 @@ def run_hook(
         "",
     )
     try:
+        queued: list[int] = []
         if resolved_client == "codex" and event_name == "UserPromptSubmit":
-            queued = queued_message_ids(agent_id, str(payload.get("prompt") or ""))
-            if queued:
-                bus.ack_messages(agent_id, queued)
+            queued = queued_message_ids(str(payload.get("prompt") or ""))
         inbox = contact(
             bus.fetch_inbox_full,
             mark_read=not is_copilot_budgeted,
@@ -246,6 +245,11 @@ def run_hook(
             title=title,
             user_wrote=user_wrote,
         )
+        if queued:
+            # After the contact: the bus then knows that this name is one of the session. The other messages
+            # are already marked as read, so a failure here must not hide them
+            with contextlib.suppress(AgentBusError):
+                bus.ack_messages(agent_id, queued, reserved_only=True)
     except AgentBusError:
         return {}
 
