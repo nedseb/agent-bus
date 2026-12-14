@@ -5,15 +5,16 @@ these two teaches may change this proposal before it is applied.
 
 ## Why
 
-The user can write from the page, but not bring back a question that a session forgot, know which inactive sessions did
+The user can write from the page, but not bring back a question that a session forgot, know which absent sessions did
 not receive it, nor correct the topic of a session.
 
 ## What Changes
 
-- A question of the user stays open until they say that it is settled: "Not mine" is a reply, not a solution.
+- A question of the user stays open until they say that it is settled, or until its conversation is archived: "Not mine" is
+  a reply, not a solution.
 - "Remind" presents a question again, without a duplicate. The page first says which sessions it can wake and which it
   cannot, with the reason.
-- The page lists the inactive sessions that did not receive a question: the owner of the PR may be one of them.
+- The page lists the absent sessions that did not receive a question: the owner of the PR may be one of them.
 - The user can place a session in a topic or remove it. The agent is told.
 
 **Out of scope**
@@ -31,7 +32,7 @@ None.
 ### Modified Capabilities
 
 - `user-participation`: settling, reminding and correcting topics.
-- `web-feed`: state of the user's questions and inactive sessions.
+- `web-feed`: state of the user's questions and absent sessions.
 - `web-access`: these actions need a sign-in.
 
 ## Impact

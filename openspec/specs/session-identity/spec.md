@@ -2,15 +2,15 @@
 
 ## Purpose
 
-Which session a hook or a tool call belongs to, and the name that it carries, when several conversations share one
+Which session a hook or a tool call belongs to, and the address that it has, when several conversations share one
 program.
 
 ## Requirements
 
 ### Requirement: A tool call carries the name of its conversation
-When a client says which conversation calls a tool, the call SHALL use the name of this conversation, whatever the other
-conversations of the same program do. What a client says MUST NOT be used for another client. A fixed name in the
-configuration SHALL win over every rule.
+A tool call SHALL use the address of the conversation that the client gives for it, whatever the other conversations of the
+same program do. What a client says MUST NOT be used for another client. A subagent uses the address of its main
+conversation.
 
 #### Scenario: Two conversations of one program
 - **WHEN** conversations A and B share a program, B ran the last hook, and A sends a message
@@ -18,41 +18,23 @@ configuration SHALL win over every rule.
 
 #### Scenario: Client started from Claude Code
 - **WHEN** Codex runs in a terminal of a Claude Code session
-- **THEN** its calls do not use the name of the Claude Code session
+- **THEN** its calls do not use the address of the Claude Code session
 
 #### Scenario: New conversation in the same window
-- **WHEN** the user of Claude Code runs `/clear`, and the new conversation runs a hook
-- **THEN** its tool calls use the name of the new conversation
+- **WHEN** the user of Claude Code runs `/clear`, and the new conversation calls a tool
+- **THEN** the call uses the address of the new conversation
+
+#### Scenario: Agent that writes the wrong conversation
+- **WHEN** an agent of Claude Code writes the identifier of another conversation in its call
+- **THEN** the hook replaces it, and the call uses the address of its own conversation
+
+#### Scenario: Auto mode of Claude Code
+- **WHEN** an agent in auto mode writes the identifier that it received at the start of its session
+- **THEN** the hook changes nothing, and the call is not stopped
 
 #### Scenario: Two Copilot chats in VS Code
 - **WHEN** two chats work at the same time, and each one calls a tool
-- **THEN** each call uses the name of its own chat
-
-### Requirement: An unknown caller is not taken for another session
-When several conversations share a program and the client does not say which one calls, the call SHALL use the plain name
-of the client, MUST say so to the agent, and MUST NOT choose a name. When Copilot in VS
-Code does not name its conversation, the call SHALL use the one that ran the last hook.
-
-#### Scenario: No marker
-- **WHEN** two Codex conversations share a program and a call does not name its conversation
-- **THEN** the message comes from `codex@<host>`, and the result says that the session is not known
-
-#### Scenario: One conversation
-- **WHEN** only one conversation ran a hook in the program
-- **THEN** a call without a marker uses its name
-
-### Requirement: A chosen name belongs to one conversation
-A name chosen with `bus_register` SHALL be used by the hooks and the tool calls of its conversation only, whatever its
-form. It MUST survive a restart of the client. A name chosen before the conversation is known SHALL go to the first
-conversation of the program.
-
-#### Scenario: Another conversation of the program
-- **WHEN** A chose the name `reviewer` and B runs a hook
-- **THEN** B keeps its own name, and the messages to `reviewer` wait for A
-
-#### Scenario: Resumed conversation
-- **WHEN** a conversation that chose a name is resumed after a restart or after `/clear`
-- **THEN** it has this name again
+- **THEN** each call uses the address of its own chat
 
 ### Requirement: A subagent has no session
 A hook run by a subagent SHALL count as a contact of the main conversation. It MUST NOT deliver messages, change the
@@ -62,53 +44,97 @@ status of the session, or create a session. This applies to Claude Code, Codex a
 - **WHEN** a message waits for a session while its subagent uses tools
 - **THEN** the message is delivered by the next hook of the main conversation
 
-### Requirement: A direct message belongs to the session that had the name
-A direct message SHALL be for the session that had the name when it was sent, also after another session takes this
-name. A message sent to a name that nobody had yet SHALL go to the first session that uses it. With a name fixed in the
-configuration, waiting messages SHALL go to the current conversation.
+### Requirement: A session has one address
+The bus SHALL give each session one address, computed from its client, its machine and the identifier of its conversation.
+The address MUST be the same after a restart, after the conversation is resumed, and after the bus forgot the session,
+unless another session has, or had, the same characters. Neither an agent nor the configuration can choose it.
 
-#### Scenario: Message waiting under an old name
-- **WHEN** A, known as `old`, has an unread message and becomes `still-a`, and B takes the name `old` later
-- **THEN** A receives this message, and B neither receives it nor is woken for it
+#### Scenario: Forgotten session that comes back
+- **WHEN** a session is resumed a month after its last contact, and no other session ever had the same 8 characters
+- **THEN** it has the same address as before
 
-### Requirement: The new owner of a name inherits nothing
-A session that takes the name of a session that is gone SHALL keep its own messages, topics and questions, and MUST NOT
-get those of the previous owner, even when this owner had no identifier.
+#### Scenario: Update of the bus
+- **WHEN** the bus is updated to the version that brings addresses
+- **THEN** a session that had not chosen a name has its automatic name as its address
 
-#### Scenario: Owner without identifier
-- **WHEN** a session without identifier follows `#shared` as `old`, is gone for a day, and B takes the name `old`
-- **THEN** B does not follow `#shared`, and receives none of its waiting announcements
+#### Scenario: Agent that asks for a name
+- **WHEN** an agent calls `bus_register` with a name
+- **THEN** its folder and task are saved, its address does not change, and the answer says so
 
-### Requirement: A session does not take its name back from an active one
-When a session comes back with the name that it chose, and another session that was active in the last 24 hours has this
-name, it SHALL use its automatic name, MUST keep its own messages and topics, and its agent SHALL be told. If the other
-session is gone too, it SHALL get its name back.
+### Requirement: Two sessions with the same characters have different addresses
+When a session comes while the bus knows another one with the same 8 characters, the bus SHALL give it a longer address.
+It MUST give it the short one at its first contact after the bus forgot the other one.
 
-#### Scenario: Resumed after its name was taken
-- **WHEN** A chose `reviewer`, B took this name two days later, and A is resumed
-- **THEN** A has its automatic name, receives its own messages, and B keeps the name `reviewer`
+#### Scenario: Second session with the same characters
+- **WHEN** a session contacts the bus for the first time, and a known session has the same 8 characters
+- **THEN** its address has 12 characters, or more if these 12 are shared too, and the address of the other session does not change
 
-### Requirement: Sessions started together have different automatic names
-The automatic name of a session SHALL use characters of its identifier that do not come from its creation time. When a
-new version changes the automatic name of a known session, this session MUST keep its messages and topics, and messages
-sent to its old name MUST still reach it.
+#### Scenario: Longer address after the other session was forgotten
+- **WHEN** a session with a longer address contacts the bus, after the bus forgot the other session
+- **THEN** it has the short address, and a message to its longer address still reaches it
+
+### Requirement: A shared address is refused
+When an address matches two sessions that are not absent, the bus SHALL refuse the message and give a longer address for
+each of them, with its title and folder. A reply goes to the session that wrote the message, even then. The bus cannot
+see that an address matched a session that it forgot: the message then goes to the one that it knows.
+
+#### Scenario: Two sessions with the same last characters
+- **WHEN** two sessions of one client on one machine share their address, and an agent writes to it
+- **THEN** nothing is sent, and the agent gets two longer addresses that work
+
+#### Scenario: Name chosen before the update
+- **WHEN** a session had chosen a name, and an agent writes to this name within 24 hours after the last contact that the
+  session made under it, before the update
+- **THEN** the session receives the message
+
+### Requirement: An address without a session is refused
+The bus SHALL refuse a message to an address that matches no session that it knows, and say how to list the sessions.
+It MUST NOT keep the message for a session that could come later.
+
+#### Scenario: Mistake in an address
+- **WHEN** an agent writes to an address that was never used
+- **THEN** nothing is sent, and the answer says that no session has this address
+
+### Requirement: A watcher stops with its conversation
+When a conversation ends in a window that goes on with another one, the watcher of the first one SHALL stop without reading
+its messages. What it says when it stops MUST NOT contain a message, and asks the new conversation to start its own watcher.
+
+#### Scenario: `/clear` with a watcher
+- **WHEN** the user of Claude Code runs `/clear` while a watcher runs, and a message then arrives for the old conversation
+- **THEN** the new conversation does not receive it, and the message stays unread for the old one
+
+### Requirement: An unknown caller is refused
+When the client does not say which conversation calls, the bus SHALL refuse every tool that acts for a session, and MUST
+say why and what to do. It MUST NOT guess. Tools that only read what is common to all still work.
+
+#### Scenario: No conversation in the call
+- **WHEN** a client sends a message without saying which conversation calls
+- **THEN** nothing is sent, and the answer says that the client did not identify the conversation
+
+#### Scenario: Claude Code without its hook
+- **WHEN** Claude Code calls a tool without saying its conversation, and the hook of agent-bus is not installed
+- **THEN** the call is refused, and the answer asks to run the installer again
+
+#### Scenario: List of sessions
+- **WHEN** the same client lists the sessions
+- **THEN** it gets the list, without an address of its own
+
+### Requirement: Sessions started together have different addresses
+The address of a session SHALL use characters of its identifier that do not come from its creation time.
 
 #### Scenario: Two Codex conversations in the same minute
 - **WHEN** two Codex conversations start a few seconds apart, and a message is sent to the first one
 - **THEN** only the first one receives it
 
-#### Scenario: Codex session known before the update
-- **WHEN** a Codex session has an unread message under its old automatic name, and runs a hook of the new version
-- **THEN** it receives this message under its new name, and still follows its topics
+### Requirement: A queued wake-up survives an update
+When Codex starts a wake-up queued under a name chosen before the update, the messages of this wake-up SHALL be marked
+as read, and MUST NOT wake the session again. Those of another session MUST stay unread. An acknowledgement that fails
+MUST NOT hide other messages.
 
-### Requirement: A queued wake-up survives a change of name
-When Codex starts a wake-up queued under an earlier name of its session, the messages of this wake-up SHALL be marked as
-read, and MUST NOT wake the session again. Those of another session MUST stay unread. An acknowledgement that fails MUST NOT hide other messages.
-
-#### Scenario: Name chosen while a wake-up is queued
-- **WHEN** a wake-up is queued for a Codex session, which chooses another name before this turn starts
+#### Scenario: Update while a wake-up is queued
+- **WHEN** a wake-up is queued for a Codex session, and the update replaces its chosen name by its address before this turn starts
 - **THEN** the message is marked as read when the turn starts
 
 #### Scenario: Prompt of a wake-up copied into another conversation
-- **WHEN** the user copies the prompt of a wake-up of A into B, which had the same automatic name
+- **WHEN** the user copies the prompt of a wake-up of A into B
 - **THEN** the message still waits for A

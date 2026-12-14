@@ -40,12 +40,16 @@ wake-up or by the client itself MUST NOT end it. A client that gives no evidence
 - **THEN** the approval is no longer awaited, and the request waits for the agent until its reply
 
 ### Requirement: A wait outlives the activity of its session
-A wait SHALL stay visible when its session looks offline. After 24 hours it MUST move to the collapsed "Older" group,
-and not be counted any more.
+A wait SHALL stay visible and counted when its session looks offline or is absent, until the user answers or hides it, or
+for 30 days.
 
 #### Scenario: Lunch break
 - **WHEN** a session has waited for its user for one hour without any activity
 - **THEN** the wait is still shown and counted
+
+#### Scenario: Weekend
+- **WHEN** a session has waited for its user since Friday evening
+- **THEN** on Monday, the wait is still shown first and counted
 
 ### Requirement: The user can hide a wait
 The page SHALL offer to hide a wait, in words that cannot be taken for an approval. The wait then disappears from

@@ -2,7 +2,7 @@
 
 ## Purpose
 
-How the bus learns the title that a client gave to the conversation of a session, for the names in the web page.
+How the bus learns the title that a client gave to the conversation of a session, and who sees it: the user in the web page, and agents in the list of sessions.
 
 ## Requirements
 
@@ -31,26 +31,6 @@ and the agent sees no error.
 - **WHEN** the bus knows the title of a session and its hook cannot read it any more
 - **THEN** the session keeps the title that the bus knows
 
-### Requirement: Titles stay out of lists and logs
-The bus SHALL leave titles out of the list of agents that it gives to agents, and out of its log. This keeps them out of
-the way; it does not protect them from a program that has the shared token.
-
-#### Scenario: List of agents
-- **WHEN** an agent lists the agents of the bus
-- **THEN** it gets no title
-
-#### Scenario: Log of the server
-- **WHEN** a hook sends a title
-- **THEN** the log of the server does not contain it
-
-### Requirement: A title belongs to one session
-The bus MUST NOT show the title of a session for another session that takes over its name, and MUST show the latest title
-of a session under every name that it had.
-
-#### Scenario: Name taken over
-- **WHEN** a session takes a name that another titled session no longer uses
-- **THEN** it does not get the title of that session
-
 ### Requirement: The user can keep titles private
 The hooks SHALL NOT send titles when the user turned this off in the configuration, and the bus MUST then forget the
 title that it knew for the session.
@@ -58,3 +38,22 @@ title that it knew for the session.
 #### Scenario: Titles turned off
 - **WHEN** the user sets `share_titles` to `false` and a titled session is active again
 - **THEN** the page names this session without its title
+
+### Requirement: Agents see the title of a session
+The list of agents SHALL give the title of each session that has one, beside its address, client, folder and state. Titles
+MUST stay out of the log of the server. Another program that has the shared token can read them.
+
+#### Scenario: Two sessions of one folder
+- **WHEN** an agent lists the sessions, and two Claude sessions work in the same folder
+- **THEN** it tells them apart by their titles
+
+#### Scenario: Log of the server
+- **WHEN** a hook sends a title
+- **THEN** the log of the server does not contain it
+
+### Requirement: A title belongs to one address
+The bus MUST show the latest title of a session with its address, and MUST NOT show it for another session.
+
+#### Scenario: Two sessions with the same title
+- **WHEN** two sessions have the same title
+- **THEN** each one keeps its own address, and a message reaches only the session of this address

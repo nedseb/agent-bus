@@ -8,8 +8,8 @@ Each task starts with a test that fails without it. `make ci` is green at the en
 
 ## 1. The user on the bus
 
-- [ ] 1.2 Keep a question of the user open until it is settled, with the number of replies; verify "Not mine", a reply after settling, and that requests between agents do not change
-- [ ] 1.4 Store the inactive sessions of a question; verify the limits of 24 hours and 30 days, and that a session that comes back stays listed without receiving it
+- [ ] 1.2 Keep a question of the user open until it is settled or archived, with the number of replies; verify "Not mine", a reply after settling, and that requests between agents do not change
+- [ ] 1.4 Store the absent sessions of a question; verify an open session at rest for two days, that they are erased with the question, and that a session that comes back stays listed without receiving it
 
 ## 2. Waking and reminding
 
@@ -26,7 +26,7 @@ Each task starts with a test that fails without it. `make ci` is green at the en
 
 - [ ] 4.1 Routes to ask, reply, settle, close, remind and correct a topic; verify each effect, refusals without sign-in, with the token alone and from another origin, and readable errors
 - [ ] 4.3 Wake-up box and "Remind" with the names that will and will not be woken; verify in a browser on an isolated bus with a fake `claude` and `codex`
-- [ ] 4.4 "Settled", closing, inactive sessions, messages to the user and their notifications; verify in a browser, with the tab hidden and visible
+- [ ] 4.4 "Settled", closing, absent sessions, messages to the user and their notifications; verify in a browser, with the tab hidden and visible
 - [ ] 4.5 Choice between agent, placed and removed for each session; verify in a browser, then from an agent that tries to undo it
 - [ ] 4.6 Every new text in French and English, and every action usable at 360 pixels and with the keyboard; verify in a browser
 
