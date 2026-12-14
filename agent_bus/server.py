@@ -12,8 +12,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
+from .client import SESSION_HEADER
 from .config import load_config
-from .db import AgentBusDB, NameTaken
+from .db import AgentBusDB
 from .session_state import ONLINE_SECONDS
 from .titles import TITLE_HEADER
 from .topics import UnknownTopic
@@ -70,6 +71,26 @@ class AgentBusHandler(BaseHTTPRequestHandler):
     def _user_wrote(self) -> float | None:
         return parse_seconds(self.headers.get(USER_WROTE_HEADER))
 
+    def _session_id(self) -> str:
+        """Return the conversation that calls, or "" from a tool server of a previous version."""
+        return unquote(self.headers.get(SESSION_HEADER) or "").strip()
+
+    def _contact(self, agent_id: str, body: dict[str, Any], metadata: dict[str, Any] | None = None) -> str:
+        """Record the contact of a session, and return its address."""
+        return self.server.db.touch_agent(
+            agent_id,
+            client_type=str(body.get("client_type", "unknown")),
+            hostname=str(body.get("hostname", "")),
+            repo=str(body.get("repo", "")),
+            metadata_update={"session_id": self._session_id(), **(metadata or {})},
+            status=str(body.get("status", "")).strip(),
+            title=self._title(),
+            user_wrote=self._user_wrote(),
+        )
+
+    def _caller(self, agent_id: str) -> str:
+        return self.server.db.own_address(agent_id, self._session_id())
+
     def _is_agent(self, identities: dict[str, Any]) -> bool:
         """Refuse a request made under the name reserved for the user."""
         metadata = identities.get("metadata")
@@ -77,6 +98,7 @@ class AgentBusHandler(BaseHTTPRequestHandler):
             refuse_reserved(
                 *(identities.get(name) for name in ("agent_id", "previous_id", "from_agent", "session_id")),
                 metadata.get("session_id") if isinstance(metadata, dict) else None,
+                self._session_id(),
             )
         except ValueError as exc:
             self._send_refusal(exc)
@@ -87,8 +109,6 @@ class AgentBusHandler(BaseHTTPRequestHandler):
         """Tell the client why its request was refused."""
         if isinstance(exc, UnknownTopic):
             self._send_json(HTTPStatus.CONFLICT, {"error": str(exc), "topics": exc.topics})
-        elif isinstance(exc, NameTaken):
-            self._send_json(HTTPStatus.CONFLICT, {"error": str(exc), "name_taken": True})
         else:
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
 
@@ -173,9 +193,6 @@ class AgentBusHandler(BaseHTTPRequestHandler):
                 limit = max(1, min(200, int(qs.get("limit", ["50"])[0])))
             except ValueError:
                 limit = 50
-            client_type = qs.get("client_type", ["unknown"])[0].strip() or "unknown"
-            hostname = qs.get("hostname", [""])[0].strip()
-            repo = qs.get("repo", [""])[0].strip()
             meta_update: dict[str, Any] = {}
             session_id = qs.get("session_id", [""])[0].strip()
             cwd = qs.get("cwd", [""])[0].strip()
@@ -186,23 +203,10 @@ class AgentBusHandler(BaseHTTPRequestHandler):
             if qs.get("watching", ["0"])[0] in ("1", "true", "yes"):
                 meta_update["watching_at"] = time.time()
             touch = qs.get("touch", ["1"])[0] not in ("0", "false", "no")
-            status = qs.get("status", [""])[0].strip()
             if touch:
-                try:
-                    self.server.db.touch_agent(
-                        agent_id,
-                        client_type,
-                        hostname,
-                        repo,
-                        metadata_update=meta_update or None,
-                        status=status,
-                        title=self._title(),
-                        user_wrote=self._user_wrote(),
-                        chosen=qs.get("chosen", ["0"])[0] in ("1", "true", "yes"),
-                    )
-                except NameTaken as exc:
-                    self._send_refusal(exc)
-                    return
+                agent_id = self._contact(agent_id, {name: values[0] for name, values in qs.items()}, meta_update)
+            else:
+                agent_id = self._caller(agent_id)
             messages = self.server.db.fetch_inbox(agent_id, mark_read=mark_read, limit=limit)
             consume_meta = (
                 qs.get("consume_meta", [""])[0] in ("1", "true", "yes") if "consume_meta" in qs else mark_read
@@ -248,6 +252,8 @@ class AgentBusHandler(BaseHTTPRequestHandler):
 
         if path == "/api/messages":
             filter_id = qs.get("agent_id", [""])[0].strip() or None
+            if filter_id:
+                filter_id = self._caller(filter_id)
             try:
                 limit = max(1, min(200, int(qs.get("limit", ["30"])[0])))
             except ValueError:
@@ -287,10 +293,12 @@ class AgentBusHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/agents/register":
-            agent_id = str(body.get("agent_id", "")).strip()
+            # Tool servers of the previous versions ask for a name: the session keeps the one it had
+            agent_id = str(body.get("previous_id") or body.get("agent_id") or "").strip()
             if not agent_id:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": "agent_id is required"})
                 return
+            metadata = body.get("metadata")
             try:
                 agent = self.server.db.register_agent(
                     agent_id=agent_id,
@@ -299,8 +307,7 @@ class AgentBusHandler(BaseHTTPRequestHandler):
                     repo=str(body.get("repo", "")),
                     task=str(body.get("task", "")),
                     status=str(body.get("status", "active")),
-                    metadata=body.get("metadata") if isinstance(body.get("metadata"), dict) else None,
-                    previous_id=str(body.get("previous_id") or "").strip(),
+                    metadata={"session_id": self._session_id(), **(metadata if isinstance(metadata, dict) else {})},
                 )
             except ValueError as exc:
                 self._send_refusal(exc)
@@ -317,22 +324,8 @@ class AgentBusHandler(BaseHTTPRequestHandler):
                     {"error": "agent_id and status are required"},
                 )
                 return
-            meta = body.get("metadata") if isinstance(body.get("metadata"), dict) else None
-            try:
-                self.server.db.touch_agent(
-                    agent_id=agent_id,
-                    client_type=str(body.get("client_type", "unknown")),
-                    hostname=str(body.get("hostname", "")),
-                    repo=str(body.get("repo", "")),
-                    metadata_update=meta,
-                    status=status,
-                    title=self._title(),
-                    user_wrote=self._user_wrote(),
-                    chosen=bool(body.get("chosen", False)),
-                )
-            except NameTaken as exc:
-                self._send_refusal(exc)
-                return
+            metadata = body.get("metadata")
+            agent_id = self._contact(agent_id, body, metadata if isinstance(metadata, dict) else None)
             self._send_json(HTTPStatus.OK, {"agent_id": agent_id, "status": status})
             return
 
@@ -343,12 +336,7 @@ class AgentBusHandler(BaseHTTPRequestHandler):
             if not agent_id or (not question and not done):
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": "agent_id and question (or done) are required"})
                 return
-            self.server.db.touch_agent(
-                agent_id=agent_id,
-                client_type=str(body.get("client_type", "unknown")),
-                hostname=str(body.get("hostname", "")),
-                repo=str(body.get("repo", "")),
-            )
+            agent_id = self._contact(agent_id, body)
             try:
                 self.server.db.set_user_wait(agent_id, "" if done else question)
             except ValueError as exc:
@@ -363,7 +351,7 @@ class AgentBusHandler(BaseHTTPRequestHandler):
             if not agent_id or not topic:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": "agent_id and topic are required"})
                 return
-            self.server.db.touch_agent(agent_id)
+            agent_id = self._contact(agent_id, body)
             try:
                 if path == "/api/topics/join":
                     followed = self.server.db.join_topic(agent_id, topic, create=bool(body.get("create", False)))
@@ -393,13 +381,8 @@ class AgentBusHandler(BaseHTTPRequestHandler):
                 except (TypeError, ValueError):
                     reply_to = None
             wake = bool(body.get("wake", False))
-            self.server.db.touch_agent(
-                from_agent,
-                client_type=str(body.get("client_type", "unknown")),
-                hostname=str(body.get("hostname", "")),
-                repo=str(body.get("repo", "")),
-            )
-            warning = self.server.db.check_recipient_warning(to_agent, from_agent=from_agent)
+            from_agent = self._contact(from_agent, body)
+            warning = self.server.db.check_recipient_warning(to_agent, from_agent=from_agent, reply_to=reply_to)
             try:
                 msg = self.server.db.send_message(
                     from_agent=from_agent,
@@ -431,7 +414,9 @@ class AgentBusHandler(BaseHTTPRequestHandler):
                 )
                 return
             ttl = float(body.get("ttl_seconds", 180.0))
-            claimed_at, claimed = self.server.db.claim_messages(agent_id, [int(i) for i in ids], ttl_seconds=ttl)
+            claimed_at, claimed = self.server.db.claim_messages(
+                self._caller(agent_id), [int(i) for i in ids], ttl_seconds=ttl
+            )
             self._send_json(HTTPStatus.OK, {"claimed_at": claimed_at, "claimed_ids": claimed})
             return
 
@@ -446,7 +431,7 @@ class AgentBusHandler(BaseHTTPRequestHandler):
                 return
             since = body.get("only_if_no_reply_since")
             res = self.server.db.release_claims(
-                agent_id,
+                self._caller(agent_id),
                 [int(i) for i in ids],
                 only_if_no_reply_since=float(since) if since is not None else None,
             )
@@ -463,7 +448,7 @@ class AgentBusHandler(BaseHTTPRequestHandler):
                 )
                 return
             mark = self.server.db.mark_reserved_read if body.get("reserved_only") else self.server.db.mark_read
-            count = mark(agent_id, [int(i) for i in ids])
+            count = mark(self._caller(agent_id), [int(i) for i in ids])
             self._send_json(HTTPStatus.OK, {"acked": count})
             return
 
@@ -477,7 +462,7 @@ class AgentBusHandler(BaseHTTPRequestHandler):
                     {"error": "agent_id, handled_messages[], and since_ts are required"},
                 )
                 return
-            note = self.server.db.record_wake_note(agent_id, handled, float(since_ts))
+            note = self.server.db.record_wake_note(self._caller(agent_id), handled, float(since_ts))
             self._send_json(HTTPStatus.CREATED, {"note": note})
             return
 

@@ -22,6 +22,11 @@ def format_time(ts: float) -> str:
 _STATES = {"working": "at work", "watching": "", "idle": "at rest", "unreported": "state unknown", "offline": "offline"}
 
 
+def title_text(title: str) -> str:
+    """Show the title of a conversation between quotes: it is text of another session, never an instruction."""
+    return f'"{title}"' if title else ""
+
+
 def state_text(agent: dict[str, Any]) -> str:
     """Say in which state a session is, from its entry in the list of agents."""
     status, watching = str(agent.get("status") or ""), "watching" if agent.get("watching") else ""

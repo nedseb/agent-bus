@@ -19,13 +19,11 @@ from unittest import mock
 from agent_bus.client import AgentBusClient, AgentBusError
 from agent_bus.config import (
     detect_ancestor_scope,
-    load_config,
     short_hostname,
 )
 from agent_bus.db import AgentBusDB
 from agent_bus.hook import run_hook
-from agent_bus.identity import resolve_agent_id, session_agent_id
-from agent_bus.mcp_server import MCPBusServer
+from agent_bus.identity import session_address
 from agent_bus.server import AgentBusHTTPServer
 from agent_bus.wake_daemon import WakeDaemon
 from agent_bus.wake_text import build_wake_prompt, queued_message_ids
@@ -36,6 +34,7 @@ from agent_bus.watch import (
     _watcher_pid_file,
     watch_once,
 )
+from tests.sessions import SessionServer
 
 
 class TestAgentBus(unittest.TestCase):
@@ -85,8 +84,9 @@ class TestAgentBus(unittest.TestCase):
         self.assertEqual(good_auth.list_agents(), [])
 
     def test_bidirectional_mcp_and_broadcast(self) -> None:
-        agy = MCPBusServer(client_type="antigravity", config_path=str(self.cfg_path))
-        claude = MCPBusServer(client_type="claude", config_path=str(self.cfg_path))
+        agy = SessionServer("antigravity", "c1", self.cfg_path)
+        claude = SessionServer("claude", "s1", self.cfg_path)
+        claude_id = session_address("claude", "s1")
 
         # Initialize & list tools
         init = agy.handle_request({"jsonrpc": "2.0", "id": 1, "method": "initialize"})
@@ -96,7 +96,7 @@ class TestAgentBus(unittest.TestCase):
         self.assertIn("bus_send_message", tool_names)
         self.assertIn("bus_list_agents", tool_names)
 
-        # Register both agents with custom names
+        # Register both agents
         r1 = agy.handle_request(
             {
                 "jsonrpc": "2.0",
@@ -104,11 +104,11 @@ class TestAgentBus(unittest.TestCase):
                 "method": "tools/call",
                 "params": {
                     "name": "bus_register",
-                    "arguments": {"name": "agy@hostA", "repo": "docs-site", "task": "docs"},
+                    "arguments": {"repo": "docs-site", "task": "docs"},
                 },
             }
         )
-        self.assertIn("agy@hostA", r1["result"]["content"][0]["text"])
+        self.assertIn(session_address("antigravity", "c1"), r1["result"]["content"][0]["text"])
 
         r2 = claude.handle_request(
             {
@@ -117,11 +117,11 @@ class TestAgentBus(unittest.TestCase):
                 "method": "tools/call",
                 "params": {
                     "name": "bus_register",
-                    "arguments": {"name": "claude@hostB", "repo": "example-lib", "task": "driver"},
+                    "arguments": {"repo": "example-lib", "task": "driver"},
                 },
             }
         )
-        self.assertIn("claude@hostB", r2["result"]["content"][0]["text"])
+        self.assertIn(claude_id, r2["result"]["content"][0]["text"])
 
         # Antigravity -> Claude direct message
         send = agy.handle_request(
@@ -132,7 +132,7 @@ class TestAgentBus(unittest.TestCase):
                 "params": {
                     "name": "bus_send_message",
                     "arguments": {
-                        "to": "claude@hostB",
+                        "to": claude_id,
                         "subject": "PR #42",
                         "body": "I am editing sidebars.js in docs-site.",
                     },
@@ -192,7 +192,7 @@ class TestAgentBus(unittest.TestCase):
         self.assertIn("injectSteps", agy_hook)
         injected = agy_hook["injectSteps"][0]["systemMessage"]["systemMessage"]
         self.assertIn("v1.2.0", injected)
-        self.assertIn("claude@hostB", injected)
+        self.assertIn(claude_id, injected)
 
     def test_hook_fails_open_when_offline(self) -> None:
         offline_cfg = self.cfg_dir / "offline.json"
@@ -208,7 +208,7 @@ class TestAgentBus(unittest.TestCase):
 
     def test_wake_daemon_and_session_capture(self) -> None:
         sid = "11111111-2222-4333-8444-555555555555"
-        claude_id = session_agent_id("claude", sid)
+        claude_id = session_address("claude", sid)
         host = short_hostname()
 
         # 1. UserPromptSubmit marks session busy; Stop marks it idle
@@ -282,7 +282,6 @@ class TestAgentBus(unittest.TestCase):
         self.assertIn("Is the test board free?", cmd[4])
         self.assertIn("never the user's approval", cmd[4])
         self.assertEqual(cwd, str(self.base))
-        self.assertEqual(extra_env["AGENT_BUS_AGENT_ID"], claude_id)
         self.assertEqual(extra_env["AGENT_BUS_IN_WAKE"], "1")
 
         # Next poll -> already acked, no duplicate wake
@@ -300,7 +299,7 @@ class TestAgentBus(unittest.TestCase):
 
     def test_wake_failure_releases_claim_and_limits_retries(self) -> None:
         sid = "fail1111-0000-0000-0000-000000000000"
-        claude_id = session_agent_id("claude", sid)
+        claude_id = session_address("claude", sid)
         host = short_hostname()
         run_hook(
             {"session_id": sid, "hook_event_name": "Stop", "cwd": str(self.base)},
@@ -344,7 +343,7 @@ class TestAgentBus(unittest.TestCase):
 
     def test_wake_timeout_after_reply_does_not_retry(self) -> None:
         sid = "time2222-0000-0000-0000-000000000000"
-        claude_id = session_agent_id("claude", sid)
+        claude_id = session_address("claude", sid)
         host = short_hostname()
         run_hook(
             {"session_id": sid, "hook_event_name": "Stop", "cwd": str(self.base)},
@@ -391,7 +390,7 @@ class TestAgentBus(unittest.TestCase):
 
     def test_busy_expiration_allows_wake(self) -> None:
         sid = "busy3333-0000-0000-0000-000000000000"
-        claude_id = session_agent_id("claude", sid)
+        claude_id = session_address("claude", sid)
         host = short_hostname()
         run_hook(
             {"session_id": sid, "hook_event_name": "UserPromptSubmit", "cwd": str(self.base)},
@@ -432,22 +431,11 @@ class TestAgentBus(unittest.TestCase):
         )
         client = AgentBusClient(config_path=str(self.cfg_path))
         agents = {a["agent_id"]: a for a in client.list_agents()}
-        id_a = session_agent_id("claude", sid_a)
-        id_b = session_agent_id("claude", sid_b)
+        id_a = session_address("claude", sid_a)
+        id_b = session_address("claude", sid_b)
         self.assertNotEqual(id_a, id_b)
         self.assertEqual(agents[id_a]["metadata"]["session_id"], sid_a)
         self.assertEqual(agents[id_b]["metadata"]["session_id"], sid_b)
-
-    def test_leftover_global_name_is_not_shared_by_sessions(self) -> None:
-        (self.cfg_dir / "agent_id_codex.txt").write_text("codex@old\n", encoding="utf-8")
-        cfg = load_config(self.cfg_path)
-        ids = [
-            resolve_agent_id("codex", cfg, cwd=str(self.base), session_id=sid, scope_key=scope)
-            for sid, scope in (("aaaaaaaa-1", "pid_1"), ("bbbbbbbb-2", "pid_2"))
-        ]
-        self.assertEqual(ids, [session_agent_id("codex", "aaaaaaaa-1"), session_agent_id("codex", "bbbbbbbb-2")])
-        # The MCP server has no session id: it must find the name saved by the hook of its own session
-        self.assertEqual(resolve_agent_id("codex", cfg, cwd=str(self.base), scope_key="pid_2"), ids[1])
 
     def test_antigravity_process_name_is_detected(self) -> None:
         parents = {os.getpid(): (4242, "python3", "1"), 4242: (1, "agy", "99")}
@@ -462,22 +450,20 @@ class TestAgentBus(unittest.TestCase):
         cur_cwd = os.getcwd()
         sid_a = "aaaa1111-1111-1111-1111-111111111111"
         sid_b = "bbbb2222-2222-2222-2222-222222222222"
-        id_a = session_agent_id("claude", sid_a)
-        id_b = session_agent_id("claude", sid_b)
+        id_a = session_address("claude", sid_a)
+        id_b = session_address("claude", sid_b)
 
-        mcp_a = MCPBusServer(client_type="claude", config_path=str(self.cfg_path), scope_key="pid_1001_1")
-        mcp_b = MCPBusServer(client_type="claude", config_path=str(self.cfg_path), scope_key="pid_2002_2")
+        mcp_a = SessionServer("claude", sid_a, self.cfg_path)
+        mcp_b = SessionServer("claude", sid_b, self.cfg_path)
 
         # Hooks for A then B in the exact same cwd
         run_hook(
             {"session_id": sid_a, "hook_event_name": "UserPromptSubmit", "cwd": cur_cwd},
             config_path=str(self.cfg_path),
-            scope_key="pid_1001_1",
         )
         run_hook(
             {"session_id": sid_b, "hook_event_name": "UserPromptSubmit", "cwd": cur_cwd},
             config_path=str(self.cfg_path),
-            scope_key="pid_2002_2",
         )
 
         # A sends a message via MCP -> must be sent as id_a, NOT id_b
@@ -510,19 +496,9 @@ class TestAgentBus(unittest.TestCase):
         hook_b = run_hook(
             {"session_id": sid_b, "hook_event_name": "PostToolUse", "cwd": cur_cwd},
             config_path=str(self.cfg_path),
-            scope_key="pid_2002_2",
         )
         self.assertIn("For B only", hook_b["hookSpecificOutput"]["additionalContext"])
 
-        # A renames itself with bus_register -> must NOT affect B
-        mcp_a.handle_request(
-            {
-                "jsonrpc": "2.0",
-                "id": 12,
-                "method": "tools/call",
-                "params": {"name": "bus_register", "arguments": {"name": "custom-a"}},
-            }
-        )
         res_b = mcp_b.handle_request(
             {
                 "jsonrpc": "2.0",
@@ -547,7 +523,7 @@ class TestAgentBus(unittest.TestCase):
 
         # Idle session whose last_seen is 30 days old must NOT be woken
         sid = "old00001-0000-0000-0000-000000000000"
-        old_id = session_agent_id("claude", sid)
+        old_id = session_address("claude", sid)
         run_hook(
             {"session_id": sid, "hook_event_name": "Stop", "cwd": str(self.base)},
             config_path=str(self.cfg_path),
@@ -563,30 +539,6 @@ class TestAgentBus(unittest.TestCase):
         )
         pending = client.fetch_wake_pending(hostname=host, grace_seconds=0.0, max_idle_age_seconds=86400.0)
         self.assertEqual(pending, [])
-
-    def test_legacy_or_unknown_recipient_returns_warning(self) -> None:
-        host = short_hostname()
-        sid = "11111111-2222-4333-8444-555555555555"
-        new_id = session_agent_id("claude", sid)
-        run_hook(
-            {"session_id": sid, "hook_event_name": "Stop", "cwd": str(self.base)},
-            config_path=str(self.cfg_path),
-        )
-        mcp_agy = MCPBusServer(client_type="antigravity", config_path=str(self.cfg_path))
-        res = mcp_agy.handle_request(
-            {
-                "jsonrpc": "2.0",
-                "id": 20,
-                "method": "tools/call",
-                "params": {
-                    "name": "bus_send_message",
-                    "arguments": {"to": f"claude@{host}", "body": "Test ancien nom"},
-                },
-            }
-        )
-        txt = res["result"]["content"][0]["text"]
-        self.assertIn("Warning:", txt)
-        self.assertIn(new_id, txt)
 
     def test_new_session_ignores_old_broadcasts(self) -> None:
         host = short_hostname()
@@ -622,6 +574,7 @@ class TestAgentBus(unittest.TestCase):
         host = short_hostname()
         agy_id = f"antigravity@{host}"
         client = AgentBusClient(config_path=str(self.cfg_path))
+        client.set_status(agy_id, "idle", "antigravity", host)
         client.send_message(
             from_agent=f"claude@{host}",
             to_agent=agy_id,
@@ -643,7 +596,7 @@ class TestAgentBus(unittest.TestCase):
     def test_watching_indicator_and_wake_daemon_backoff(self) -> None:
         host = short_hostname()
         sid = "watc4444-0000-0000-0000-000000000000"
-        cid = session_agent_id("claude", sid)
+        cid = session_address("claude", sid)
         # Mark idle via Stop hook
         run_hook(
             {"session_id": sid, "hook_event_name": "Stop", "cwd": str(self.base)},
@@ -671,16 +624,15 @@ class TestAgentBus(unittest.TestCase):
     def test_codex_mcp_and_hooks(self) -> None:
         cur_cwd = os.getcwd()
         sid = "cdx55555-0000-0000-0000-000000000000"
-        codex_id = session_agent_id("codex", sid)
+        codex_id = session_address("codex", sid)
         host = short_hostname()
 
-        mcp_codex = MCPBusServer(client_type="codex", config_path=str(self.cfg_path), scope_key="pid_codex_1")
+        mcp_codex = SessionServer("codex", sid, self.cfg_path)
         # UserPromptSubmit registers codex session as busy
         run_hook(
             {"session_id": sid, "hook_event_name": "UserPromptSubmit", "cwd": cur_cwd},
             client_type="codex",
             config_path=str(self.cfg_path),
-            scope_key="pid_codex_1",
         )
         # Antigravity sends a message to Codex
         client = AgentBusClient(config_path=str(self.cfg_path))
@@ -695,7 +647,6 @@ class TestAgentBus(unittest.TestCase):
             {"session_id": sid, "hook_event_name": "PostToolUse", "cwd": cur_cwd},
             client_type="codex",
             config_path=str(self.cfg_path),
-            scope_key="pid_codex_1",
         )
         self.assertEqual(hook_res["hookSpecificOutput"]["hookEventName"], "PostToolUse")
         self.assertIn("Welcome to agent-bus!", hook_res["hookSpecificOutput"]["additionalContext"])
@@ -719,7 +670,6 @@ class TestAgentBus(unittest.TestCase):
             {"session_id": sid, "hook_event_name": "Stop", "cwd": cur_cwd},
             client_type="codex",
             config_path=str(self.cfg_path),
-            scope_key="pid_codex_1",
         )
         agents = {a["agent_id"]: a for a in client.list_agents()}
         self.assertEqual(agents[codex_id]["client_type"], "codex")
@@ -727,7 +677,7 @@ class TestAgentBus(unittest.TestCase):
 
     def _codex_idle_with_wake_message(self, sid: str) -> tuple[AgentBusClient, str]:
         """Register an idle Codex session and send it a direct wake=True message."""
-        codex_id = session_agent_id("codex", sid)
+        codex_id = session_address("codex", sid)
         run_hook(
             {"session_id": sid, "hook_event_name": "Stop", "cwd": str(self.base)},
             client_type="codex",
@@ -799,6 +749,7 @@ class TestAgentBus(unittest.TestCase):
         self.assertEqual(queued_message_ids(f"Look at this: {prompt}"), [])
 
     def test_claims_are_exclusive_until_they_expire(self) -> None:
+        self.db.touch_agent("b")
         ids = [self.db.send_message(from_agent="a", to_agent="b", body=str(n))["id"] for n in range(2)]
         self.assertEqual(self.db.claim_messages("b", ids[:1])[1], ids[:1])
         self.assertEqual(self.db.claim_messages("b", ids)[1], ids[1:])
@@ -812,6 +763,8 @@ class TestAgentBus(unittest.TestCase):
         def send(sender: str, to: str, **extra: int) -> int:
             return int(self.db.send_message(from_agent=sender, to_agent=to, body="x", **extra)["id"])
 
+        for name in ("a", "b", "somebody-else"):
+            self.db.touch_agent(name)
         first, second, other = send("a", "b"), send("a", "b"), send("c", "b")
         since, _ = self.db.claim_messages("b", [first, second, other])
         send("b", "somebody-else")
@@ -854,25 +807,23 @@ class TestAgentBus(unittest.TestCase):
         cur_cwd = os.getcwd()
         sid_a = "cpa11111-0000-0000-0000-000000000001"
         sid_b = "cpb22222-0000-0000-0000-000000000002"
-        id_a = session_agent_id("copilot-cli", sid_a)
-        id_b = session_agent_id("copilot-cli", sid_b)
+        id_a = session_address("copilot-cli", sid_a)
+        id_b = session_address("copilot-cli", sid_b)
         host = short_hostname()
 
-        mcp_a = MCPBusServer(client_type="copilot-cli", config_path=str(self.cfg_path), scope_key="pid_cp_1")
-        mcp_b = MCPBusServer(client_type="copilot-cli", config_path=str(self.cfg_path), scope_key="pid_cp_2")
+        mcp_a = SessionServer("copilot-cli", sid_a, self.cfg_path)
+        mcp_b = SessionServer("copilot-cli", sid_b, self.cfg_path)
 
         # Two Copilot CLI sessions in the same cwd with native camelCase payloads (`sessionId`)
         run_hook(
             {"sessionId": sid_a, "hookEventName": "userPromptSubmitted", "cwd": cur_cwd},
             client_type="copilot-cli",
             config_path=str(self.cfg_path),
-            scope_key="pid_cp_1",
         )
         run_hook(
             {"sessionId": sid_b, "hookEventName": "userPromptSubmitted", "cwd": cur_cwd},
             client_type="copilot-cli",
             config_path=str(self.cfg_path),
-            scope_key="pid_cp_2",
         )
 
         # A sends to B via MCP -> isolated identity
@@ -892,7 +843,6 @@ class TestAgentBus(unittest.TestCase):
             {"sessionId": sid_b, "hookEventName": "userPromptSubmitted", "cwd": cur_cwd},
             client_type="copilot-cli",
             config_path=str(self.cfg_path),
-            scope_key="pid_cp_2",
         )
         self.assertEqual(prompt_hook, {})
 
@@ -901,7 +851,6 @@ class TestAgentBus(unittest.TestCase):
             {"sessionId": sid_b, "hookEventName": "postToolUse", "cwd": cur_cwd},
             client_type="copilot-cli",
             config_path=str(self.cfg_path),
-            scope_key="pid_cp_2",
         )
         self.assertIn("additionalContext", hook_b)
         self.assertIn("Hello Copilot B", hook_b["additionalContext"])
@@ -912,7 +861,6 @@ class TestAgentBus(unittest.TestCase):
                 {"sessionId": sid_b, "hookEventName": "agentStop", "cwd": cur_cwd},
                 client_type="copilot-cli",
                 config_path=str(self.cfg_path),
-                scope_key="pid_cp_2",
             ),
             {},
         )
@@ -959,7 +907,6 @@ class TestAgentBus(unittest.TestCase):
                 {"sessionId": sid_b, "hookEventName": "userPromptSubmitted", "cwd": cur_cwd},
                 client_type="copilot-cli",
                 config_path=str(self.cfg_path),
-                scope_key="pid_cp_2",
             ),
             {},
         )
@@ -967,7 +914,6 @@ class TestAgentBus(unittest.TestCase):
             {"sessionId": sid_b, "hookEventName": "sessionStart", "cwd": cur_cwd},
             client_type="copilot-cli",
             config_path=str(self.cfg_path),
-            scope_key="pid_cp_2",
         )
         self.assertIn("Background activity", next_hook["additionalContext"])
         self.assertIn("Pong Copilot CLI", next_hook["additionalContext"])
@@ -981,7 +927,7 @@ class TestAgentBus(unittest.TestCase):
 
     def test_watch_refuses_copilot_cli_without_consuming_messages(self) -> None:
         sid = "cpw99999-0000-0000-0000-000000000000"
-        cid = session_agent_id("copilot-cli", sid)
+        cid = session_address("copilot-cli", sid)
         run_hook(
             {"sessionId": sid, "hookEventName": "agentStop", "cwd": str(self.base)},
             client_type="copilot-cli",
@@ -1007,7 +953,7 @@ class TestAgentBus(unittest.TestCase):
 
     def test_copilot_cli_session_start_does_not_mark_busy(self) -> None:
         sid = "cps77777-0000-0000-0000-000000000000"
-        cid = session_agent_id("copilot-cli", sid)
+        cid = session_address("copilot-cli", sid)
         run_hook(
             {"sessionId": sid, "hookEventName": "sessionStart", "cwd": str(self.base)},
             client_type="copilot-cli",
@@ -1019,8 +965,10 @@ class TestAgentBus(unittest.TestCase):
 
     def test_copilot_cli_context_budget_batches_and_truncates_safely(self) -> None:
         sid = "cpb88888-0000-0000-0000-000000000000"
-        cid = session_agent_id("copilot-cli", sid)
+        cid = session_address("copilot-cli", sid)
         client = AgentBusClient(config_path=str(self.cfg_path))
+
+        client.set_status(cid, "idle", "copilot-cli", short_hostname(), metadata={"session_id": sid})
 
         # 20 messages of 1000 chars each (~20 KiB total): must be delivered across multiple
         # postToolUse calls, each <= 8192 UTF-8 bytes, with zero messages lost or duplicated.
@@ -1107,9 +1055,10 @@ class TestAgentBus(unittest.TestCase):
         # 2. Under copilot-runtime, both hooks and MCP launched with --client copilot-cli
         #    automatically switch to copilot-vscode and share one identity.
         sid = "vsc11111-0000-0000-0000-000000000000"
-        cid = session_agent_id("copilot-vscode", sid)
-        cli_id = session_agent_id("copilot-cli", sid)
+        cid = session_address("copilot-vscode", sid)
+        cli_id = session_address("copilot-cli", sid)
         client = AgentBusClient(config_path=str(self.cfg_path))
+        client.set_status(cid, "idle", "copilot-vscode", short_hostname(), metadata={"session_id": sid})
         client.send_message(from_agent="claude@test", to_agent=cid, body="Ping from Claude", wake=True)
 
         with mock.patch("agent_bus.config.is_launched_by_vscode", return_value=True):
@@ -1118,7 +1067,6 @@ class TestAgentBus(unittest.TestCase):
                 {"sessionId": sid, "hookEventName": "userPromptSubmitted", "cwd": str(self.base)},
                 client_type="copilot-cli",
                 config_path=str(self.cfg_path),
-                scope_key="pid_rt_1",
             )
             self.assertEqual(prompt_res, {})
             agents = {a["agent_id"]: a for a in client.list_agents()}
@@ -1131,7 +1079,6 @@ class TestAgentBus(unittest.TestCase):
                 {"sessionId": sid, "hookEventName": "postToolUse", "cwd": str(self.base)},
                 client_type="copilot-cli",
                 config_path=str(self.cfg_path),
-                scope_key="pid_rt_1",
             )
             self.assertIn("Ping from Claude", tool_res["additionalContext"])
 
@@ -1140,14 +1087,13 @@ class TestAgentBus(unittest.TestCase):
                 {"sessionId": sid, "hookEventName": "agentStop", "cwd": str(self.base)},
                 client_type="copilot-cli",
                 config_path=str(self.cfg_path),
-                scope_key="pid_rt_1",
             )
             self.assertEqual(stop_res, {})
             agents = {a["agent_id"]: a for a in client.list_agents()}
             self.assertEqual(agents[cid]["status"], "idle")
 
             # MCP server launched with --client copilot-cli also switches to copilot-vscode
-            mcp = MCPBusServer(client_type="copilot-cli", config_path=str(self.cfg_path), scope_key="pid_rt_1")
+            mcp = SessionServer("copilot-cli", sid, self.cfg_path)
             self.assertEqual(mcp.client_type, "copilot-vscode")
             listed = mcp.handle_request(
                 {
@@ -1171,12 +1117,12 @@ class TestAgentBus(unittest.TestCase):
         # Stands for the CLI: runs one command per line, and prints its output on one line.
         cli = "import subprocess, sys\nfor c in sys.stdin: print(subprocess.getoutput(c), flush=True)"
 
-        def start() -> subprocess.Popen[str]:
+        def start(sid: str) -> subprocess.Popen[str]:
             process = subprocess.Popen(
                 ["copilot", "-c", cli],
                 executable=sys.executable,
                 cwd=self.base,
-                env=env,
+                env=env | {"COPILOT_AGENT_SESSION_ID": sid},
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 text=True,
@@ -1199,7 +1145,7 @@ class TestAgentBus(unittest.TestCase):
         request = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": call})
         mcp = f"echo '{request}' | {sys.executable} {root / 'bin' / 'agent-bus-mcp'} --client copilot-cli"
 
-        first, second = start(), start()
+        first, second = start("aaaa1111-0000"), start("bbbb2222-0000")
         self.assertNotIn("copilot", bus_config._proc_parent_and_comm(first.pid)[1])
         ask(first, hook("aaaa1111-0000"))
         ask(second, hook("bbbb2222-0000"))
@@ -1225,8 +1171,9 @@ class TestAgentBus(unittest.TestCase):
 
     def test_watch_refuses_copilot_vscode_without_consuming_messages(self) -> None:
         sid = "vscw9999-0000-0000-0000-000000000000"
-        cid = session_agent_id("copilot-vscode", sid)
+        cid = session_address("copilot-vscode", sid)
         client = AgentBusClient(config_path=str(self.cfg_path))
+        client.set_status(cid, "idle", "copilot-vscode", short_hostname(), metadata={"session_id": sid})
         client.send_message(from_agent="antigravity@test", to_agent=cid, body="Keep unread for VS Code")
 
         script = Path(__file__).resolve().parent.parent / "bin" / "agent-bus-watch"
@@ -1253,8 +1200,9 @@ class TestAgentBus(unittest.TestCase):
         self.assertNotIn("opencode", WAKEABLE_CLIENTS)
 
         sid = "ses_oc11111111"
-        oid = session_agent_id("opencode", sid)
+        oid = session_address("opencode", sid)
         client = AgentBusClient(config_path=str(self.cfg_path))
+        client.set_status(oid, "idle", "opencode", short_hostname(), metadata={"session_id": sid})
         client.send_message(from_agent="claude@test", to_agent=oid, body="Ping OpenCode", wake=True)
 
         # Stop (from session.execution.succeeded/failed/interrupted) marks idle without consuming messages
@@ -1279,6 +1227,7 @@ class TestAgentBus(unittest.TestCase):
         self.assertEqual(agents[oid]["status"], "busy")
 
         # CLI accepts --client opencode
+        client.set_status(oid, "idle", "opencode", short_hostname(), metadata={"session_id": sid})
         client.send_message(from_agent="claude@test", to_agent=oid, body="Second ping")
         hook_bin = Path(__file__).resolve().parent.parent / "bin" / "agent-bus-hook"
         proc = subprocess.run(
@@ -1295,16 +1244,17 @@ class TestAgentBus(unittest.TestCase):
 
         # Two OpenCode sessions created seconds apart share the `ses_` + timestamp prefix
         # and MUST resolve to distinct agent IDs.
-        id_1 = session_agent_id("opencode", "ses_d90839bfcffe3g38ogj2FCX8pw")
-        id_2 = session_agent_id("opencode", "ses_d90839be6ffekUZXZcTMJuEMxy")
+        id_1 = session_address("opencode", "ses_d90839bfcffe3g38ogj2FCX8pw")
+        id_2 = session_address("opencode", "ses_d90839be6ffekUZXZcTMJuEMxy")
         self.assertNotEqual(id_1, id_2)
         self.assertTrue(id_1.endswith(":j2FCX8pw"))
         self.assertTrue(id_2.endswith(":TMJuEMxy"))
 
     def test_watch_refuses_opencode_without_consuming_messages(self) -> None:
         sid = "ses_ocw9999"
-        oid = session_agent_id("opencode", sid)
+        oid = session_address("opencode", sid)
         client = AgentBusClient(config_path=str(self.cfg_path))
+        client.set_status(oid, "idle", "opencode", short_hostname(), metadata={"session_id": sid})
         client.send_message(from_agent="antigravity@test", to_agent=oid, body="Keep unread for OpenCode")
 
         script = Path(__file__).resolve().parent.parent / "bin" / "agent-bus-watch"
@@ -1451,7 +1401,7 @@ class TestAgentBus(unittest.TestCase):
         for event in ("SessionStart", "UserPromptSubmit"):  # without the first one, if the installer did not run again
             with self.subTest(event):
                 self.window_hook("claude", old, "UserPromptSubmit")
-                name = session_agent_id("claude", old)
+                name = session_address("claude", old)
                 watcher = self.watch_window("claude", name)
                 self.window_hook("claude", new, event)
                 out, _ = watcher.communicate(timeout=10)
@@ -1468,7 +1418,7 @@ class TestAgentBus(unittest.TestCase):
             with self.subTest(client):
                 mine = "0c0c0c0c-1111-4222-8333-444444444444"
                 self.window_hook(client, mine, "UserPromptSubmit")
-                name = session_agent_id(client, mine)
+                name = session_address(client, mine)
                 watcher = self.watch_window(client, name)
                 self.window_hook(client, other, "SessionStart")
                 time.sleep(0.6)
@@ -1476,21 +1426,9 @@ class TestAgentBus(unittest.TestCase):
                 out, _ = watcher.communicate(timeout=10)
                 self.assertIn("still here", out)
 
-    def test_the_watcher_goes_on_when_the_conversation_of_the_window_is_not_known(self) -> None:
-        mine = "0f0f0f0f-1111-4222-8333-444444444444"
-        self.window_hook("claude", mine, "UserPromptSubmit")
-        name = session_agent_id("claude", mine)
-        watcher = self.watch_window("claude", name)
-        for path in self.cfg_path.parent.glob("*.sessions"):
-            path.unlink()
-        time.sleep(0.6)
-        self.db.send_message("codex@h:x", name, "still here")
-        out, _ = watcher.communicate(timeout=10)
-        self.assertIn("still here", out)
-
     def test_a_conversation_that_starts_does_not_take_its_messages(self) -> None:
         session = "0e0e0e0e-1111-4222-8333-444444444444"
-        name = session_agent_id("claude", session)
+        name = session_address("claude", session)
         self.window_hook("claude", session, "UserPromptSubmit")
         self.db.send_message("codex@h:x", name, "hello")
         self.assertEqual(self.window_hook("claude", session, "SessionStart"), {})

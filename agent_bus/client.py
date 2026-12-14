@@ -14,6 +14,8 @@ from .session_state import ONLINE_SECONDS
 from .titles import TITLE_HEADER
 from .user_waits import USER_WROTE_HEADER
 
+SESSION_HEADER = "X-Agent-Bus-Session"
+
 
 class AgentBusError(RuntimeError):
     """Raised when communicating with the central agent-bus server fails."""
@@ -27,10 +29,6 @@ class UnknownTopicError(AgentBusError):
         self.topics = topics
 
 
-class NameTakenError(AgentBusError):
-    """Raised when another session took the name that this one had chosen."""
-
-
 def _refusal(detail: str) -> AgentBusError | None:
     """Build the error for a request the server refused, from its JSON body."""
     try:
@@ -41,7 +39,7 @@ def _refusal(detail: str) -> AgentBusError | None:
         return None
     if isinstance(data.get("topics"), list):
         return UnknownTopicError(str(data["error"]), [str(t) for t in data["topics"]])
-    return (NameTakenError if data.get("name_taken") else AgentBusError)(str(data["error"]))
+    return AgentBusError(str(data["error"]))
 
 
 def _session_headers(title: str | None, user_wrote: float | None) -> dict[str, str]:
@@ -65,11 +63,14 @@ class Session(TypedDict, total=False):
     status: str
     title: str | None  # an empty one makes the server forget the title of the conversation
     user_wrote: float | None  # seconds since the user wrote to it
-    chosen: bool  # the conversation chose its name: NameTakenError is raised if another session has it now
 
 
 class AgentBusClient:
-    """HTTP client talking to the central agent-bus server with Bearer auth."""
+    """HTTP client talking to the central agent-bus server with Bearer auth.
+
+    `session_id` is the conversation that calls, when it is known: the server works out its address from it, whatever
+    the `agent_id` of the request.
+    """
 
     def __init__(
         self,
@@ -84,6 +85,7 @@ class AgentBusClient:
         self.token = token if token is not None else cfg["token"]
         self.timeout = timeout if timeout is not None else float(cfg["timeout"])
         self.ca_cert = ca_cert if ca_cert is not None else cfg["ca_cert"]
+        self.session_id = ""
         self._ssl_ctx: ssl.SSLContext | None = None
         if self.url.startswith("https://"):
             if self.ca_cert:
@@ -106,6 +108,8 @@ class AgentBusClient:
                 full_url += "?" + urllib.parse.urlencode(filtered)
 
         headers = {**(headers or {}), "Accept": "application/json"}
+        if self.session_id:
+            headers[SESSION_HEADER] = urllib.parse.quote(self.session_id)
         if self.token:
             headers["Authorization"] = f"Bearer {self.token}"
 
@@ -155,7 +159,6 @@ class AgentBusClient:
         task: str = "",
         status: str = "active",
         metadata: dict[str, Any] | None = None,
-        previous_id: str = "",
     ) -> dict[str, Any]:
         res = self._request(
             "POST",
@@ -168,7 +171,6 @@ class AgentBusClient:
                 "task": task,
                 "status": status,
                 "metadata": metadata or {},
-                "previous_id": previous_id,
             },
         )
         return res.get("agent", res)
@@ -303,8 +305,6 @@ class AgentBusClient:
             "watching": "1" if watching else "0",
             "include_missed": "1" if missed else "0",
         }
-        if session.get("chosen"):
-            params["chosen"] = "1"
         if consume_meta:  # the server otherwise does as for the messages
             params["consume_meta"] = "1"
         headers = _session_headers(session.get("title"), session.get("user_wrote"))
@@ -320,7 +320,6 @@ class AgentBusClient:
         metadata: dict[str, Any] | None = None,
         title: str | None = None,
         user_wrote: float | None = None,
-        chosen: bool = False,
     ) -> dict[str, Any]:
         return self._request(
             "POST",
@@ -332,7 +331,6 @@ class AgentBusClient:
                 "hostname": hostname,
                 "repo": repo,
                 "metadata": metadata or {},
-                "chosen": chosen,
             },
             headers=_session_headers(title, user_wrote),
         )

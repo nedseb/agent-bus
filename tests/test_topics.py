@@ -15,7 +15,7 @@ from typing import Any
 from unittest import mock
 
 from agent_bus.client import AgentBusClient, AgentBusError, UnknownTopicError
-from agent_bus.config import folder_name, short_hostname
+from agent_bus.config import folder_name
 from agent_bus.db import AgentBusDB
 from agent_bus.format import APPROVAL_HINT, message_lines, missed_line
 from agent_bus.hook import run_hook
@@ -25,6 +25,7 @@ from agent_bus.topics import UnknownTopic, normalize_topic, wakeable
 from agent_bus.wake_daemon import DEFAULT_ALLOWED_TOOLS
 from agent_bus.wake_text import build_wake_prompt, queued_message_ids
 from agent_bus.watch import format_messages, watch_once
+from tests.sessions import SessionServer, session_id
 
 DAY = 86400.0
 
@@ -82,7 +83,7 @@ class TopicTestCase(unittest.TestCase):
 
     def session(self, agent_id: str, sid: str = "", repo: str = "steamicc", status: str = "") -> None:
         client_type = agent_id.split("@", 1)[0]
-        metadata = {"session_id": sid} if sid else None
+        metadata = {"session_id": session_id(agent_id, sid)} if sid else None
         self.db.touch_agent(agent_id, client_type, "h", repo, metadata_update=metadata, status=status)
 
     def topics(self, agent_id: str) -> list[str]:
@@ -137,42 +138,12 @@ class TopicMembershipTest(TopicTestCase):
         self.assertEqual(self.topics("claude@h:1"), ["wiki"])
         self.assertEqual(self.db.leave_topic("claude@h:1", "wiki"), [])
 
-    def test_rename_keeps_topics_and_user_choice(self) -> None:
-        self.session("claude@h:1", "s1")
-        self.db.set_topic_by_user("claude@h:1", "wiki", True)
-        agent = self.db.register_agent("claude@h:docs", "claude", "h", "steamicc", previous_id="claude@h:1")
-        self.assertEqual(agent["topics"], ["wiki"])
-        self.assertEqual(self.topics("claude@h:docs"), ["wiki"])
-        self.assertEqual(self.members("wiki"), ["claude@h:docs"])
-        with self.assertRaises(ValueError):
-            self.db.leave_topic("claude@h:docs", "wiki")
-
     def test_learning_the_session_id_keeps_topics(self) -> None:
         self.session("claude@h:docs")
         self.db.join_topic("claude@h:docs", "wiki", create=True)
         self.session("claude@h:docs", "s1")
         self.assertEqual(self.topics("claude@h:docs"), ["wiki"])
         self.assertEqual(self.members("wiki"), ["claude@h:docs"])
-
-    def test_session_rows_win_over_moved_ones_except_the_user_choice(self) -> None:
-        self.session("claude@h:1", "s1")
-        self.db.join_topic("claude@h:1", "wiki", create=True)
-        self.db.join_topic("claude@h:1", "cours", create=True)
-        self.session("claude@h:docs")  # same session, not known yet
-        self.db.join_topic("claude@h:docs", "wiki")
-        self.db.leave_topic("claude@h:docs", "wiki")
-        self.db.set_topic_by_user("claude@h:docs", "cours", False)
-        self.session("claude@h:docs", "s1")
-        self.assertEqual(self.topics("claude@h:docs"), ["wiki"])
-
-    def test_two_sessions_starting_with_the_generic_name_stay_apart(self) -> None:
-        self.session("claude@h")
-        self.db.register_agent("claude@h:docs", "claude", "h", "steamicc", previous_id="claude@h")
-        self.session("claude@h")
-        self.db.register_agent("claude@h:api", "claude", "h", "steamicc", previous_id="claude@h")
-        self.db.join_topic("claude@h:docs", "wiki", create=True)
-        self.assertEqual(self.topics("claude@h:api"), ["steamicc"])
-        self.assertEqual(self.members("steamicc"), ["claude@h:api"])
 
     def test_normalize_topic(self) -> None:
         for raw in ("wiki", "#Wiki", "  wiki ", " #wiki"):
@@ -242,7 +213,7 @@ class TopicMembershipTest(TopicTestCase):
         conn = sqlite3.connect(path)
         keys = dict(conn.execute("SELECT agent_id, session_key FROM agents").fetchall())
         conn.close()
-        self.assertEqual(keys, {"claude@h:1": "s1", "codex@h": "codex@h"})
+        self.assertEqual(keys, {"claude@h:1": "s1", "claude@h:s1": "s1", "codex@h": "codex@h"})
 
 
 class TopicDeliveryTest(TopicTestCase):
@@ -284,36 +255,6 @@ class TopicDeliveryTest(TopicTestCase):
         self.db.join_topic("a", "cours")
         self.db.join_topic("b", "cours")
         self.assertEqual(self.db.send_message("a", "b", "x")["topic"], "")  # two shared topics
-
-    def test_rename_after_reading_does_not_deliver_twice(self) -> None:
-        self.db.send_message("a", "#wiki", "hello")
-        self.assertEqual(self.bodies("b"), ["hello"])
-        self.db.register_agent("b-docs", previous_id="b")
-        self.assertEqual(self.bodies("b-docs"), [])
-
-    def test_rename_before_reading_still_delivers(self) -> None:
-        self.db.send_message("a", "#wiki", "hello")
-        self.db.register_agent("b-docs", previous_id="b")
-        self.assertEqual(self.bodies("b-docs"), ["hello"])
-        self.assertEqual(self.bodies("b"), [])
-
-    def test_learning_or_changing_the_session_id_still_delivers_once(self) -> None:
-        self.session("d", repo="")
-        self.db.join_topic("d", "wiki")
-        self.db.send_message("a", "#wiki", "one")
-        self.session("d", "s-d1", repo="")  # the hook now reports the session id
-        self.assertEqual(self.bodies("d"), ["one"])
-        self.db.send_message("a", "#wiki", "two")
-        self.session("d", "s-d2", repo="")  # /clear gives the same window another id
-        self.assertEqual(self.bodies("d"), ["two"])
-
-    def test_resumed_session_leaves_its_own_messages_to_the_old_name(self) -> None:
-        self.db.register_agent("b-docs", previous_id="b")
-        self.db.send_message("a", "#wiki", "read")
-        self.assertEqual(self.bodies("b"), ["read"])
-        self.db.send_message("a", "#wiki", "unread")
-        self.session("b-docs", "s-new", repo="")
-        self.assertEqual(self.bodies("b-docs"), ["unread"])
 
     def test_unknown_topic_and_wake_are_refused(self) -> None:
         with self.assertRaises(UnknownTopic) as ctx:
@@ -442,25 +383,6 @@ class RequestStatusTest(TopicTestCase):
         self.send("b", "a", reply_to=9999)
         self.assertEqual(self.state(q), "unread")
 
-    def test_reply_after_a_rename_counts(self) -> None:
-        direct, group = self.send("a", "b", expects_reply="one"), self.send("a", "#wiki", expects_reply="one")
-        self.db.register_agent("b-docs", previous_id="b")
-        for q in (direct, group):
-            self.send("b-docs", "a", reply_to=q)
-            self.assertEqual(self.state(q), "answered")
-
-    def test_reply_under_the_client_name_answers_a_direct_request(self) -> None:
-        # The MCP server of a session without hooks only knows the name of its client
-        self.session("codex@h:b", "s-codex")
-        self.session("codex@h")
-        q = self.send("a", "codex@h:b", expects_reply="one")
-        self.send("codex@h", "a", reply_to=q, awaiting_user=True)
-        self.assertEqual(self.state(q), "needs_user")
-        self.send("codex@h", "a", reply_to=q)
-        status = self.status(q)
-        self.assertEqual((status["state"], status["read"]), ("answered", 1))
-        self.assertEqual(status["recipients"][0]["agent_id"], "codex@h:b")
-
     def test_reply_under_another_name_does_not_answer(self) -> None:
         self.session("codex@h:b", "s-codex")
         self.session("codex@h:c", "s-other")  # an identified session
@@ -472,89 +394,6 @@ class RequestStatusTest(TopicTestCase):
             with self.subTest(sender=sender):
                 self.send(sender, "a", reply_to=q)
                 self.assertEqual(self.state(q), "unread")
-
-    def test_reply_from_another_folder_does_not_answer(self) -> None:
-        for repo, sender_repo in (("steamicc", "r510"), ("", "")):
-            with self.subTest(repo=repo):
-                self.session("codex@h:b", "s-codex", repo=repo)
-                self.session("codex@h", repo=sender_repo)
-                self.execute("UPDATE agents SET repo = ? WHERE agent_id = 'codex@h:b'", repo)
-                self.execute("UPDATE agents SET repo = ? WHERE agent_id = 'codex@h'", sender_repo)
-                q = self.send("a", "codex@h:b", expects_reply="one")
-                self.send("codex@h", "a", reply_to=q)
-                self.assertEqual(self.state(q), "unread")
-
-    def test_client_name_taken_by_an_identified_session_does_not_answer(self) -> None:
-        self.session("codex@h:b", "s-codex")
-        self.session("codex@h", "s-other")
-        q = self.send("a", "codex@h:b", expects_reply="one")
-        self.send("codex@h", "a", reply_to=q)
-        self.assertEqual(self.state(q), "unread")
-
-    def test_answer_is_decided_when_the_reply_is_sent(self) -> None:
-        self.session("codex@h:b", "s-codex")
-        self.session("codex@h")
-        answered = self.send("a", "codex@h:b", expects_reply="one")
-        self.send("codex@h", "a", reply_to=answered)
-        self.session("codex@h", repo="r510")
-        unanswered = self.send("a", "codex@h:b", expects_reply="one")
-        self.send("codex@h", "a", reply_to=unanswered)
-        # The client name, then both sessions, move to other folders
-        for name, sid, repo in (("codex@h", "", "steamicc"), ("codex@h", "", "r510"), ("codex@h:b", "s-codex", "r510")):
-            self.session(name, sid, repo=repo)
-            self.assertEqual((self.state(answered), self.state(unanswered)), ("answered", "unread"))
-        # Another session takes the client name and makes itself known
-        self.session("codex@h", "s-other")
-        self.assertEqual((self.state(answered), self.state(unanswered)), ("answered", "unread"))
-
-    def test_answer_follows_its_session_when_the_identifier_changes(self) -> None:
-        self.session("codex@h:b", "s-codex")
-        self.session("codex@h")
-        q = self.send("a", "codex@h:b", expects_reply="one")
-        self.send("codex@h", "a", reply_to=q)
-        self.session("codex@h:b", "s-codex-2")
-        self.assertEqual(self.state(q), "answered")
-
-    def test_client_name_does_not_answer_for_a_session_that_lost_its_name(self) -> None:
-        self.session("codex@h:b", "s-codex")
-        self.session("codex@h", repo="r510")
-        q = self.send("a", "codex@h:b", expects_reply="one")
-        self.execute("UPDATE agents SET session_key = 's-new', repo = 'r510' WHERE agent_id = 'codex@h:b'")
-        self.send("codex@h", "a", reply_to=q)
-        self.assertEqual(self.state(q), "unread")
-
-    def test_reply_that_misses_the_asker_stays_out_of_the_history_of_the_recipient(self) -> None:
-        self.session("codex@h:b", "s-codex")
-        self.session("codex@h")
-        q = self.send("a", "codex@h:b", expects_reply="one")
-        for target in ("c", "#cours"):  # "a" does not follow this topic
-            with self.subTest(target=target):
-                note = self.send("codex@h", target, reply_to=q)
-                self.assertEqual(self.state(q), "unread")
-                self.assertNotIn(note, [m["id"] for m in self.db.list_messages("codex@h:b", limit=200)])
-        self.send("codex@h", "#wiki", reply_to=q)  # "a" follows this one
-        self.assertEqual(self.state(q), "answered")
-
-    def test_reply_to_the_old_name_of_the_asker_does_not_reach_it(self) -> None:
-        self.session("codex@h:b", "s-codex")
-        self.session("codex@h")
-        q = self.send("a", "codex@h:b", expects_reply="one")
-        self.db.register_agent("a2", "claude", "h", previous_id="a")
-        self.execute("UPDATE agents SET session_key = 's-new' WHERE agent_id = 'a'")  # taken over a day later
-        note = self.send("codex@h", "a", reply_to=q)
-        self.assertEqual(self.state(q), "unread")
-        self.assertNotIn(note, [m["id"] for m in self.db.list_messages("codex@h:b", limit=200)])
-        self.send("codex@h:b", "a", reply_to=q)
-        self.assertEqual(self.state(q), "unread")
-        self.send("codex@h", "a2", reply_to=q)
-        self.assertEqual(self.state(q), "answered")
-
-    def test_client_name_does_not_answer_for_an_unidentified_session(self) -> None:
-        self.db.touch_agent("reviewer", "codex", "h", "steamicc")
-        self.session("codex@h")
-        q = self.send("a", "reviewer", expects_reply="one")
-        self.send("codex@h", "a", reply_to=q)
-        self.assertEqual(self.state(q), "unread")
 
     def test_nobody_agrees_in_place_of_a_group_member(self) -> None:
         self.session("codex@h:b", "s-codex")
@@ -614,7 +453,7 @@ class GroupWakeTest(TopicTestCase):
 
     def wakeable(self, target: str) -> list[str]:
         with self.db._connect() as conn:
-            return wakeable(conn, target, "s-claude@h:sender", time.time())
+            return wakeable(conn, target, session_id("claude@h:sender"), time.time())
 
     def pending(self) -> list[str]:
         return sorted(p["agent"]["agent_id"] for p in self.db.fetch_wake_pending("h", grace_seconds=0.0))
@@ -640,13 +479,6 @@ class GroupWakeTest(TopicTestCase):
         self.assertEqual(self.pending(), ["codex@h:idle"])
         self.assertEqual(self.db.release_claims("claude@h:idle", [q])["released"], 1)
         self.assertEqual(self.pending(), ["claude@h:idle", "codex@h:idle"])
-
-    def test_renamed_session_is_woken_once(self) -> None:
-        self.send(wake_idle=True)
-        self.db.register_agent("claude@h:docs", "claude", "h", status="idle", previous_id="claude@h:idle")
-        self.assertEqual(self.pending(), ["claude@h:docs", "codex@h:idle"])
-        self.bodies("claude@h:docs")
-        self.assertEqual(self.pending(), ["codex@h:idle"])
 
     def test_plain_topic_message_wakes_nobody(self) -> None:
         self.send(expects_reply="everyone")
@@ -739,10 +571,6 @@ class TopicHttpTest(TopicServerTestCase):
         self.bus._request("POST", "/api/messages", body=body)
         self.assertEqual(self.bus.fetch_wake_pending("h", grace_seconds=0.0), [])
 
-    def test_rename_over_http(self) -> None:
-        agent = self.bus.register_agent("claude@h:docs", "claude", "h", previous_id="claude@h:a")
-        self.assertEqual(agent["topics"], ["wiki"])
-
     def test_1_1_client_payloads_still_work(self) -> None:
         registered = self.bus._request(
             "POST",
@@ -786,8 +614,11 @@ class MessageTextTest(TopicServerTestCase):
 
     def setUp(self) -> None:
         super().setUp()
-        # The hook names the session after its id
-        self.me = f"claude@{short_hostname()}:s1"
+        self.me = "claude@h:s1"
+        for module in ("hook", "identity"):
+            host = mock.patch(f"agent_bus.{module}.short_hostname", return_value="h")
+            host.start()
+            self.addCleanup(host.stop)
         for agent_id in ("codex@h:b", self.me):
             self.session(agent_id, "s1" if agent_id == self.me else "s2", repo="")
             self.db.join_topic(agent_id, "wiki", create=True)
@@ -799,7 +630,7 @@ class MessageTextTest(TopicServerTestCase):
 
     def hook(self, event: str = "UserPromptSubmit") -> str:
         payload = {"session_id": "s1", "hook_event_name": event, "cwd": str(self.base)}
-        out = run_hook(payload, client_type="claude", config_path=str(self.config), scope_key="")
+        out = run_hook(payload, client_type="claude", config_path=str(self.config))
         return str(out.get("hookSpecificOutput", {}).get("additionalContext", ""))
 
     def test_exact_lines(self) -> None:
@@ -852,7 +683,7 @@ class MessageTextTest(TopicServerTestCase):
         self.assertIn("Reply only if this concerns you", hooked)
         self.assertIn("awaiting_user=true", hooked)
         self.db.send_message("codex@h:b", "#wiki", "y", expects_reply="one")
-        received = watch_once(agent_id=self.me, client=self.bus, timeout_seconds=1, missed={})
+        received = watch_once("claude", agent_id=self.me, client=self.bus, timeout_seconds=1, missed={})
         watched = format_messages(self.me, received)
         self.assertIn("Reply only if this concerns you", watched)
 
@@ -870,7 +701,7 @@ class MessageTextTest(TopicServerTestCase):
         missed: dict[str, int] = {}
         started = time.monotonic()
         # At once: the server reports it only once, so a watcher stopped later would lose it
-        watch_once(agent_id=self.me, client=self.bus, timeout_seconds=3, poll_interval=0.2, missed=missed)
+        watch_once("claude", agent_id=self.me, client=self.bus, timeout_seconds=3, poll_interval=0.2, missed=missed)
         self.assertEqual(missed, {"wiki": 2})
         self.assertLess(time.monotonic() - started, 1.5)
 
@@ -907,13 +738,17 @@ class TopicToolsTest(TopicServerTestCase):
         environment.start()
         self.addCleanup(environment.stop)
         os.environ.pop("CLAUDE_CODE_SESSION_ID", None)  # set when Claude Code runs the tests
-        self.a = self.mcp("claude", "scope-a", "claude@h:a")
-        self.b = self.mcp("codex", "scope-b", "codex@h:b")
+        for module in ("identity", "mcp_server"):
+            host = mock.patch(f"agent_bus.{module}.short_hostname", return_value="h")
+            host.start()
+            self.addCleanup(host.stop)
+        self.a = self.mcp("claude@h:a")
+        self.b = self.mcp("codex@h:b")
 
-    def mcp(self, client_type: str, scope: str, name: str) -> MCPBusServer:
-        server = MCPBusServer(client_type=client_type, config_path=str(self.config), scope_key=scope)
+    def mcp(self, address: str) -> MCPBusServer:
+        server = SessionServer(address.split("@")[0], session_id(address), self.config)
         server.repo = "steamicc"
-        self.call(server, "bus_register", name=name)
+        self.call(server, "bus_register")
         return server
 
     def result(self, server: MCPBusServer, tool: str, **arguments: Any) -> dict[str, Any]:
@@ -960,7 +795,7 @@ class TopicToolsTest(TopicServerTestCase):
         self.assertIn("#wiki", self.call(self.a, "bus_list_agents"))
 
     def test_request_to_topic_round_trip(self) -> None:
-        c = self.mcp("claude", "scope-c", "claude@h:c")
+        c = self.mcp("claude@h:c")
         self.call(self.a, "bus_send_message", to="#steamicc", body="Is the board free?", expects_reply="everyone")
         self.assertIn("[Every recipient must reply: use reply_to=1.]", self.call(self.b, "bus_check_inbox"))
         self.call(self.b, "bus_send_message", to="claude@h:a", body="free", reply_to=1)
@@ -975,12 +810,6 @@ class TopicToolsTest(TopicServerTestCase):
             self.call(self.a, "bus_send_message", to="codex@h:b", body="x", expects_reply=value)
             self.assertEqual(self.db.list_messages()[-1]["expects_reply"], stored)
         self.refused(self.a, "bus_send_message", to="codex@h:b", body="x", expects_reply="maybe")
-
-    def test_rename_keeps_topic(self) -> None:
-        self.call(self.a, "bus_join_topic", topic="wiki", create=True)
-        answer = self.call(self.a, "bus_register", name="claude@h:docs")
-        self.assertIn("Topics: #wiki. Use bus_join_topic to follow the topic you work on.", answer)
-        self.assertIn("- #wiki: `claude@h:docs` (you)", self.call(self.a, "bus_list_topics"))
 
     def test_waiting_for_one_agent_keeps_the_messages_of_others(self) -> None:
         self.db.send_message("other", "claude@h:a", "from another agent")
@@ -1021,74 +850,6 @@ class ReviewFindingsTest(TopicServerTestCase):
     def away(self, agent_id: str) -> None:
         self.execute("UPDATE agents SET last_seen = ? WHERE agent_id = ?", time.time() - 25 * 3600, agent_id)
 
-    def test_name_of_an_active_session_cannot_be_taken(self) -> None:
-        with self.assertRaisesRegex(ValueError, "`b` is used by another active session"):
-            self.db.register_agent("b", previous_id="a")
-        with self.assertRaisesRegex(AgentBusError, "used by another active session"):
-            self.bus.register_agent("b", previous_id="new")
-        self.assertEqual(self.members("wiki"), ["a", "b", "c"])
-        self.db.register_agent("a2", previous_id="a")
-        self.db.register_agent("a", previous_id="a2")  # back to its own name
-
-    def test_refused_name_is_not_saved(self) -> None:
-        server = MCPBusServer(client_type="claude", config_path=str(self.config), scope_key="scope")
-        before = server.agent_id
-        params = {"name": "bus_register", "arguments": {"name": "b"}}
-        response = server.handle_request({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params})
-        assert response is not None
-        self.assertTrue(response["result"]["isError"])
-        listed = server.handle_request({"id": 2, "method": "tools/call", "params": {"name": "bus_list_agents"}})
-        assert listed is not None
-        self.assertIn(f"Your ID: `{before}`", listed["result"]["content"][0]["text"])
-
-    def test_taking_the_name_of_a_gone_session_does_not_answer_for_it(self) -> None:
-        q = self.send("c", "#wiki", expects_reply="everyone")
-        self.execute("UPDATE agents SET last_seen = ? WHERE agent_id = 'b'", time.time() - 25 * 3600)
-        self.db.register_agent("b", previous_id="a")
-        self.assertEqual(len(self.db.fetch_inbox("b")), 1)
-        self.assertEqual((self.status(q)["read"], self.status(q)["total"]), (1, 2))
-        self.send("b", "c", reply_to=q)
-        self.assertEqual((self.status(q)["state"], self.status(q)["answered"]), ("waiting", 1))
-
-    def test_direct_message_follows_a_rename(self) -> None:
-        q = self.send("b", "a", expects_reply="one")
-        self.db.register_agent("a2", previous_id="a")
-        late = self.send("b", "a")  # the sender still uses the old name
-        self.assertEqual([m["id"] for m in self.db.fetch_inbox("a2")], [q, late])
-        self.assertEqual(self.db.fetch_inbox("a") + self.db.fetch_inbox("a2"), [])
-        self.assertEqual(self.status(q)["state"], "waiting")
-
-    def test_broadcast_follows_a_rename(self) -> None:
-        self.send("b", "all")
-        self.db.register_agent("a2", previous_id="a")
-        self.assertEqual(self.bodies("a2"), ["text"])
-        self.assertEqual(self.bodies("a2") + self.bodies("a"), [])
-
-    def test_returning_session_does_not_inherit_from_the_one_that_took_its_name(self) -> None:
-        self.away("b")
-        self.db.register_agent("b", previous_id="a")
-        self.db.join_topic("b", "cours", create=True)
-        self.send("c", "#cours")
-        self.session("b", "s-b", repo="wiki")  # the first session is back, under the same name
-        self.assertEqual(self.topics("b"), ["wiki"])
-        self.assertEqual(self.topics("a"), ["cours"])
-        self.assertEqual((self.bodies("b"), self.bodies("a")), ([], ["text"]))
-
-    def test_direct_message_sent_before_first_contact_follows_a_rename(self) -> None:
-        self.send("b", "new")
-        self.session("new", "s-new", repo="")
-        self.db.register_agent("new2", previous_id="new")
-        self.assertEqual(self.bodies("new2"), ["text"])
-
-    def test_direct_wake_after_a_rename_uses_the_new_name(self) -> None:
-        self.session("claude@h:1", "s1", status="idle")
-        self.send("b", "claude@h:1", wake=True)
-        self.db.register_agent("claude@h:docs", "claude", "h", status="idle", previous_id="claude@h:1")
-        pending = self.db.fetch_wake_pending("h", grace_seconds=0.0)
-        self.assertEqual([p["agent"]["agent_id"] for p in pending], ["claude@h:docs"])
-        self.db.claim_messages("claude@h:docs", [pending[0]["messages"][0]["id"]])
-        self.assertEqual(self.db.fetch_wake_pending("h", grace_seconds=0.0), [])
-
     def test_reply_sent_before_the_request_does_not_answer_it(self) -> None:
         first = self.send("b", "a", reply_to=2)
         q = self.send("a", "b", expects_reply="one")
@@ -1107,10 +868,9 @@ class ReviewFindingsTest(TopicServerTestCase):
         self.send("a", "#wiki")
         self.bus.set_status("b", "idle")
         self.bus._request("GET", "/api/inbox", params={"agent_id": "b"})  # ignores the notice, like a 1.1.3 client
-        self.db.register_agent("b2", previous_id="b")
-        self.assertEqual(self.bus.look_at_messages("b2")["missed"], {"wiki": 1})
-        self.assertEqual(self.bus.take_messages("b2")["missed"], {"wiki": 1})
-        self.assertNotIn("missed", self.bus.take_messages("b2"))
+        self.assertEqual(self.bus.look_at_messages("b")["missed"], {"wiki": 1})
+        self.assertEqual(self.bus.take_messages("b")["missed"], {"wiki": 1})
+        self.assertNotIn("missed", self.bus.take_messages("b"))
 
     def unread(self, agent_id: str) -> list[int]:
         return [m["id"] for m in self.db.fetch_inbox(agent_id, mark_read=False)]

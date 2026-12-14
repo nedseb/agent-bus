@@ -20,6 +20,7 @@ from agent_bus import open_page
 from agent_bus.client import AgentBusClient
 from agent_bus.db import AgentBusDB
 from agent_bus.server import AgentBusHTTPServer
+from tests.sessions import session_id
 
 DAY = 86400.0
 TOKEN = "shared-token"
@@ -110,7 +111,7 @@ class WebTestCase(unittest.TestCase):
         return reply.json
 
     def session(self, agent_id: str, sid: str = "", repo: str = "steamicc", status: str = "", task: str = "") -> None:
-        metadata = {"session_id": sid or agent_id}
+        metadata = {"session_id": session_id(agent_id, sid)}
         self.db.register_agent(agent_id, agent_id.split("@")[0], "h", repo, task, status or "active", metadata)
 
     def execute(self, sql: str, *args: object) -> list[tuple[Any, ...]]:
@@ -221,6 +222,7 @@ class SignInTest(WebTestCase):
 
     def test_actions_from_another_site_are_refused(self) -> None:
         cookie, code = self.sign_in(), self.code()
+        self.session("codex@h:b")
         sent = self.db.send_message("claude@h:a", "codex@h:b", "x")
         for origin in (None, "https://example.com", "null", f"http://127.0.0.1:{self.port + 1}"):
             with self.subTest(origin=origin):
@@ -406,7 +408,7 @@ class FeedTest(WebTestCase):
         self.assertEqual(
             state["agents"]["claude@h:a"],
             {
-                "session": "sa",
+                "session": session_id("claude@h:a"),
                 "client": "claude",
                 "machine": "h",
                 "folder": "steamicc",
@@ -417,18 +419,6 @@ class FeedTest(WebTestCase):
             },
         )
         self.assertIn("claude@h:old", state["agents"])  # old messages still need its name
-
-    def test_a_renamed_session_is_listed_once(self) -> None:
-        self.db.register_agent("claude@h:new", "claude", "h", previous_id="claude@h:a")
-        state = self.state(self.cookie)
-        self.assertEqual(sorted(s["id"] for s in state["sessions"]), ["claude@h:new", "codex@h:b"])
-        self.db.touch_agent("claude@h:a", status="busy")
-        self.db.touch_agent("claude@h:new", status="idle")
-        (session,) = [s for s in self.state(self.cookie)["sessions"] if s["id"] == "claude@h:new"]
-        self.assertEqual((session["state"], session["wake"]), ("idle", "group"))
-        agents = state["agents"]
-        self.assertEqual(agents["claude@h:new"]["since"], agents["claude@h:a"]["since"])
-        self.assertEqual(state["agents"]["claude@h:a"]["session"], state["agents"]["claude@h:new"]["session"])
 
     def test_nothing_is_sent_again_when_nothing_changed(self) -> None:
         sent = self.send("claude@h:a", "codex@h:b")
@@ -446,6 +436,7 @@ class FeedTest(WebTestCase):
 
 class FirstSignInTest(WebTestCase):
     def test_messages_older_than_the_first_sign_in_are_seen(self) -> None:
+        self.session("codex@h:b")
         self.db.send_message("claude@h:a", "codex@h:b", "before")
         cookie = self.sign_in()
         self.assertEqual(self.state(cookie)["unseen"], 0)

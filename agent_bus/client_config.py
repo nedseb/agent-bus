@@ -35,7 +35,7 @@ def _set_hook(hooks: dict[str, Any], event: str, handler: dict[str, Any], matche
     entries = hooks.setdefault(event, [])
     for entry in list(entries):
         handlers = entry.get("hooks", [])
-        others = [h for h in handlers if "agent-bus-hook" not in h.get("command", "")]
+        others = [h for h in handlers if not re.search(r"agent-bus-(call-)?hook", h.get("command", ""))]
         if len(others) == len(handlers):
             continue
         if others:
@@ -90,6 +90,9 @@ def configure_claude(home: Path, bin_dir: Path) -> None:
     _set_hook(hooks, "UserPromptSubmit", hook)
     _set_hook(hooks, "PostToolUse", hook, matcher="*")
     _set_hook(hooks, "Stop", hook)
+    # It writes the conversation in each call to our tools
+    call_hook = {"type": "command", "command": str(bin_dir / "agent-bus-call-hook"), "timeout": 5}
+    _set_hook(hooks, "PreToolUse", call_hook, matcher="mcp__agent-bus__.*")
     _save(settings_path, settings)
     print(f"[agent-bus] Claude Code configured: {claude_json} and {settings_path}")
 

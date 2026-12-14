@@ -10,10 +10,10 @@ from unittest import mock
 
 from agent_bus.client import AgentBusError
 from agent_bus.hook import run_hook
-from agent_bus.identity import Identity
-from agent_bus.mcp_server import TOOLS, MCPBusServer
+from agent_bus.mcp_server import TOOLS
 from agent_bus.user_waits import seconds_since_user_wrote
 from tests import test_web
+from tests.sessions import SessionServer
 
 SID = "0a1b2c3d-0000-4000-8000-000000000001"
 OTHER = "0a1b2c3d-0000-4000-8000-000000000002"
@@ -29,10 +29,14 @@ def entry(text: str, kind: str = "human", ago: float = 0.0, **fields: Any) -> st
 
 
 class WaitTestCase(test_web.WebTestCase):
-    agent = "codex@h:a"
+    agent = "codex@h:00000001"
 
     def setUp(self) -> None:
         super().setUp()
+        for module in ("hook", "identity", "mcp_server"):
+            host = mock.patch(f"agent_bus.{module}.short_hostname", return_value="h")
+            host.start()
+            self.addCleanup(host.stop)
         self.session(self.agent, SID)
         self.session("claude@h:b", OTHER)
         self.cookie = self.sign_in()
@@ -50,8 +54,7 @@ class WaitTestCase(test_web.WebTestCase):
 
     def hook(self, client: str, event: str, agent: str = "", **payload: Any) -> None:
         payload = {"hook_event_name": event, "session_id": SID, **payload}
-        with mock.patch("agent_bus.hook.resolve_agent_id", return_value=agent or self.agent):
-            run_hook(payload, client_type=client, config_path=str(self.config))
+        run_hook(payload, client_type=client, config_path=str(self.config))
 
     def age(self, seconds: float) -> None:
         self.execute("UPDATE user_waits SET created_at = created_at - ?", seconds)
@@ -98,28 +101,10 @@ class ReportTest(WaitTestCase):
 
     def test_a_wait_follows_its_session(self) -> None:
         self.bus.set_user_wait("codex@h:new", "May I?")  # before its hooks gave its identifier
-        self.db.touch_agent("codex@h:new", "codex", metadata_update={"session_id": "late"})
-        self.db.register_agent("codex@h:renamed", "codex", "h", previous_id="codex@h:new")
-        self.assertEqual([w["agent"] for w in self.waiting()["waits"]], ["codex@h:renamed"])
-        self.bus.set_user_wait("codex@h:renamed", "", done=True)
+        self.db.touch_agent("codex@h:new", "codex", "h", metadata_update={"session_id": "new"})
+        self.assertEqual([w["agent"] for w in self.waiting()["waits"]], ["codex@h:new"])
+        self.bus.set_user_wait("codex@h:new", "", done=True)
         self.assertEqual(self.questions(), [])
-
-    def test_a_name_that_becomes_another_session_takes_no_wait(self) -> None:
-        self.session("codex@h:alias", SID, repo="")
-        self.session("claude@h:quiet", "quiet", repo="")
-        self.report("X")
-        self.report("Y", "claude@h:quiet")
-        self.db.touch_agent("codex@h:alias", "codex", metadata_update={"session_id": "quiet"})
-        self.assertEqual(self.questions(), ["X", "Y"])
-        self.assertEqual(self.waiting()["waits"][0]["agent"], self.agent)
-
-    def test_a_wait_keeps_a_readable_name_when_its_name_is_taken(self) -> None:
-        self.report("X")
-        self.report("Y", "claude@h:b")
-        self.db.touch_agent(self.agent, "codex", metadata_update={"session_id": OTHER})
-        waits = [(w["question"], w["agent"], w["gone"]) for w in self.waiting()["waits"]]
-        self.assertEqual(waits, [("X", self.agent, True), ("Y", self.agent, False)])
-        self.assertEqual(self.questions(), ["X", "Y"])
 
     def test_a_wait_outlives_the_activity_of_its_session(self) -> None:
         self.report()
@@ -283,11 +268,9 @@ class HideTest(WaitTestCase):
 
 class ToolTest(WaitTestCase):
     def call(self, name: str, **arguments: Any) -> tuple[str, bool]:
-        with mock.patch("agent_bus.mcp_server.identify_caller", return_value=Identity(self.agent)):
-            server = MCPBusServer("codex", config_path=str(self.config), scope_key="x")
-            reply = server.handle_request(
-                {"id": 1, "method": "tools/call", "params": {"name": name, "arguments": arguments}}
-            )
+        reply = SessionServer("codex", SID, self.config).handle_request(
+            {"id": 1, "method": "tools/call", "params": {"name": name, "arguments": arguments}}
+        )
         assert reply is not None
         return reply["result"]["content"][0]["text"], bool(reply["result"].get("isError"))
 

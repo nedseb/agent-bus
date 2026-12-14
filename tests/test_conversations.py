@@ -9,6 +9,7 @@ from typing import Any
 from urllib.parse import quote
 
 from tests import test_web
+from tests.sessions import session_id
 
 DAY = 86400.0
 HOUR = 3600.0
@@ -258,13 +259,8 @@ class TabsTest(ConversationTestCase):
         asked = self.ask("claude@h:a", "#wiki")
         self.send("claude@h:a", "#wiki")  # an announcement, which every session gets
         self.send("claude@h:a", "antigravity@h:c")
-        self.assertEqual(sorted(self.ids("session:sb")), [wrote, received, asked])
+        self.assertEqual(sorted(self.ids(f"session:{session_id('codex@h:b')}")), [wrote, received, asked])
         self.assertEqual(self.ids("session:nobody"), [])
-
-    def test_a_renamed_session_keeps_its_conversations(self) -> None:
-        sent = self.send("codex@h:b", "claude@h:a")
-        self.db.register_agent("codex@h:new", "codex", "h", previous_id="codex@h:b")
-        self.assertEqual(self.ids("session:sb"), [sent])
 
     def test_refused_views(self) -> None:
         for view, status, error in (
@@ -332,7 +328,7 @@ class SeenTest(ConversationTestCase):
         self.assertEqual(self.show()["last"], direct)
         self.assertEqual(self.seen("topic:wiki", direct), 200)
         self.assertEqual(self.unseen(), {wiki: 0, direct: 1})
-        self.assertEqual(self.seen("session:sa", direct), 200)
+        self.assertEqual(self.seen(f"session:{session_id('claude@h:a')}", direct), 200)
         self.assertEqual(self.unseen(), {wiki: 0, direct: 0})
         new = self.send("claude@h:a", "all")
         self.assertEqual(self.seen("all", new), 200)
@@ -376,7 +372,7 @@ class SessionsTest(ConversationTestCase):
         # Its hooks speak under its own name: they say what it does, and the wake daemon follows them too
         self.assertEqual(self.sessions()["codex@h:b"]["state"], "idle")
         self.assertEqual(state["agents"]["codex@h"], state["agents"]["codex@h:b"])
-        self.assertEqual(self.ids("session:sb"), [received])
+        self.assertEqual(self.ids(f"session:{session_id('codex@h:b')}"), [received])
         self.send("codex@h", "claude@h:a", subject="Without hooks")
         self.assertEqual(self.sessions()["codex@h:b"]["last"]["title"], "Without hooks")
 
@@ -435,7 +431,7 @@ class SpeedTest(ConversationTestCase):
                 "UNION SELECT 'sd', 'y' UNION SELECT 'se', 'z') s WHERE m.to_agent = '#wiki'"
             )
         conn.close()
-        for view in ("all", "session:sb"):
+        for view in ("all", f"session:{session_id('codex@h:b')}"):
             durations = []
             for _ in range(5):
                 start = time.perf_counter()

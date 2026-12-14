@@ -43,10 +43,10 @@ class MalformedArgumentsTest(unittest.TestCase):
         self.config = Path(folder.name) / "config.json"
         self.config.write_text(json.dumps({"url": "http://127.0.0.1:9", "token": "x"}), encoding="utf-8")
         self.bus = FakeBus()
-        self.server = MCPBusServer("codex", config_path=str(self.config), client=self.bus, scope_key="x")  # type: ignore[arg-type]
+        self.server = MCPBusServer("codex", config_path=str(self.config), client=self.bus)  # type: ignore[arg-type]
 
     def call(self, tool: str, arguments: Any) -> dict[str, Any]:
-        params = {"name": tool, "arguments": arguments}
+        params = {"name": tool, "arguments": arguments, "_meta": {"sessionId": "0a1b2c3d"}}
         response = self.server.handle_request({"id": 1, "method": "tools/call", "params": params})
         assert response is not None
         result: dict[str, Any] = response["result"]

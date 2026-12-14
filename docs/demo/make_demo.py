@@ -31,8 +31,8 @@ from PIL import Image, ImageDraw, ImageFont
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
 
+from agent_bus.address import build_address  # noqa: E402
 from agent_bus.client import AgentBusClient  # noqa: E402
-from agent_bus.config import session_agent_id  # noqa: E402
 from agent_bus.db import AgentBusDB  # noqa: E402
 from agent_bus.hook import run_hook  # noqa: E402
 from agent_bus.server import AgentBusHTTPServer  # noqa: E402
@@ -109,9 +109,7 @@ class Bus:
         self.page = Page(f"{url}/login#{self.client.create_web_link()}")
 
     def agent_id(self, name: str) -> str:
-        if name == "opencode":
-            return session_agent_id("opencode", "demo-opencode")
-        return f"{name}@laptop"
+        return build_address(name, "laptop", f"demo-{name}")
 
     def set_status(self, name: str, status: str) -> None:
         self.client.set_status(

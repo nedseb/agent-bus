@@ -11,8 +11,8 @@ from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from typing import Any
 
-from . import topics, user_waits
-from .requests import EXPECTS, message_status, record_author, sessions_awaiting_user
+from . import address, topics, user_waits
+from .requests import EXPECTS, message_status, sessions_awaiting_user
 from .session_state import ONLINE_SECONDS, SessionState, load_metadata
 from .titles import clean_title
 from .user import USER, is_user
@@ -36,10 +36,6 @@ _TAKEN = """(EXISTS (
 # A direct message for the session `:key` using the name `:agent`. The name alone is enough only when nobody had it
 # when the message was sent: another session may have had it since.
 _FOR_SESSION = "(m.to_key = :key OR (m.to_agent = :agent AND m.to_key = :agent))"
-
-
-class NameTaken(ValueError):
-    """Another session took this name while the one that had chosen it was away."""
 
 
 def _normalize_target(to_agent: str) -> str:
@@ -176,7 +172,7 @@ class AgentBusDB:
                     PRIMARY KEY (session_key, topic)
                 );
 
-                -- Titles of conversations, for the web page only
+                -- Titles of conversations
                 CREATE TABLE IF NOT EXISTS session_titles (
                     session_key TEXT PRIMARY KEY,
                     title TEXT NOT NULL
@@ -251,6 +247,7 @@ class AgentBusDB:
             conn.execute("CREATE INDEX IF NOT EXISTS idx_agents_session_key ON agents(session_key)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_messages_reply_to ON messages(reply_to)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_messages_topic ON messages(topic, created_at)")
+            address.give_addresses(conn)
 
     def register_agent(
         self,
@@ -261,97 +258,17 @@ class AgentBusDB:
         task: str = "",
         status: str = "active",
         metadata: dict[str, Any] | None = None,
-        previous_id: str = "",
     ) -> dict[str, Any]:
-        """Register or update an agent. `previous_id` is the name this session used until now.
-
-        Raise ValueError if the new name belongs to another session that was active in the last day.
-        """
+        """Save the folder and the task of a session, and return what the bus knows of it."""
         now = time.time()
         with self._lock, self._connect() as conn:
-            before = conn.execute("SELECT * FROM agents WHERE agent_id = ?", (agent_id,)).fetchone()
-            previous = None
-            if previous_id and previous_id != agent_id:
-                previous = conn.execute("SELECT * FROM agents WHERE agent_id = ?", (previous_id,)).fetchone()
-                if before is not None and before["session_key"] != (
-                    previous["session_key"] if previous else previous_id
-                ):
-                    if SessionState.of(before, now).reachable:
-                        raise ValueError(
-                            f"The name `{agent_id}` is used by another active session. Choose another name."
-                        )
-                    self._free_name(conn, before)
-                    before = None
-            topics.note_absence(conn, agent_id if previous is None else previous_id, now)
-            previous_session = _session_id(previous["metadata"]) if previous else ""
-            if previous_session:
-                known = metadata or (load_metadata(before["metadata"]) if before else {})
-                metadata = {**known, "session_id": previous_session}
-            meta_json = json.dumps(metadata or {}, ensure_ascii=False)
-            conn.execute(
-                """
-                INSERT INTO agents (
-                    agent_id, client_type, hostname, repo, task, status, metadata,
-                    registered_at, last_seen
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(agent_id) DO UPDATE SET
-                    client_type = CASE WHEN excluded.client_type != 'unknown' THEN excluded.client_type ELSE agents.client_type END,
-                    hostname = CASE WHEN excluded.hostname != '' THEN excluded.hostname ELSE agents.hostname END,
-                    repo = CASE WHEN excluded.repo != '' THEN excluded.repo ELSE agents.repo END,
-                    task = CASE WHEN excluded.task != '' THEN excluded.task ELSE agents.task END,
-                    status = excluded.status,
-                    metadata = CASE WHEN excluded.metadata != '{}' THEN excluded.metadata ELSE agents.metadata END,
-                    last_seen = excluded.last_seen
-                """,
-                (agent_id, client_type, hostname, repo, task, status, meta_json, now, now),
-            )
-            if previous_session:
-                # Same session under a new name: what this name had before belongs to another session
-                conn.execute("UPDATE agents SET session_key = ? WHERE agent_id = ?", (previous_session, agent_id))
-            else:
-                self._sync_session(conn, agent_id, before, repo if previous is None else "", now)
-                if previous is not None:
-                    key = topics.agent_key(conn, agent_id)
-                    topics.change_key(conn, previous_id, previous["session_key"], key, known_session=False)
-            topics.join_folder(conn, topics.agent_key(conn, agent_id), repo, now)
-            row = conn.execute("SELECT * FROM agents WHERE agent_id = ?", (agent_id,)).fetchone()
+            name = self._touch(conn, now, agent_id, client_type, hostname, repo, metadata, status)
+            if task:
+                conn.execute("UPDATE agents SET task = ? WHERE agent_id = ?", (task, name))
+            row = conn.execute("SELECT * FROM agents WHERE agent_id = ?", (name,)).fetchone()
             agent = self._row_to_agent(row, now)
             agent["topics"] = topics.member_topics(conn, row["session_key"])
         return agent
-
-    @staticmethod
-    def _is_of_another(conn: sqlite3.Connection, owner: sqlite3.Row, session_id: str) -> bool:
-        """Tell whether a name belongs to another session than the one that chose it."""
-        if owner["session_key"] != owner["agent_id"]:
-            return bool(owner["session_key"] != session_id)
-        # Its owner gave no identifier. It is this session before its first hook, unless the bus already knew it
-        return topics.is_known(conn, session_id)
-
-    @staticmethod
-    def _free_name(conn: sqlite3.Connection, owner: sqlite3.Row) -> None:
-        """Forget what the bus knew under the name of a session that is gone: another one takes this name."""
-        name = owner["agent_id"]
-        if owner["session_key"] == name:
-            topics.retire_key(conn, name)
-        conn.execute("DELETE FROM agents WHERE agent_id = ?", (name,))
-        conn.execute("UPDATE wake_notes SET delivered = 1 WHERE agent_id = ?", (name,))
-
-    @staticmethod
-    def _sync_session(
-        conn: sqlite3.Connection, agent_id: str, before: sqlite3.Row | None, repo: str, now: float
-    ) -> None:
-        """Update the session key after a write (`before` is the previous row), then place a new session."""
-        row = conn.execute("SELECT metadata FROM agents WHERE agent_id = ?", (agent_id,)).fetchone()
-        key = _session_id(row["metadata"]) or agent_id
-        if before is None:
-            conn.execute("UPDATE agents SET session_key = ? WHERE agent_id = ?", (key, agent_id))
-            # Messages sent to this name before its first contact
-            conn.execute("UPDATE messages SET to_key = ? WHERE to_key = ?", (key, agent_id))
-        else:
-            known = bool(_session_id(before["metadata"]))
-            topics.change_key(conn, agent_id, before["session_key"], key, known_session=known)
-        if repo:
-            topics.join_folder(conn, key, repo, now)
 
     def touch_agent(
         self,
@@ -363,86 +280,80 @@ class AgentBusDB:
         status: str = "",
         title: str | None = None,
         user_wrote: float | None = None,
-        chosen: bool = False,
-    ) -> None:
-        """Update last_seen (and optionally status/metadata/title) or auto-register on first contact.
+    ) -> str:
+        """Record a contact, the first one included, and return the address of the session.
 
-        An empty `title` makes the bus forget the title of the session. `user_wrote` says how many seconds ago the
-        user wrote to it: what it was waiting for then ends. `chosen` says that the session of `metadata_update` chose
-        this name for itself only: raise NameTaken if another session has it now.
+        The session is the one of `metadata_update["session_id"]`, or the one that the bus knows as `agent_id`. An
+        empty `title` makes the bus forget the title of the session. `user_wrote` says how many seconds ago the
+        user wrote to it: what it was waiting for then ends.
         """
         now = time.time()
         with self._lock, self._connect() as conn:
-            row = conn.execute("SELECT * FROM agents WHERE agent_id = ?", (agent_id,)).fetchone()
-            session_id = str((metadata_update or {}).get("session_id") or "")
-            if chosen and session_id and row is not None and self._is_of_another(conn, row, session_id):
-                if SessionState.of(row, now).reachable:
-                    raise NameTaken(f"Another session took the name `{agent_id}`.")
-                self._free_name(conn, row)
-                row = None
-            topics.note_absence(conn, agent_id, now)
-            if row is None:
-                meta_json = json.dumps(metadata_update or {}, ensure_ascii=False)
-                conn.execute(
-                    """
-                    INSERT INTO agents (
-                        agent_id, client_type, hostname, repo, task, status, metadata,
-                        registered_at, last_seen
-                    ) VALUES (?, ?, ?, ?, '', ?, ?, ?, ?)
-                    """,
-                    (
-                        agent_id,
-                        client_type,
-                        hostname,
-                        repo,
-                        status or "active",
-                        meta_json,
-                        now,
-                        now,
-                    ),
-                )
-            else:
-                meta_json = row["metadata"] or "{}"
-                if metadata_update:
-                    merged = load_metadata(meta_json)
-                    merged.update({k: v for k, v in metadata_update.items() if v not in (None, "")})
-                    meta_json = json.dumps(merged, ensure_ascii=False)
-                conn.execute(
-                    """
-                    UPDATE agents
-                    SET last_seen = ?,
-                        client_type = CASE WHEN ? != 'unknown' THEN ? ELSE client_type END,
-                        hostname = CASE WHEN ? != '' THEN ? ELSE hostname END,
-                        repo = CASE WHEN ? != '' THEN ? ELSE repo END,
-                        status = CASE WHEN ? != '' THEN ? ELSE status END,
-                        metadata = ?
-                    WHERE agent_id = ?
-                    """,
-                    (
-                        now,
-                        client_type,
-                        client_type,
-                        hostname,
-                        hostname,
-                        repo,
-                        repo,
-                        status,
-                        status,
-                        meta_json,
-                        agent_id,
-                    ),
-                )
-            self._sync_session(conn, agent_id, row, repo, now)
+            name = self._touch(conn, now, agent_id, client_type, hostname, repo, metadata_update, status)
+            key = topics.agent_key(conn, name)
             if user_wrote is not None:
-                user_waits.user_wrote(conn, topics.agent_key(conn, agent_id), now - user_wrote)
+                user_waits.user_wrote(conn, key, now - user_wrote)
             if title is not None:
-                key = topics.agent_key(conn, agent_id)
                 if title := clean_title(title):
                     conn.execute(
                         "INSERT OR REPLACE INTO session_titles (session_key, title) VALUES (?, ?)", (key, title)
                     )
                 else:
                     conn.execute("DELETE FROM session_titles WHERE session_key = ?", (key,))
+        return name
+
+    def own_address(self, agent_id: str, session_id: str = "") -> str:
+        """Return the address of a session that calls, without recording a contact."""
+        with self.reading() as conn:
+            return address.own_address(conn, agent_id, "", "", session_id)
+
+    @staticmethod
+    def _touch(
+        conn: sqlite3.Connection,
+        now: float,
+        agent_id: str,
+        client_type: str,
+        hostname: str,
+        repo: str,
+        metadata: dict[str, Any] | None,
+        status: str,
+    ) -> str:
+        given = {k: v for k, v in (metadata or {}).items() if v not in (None, "")}
+        name = address.own_address(conn, agent_id, client_type, hostname, str(given.get("session_id") or ""))
+        topics.note_absence(conn, name, now)
+        before = conn.execute("SELECT * FROM agents WHERE agent_id = ?", (name,)).fetchone()
+        merged = {**(load_metadata(before["metadata"]) if before else {}), **given}
+        conn.execute(
+            """
+            INSERT INTO agents (
+                agent_id, client_type, hostname, repo, status, metadata, registered_at, last_seen
+            ) VALUES (:name, :client, :host, :repo, COALESCE(NULLIF(:status, ''), 'active'), :metadata, :now, :now)
+            ON CONFLICT(agent_id) DO UPDATE SET
+                last_seen = :now,
+                client_type = CASE WHEN :client != 'unknown' THEN :client ELSE client_type END,
+                hostname = COALESCE(NULLIF(:host, ''), hostname),
+                repo = COALESCE(NULLIF(:repo, ''), repo),
+                status = COALESCE(NULLIF(:status, ''), status),
+                metadata = :metadata
+            """,
+            {
+                "name": name,
+                "client": client_type,
+                "host": hostname,
+                "repo": repo,
+                "status": status,
+                "metadata": json.dumps(merged, ensure_ascii=False),
+                "now": now,
+            },
+        )
+        key = str(merged.get("session_id") or name)
+        if before is None:
+            conn.execute("UPDATE agents SET session_key = ? WHERE agent_id = ?", (key, name))
+        elif before["session_key"] != key:
+            topics.identify(conn, name, before["session_key"], key)
+        if repo:
+            topics.join_folder(conn, key, repo, now)
+        return name
 
     def set_user_wait(self, agent_id: str, question: str) -> None:
         """Report the decision of its user that blocks a known session, or end the report with an empty question."""
@@ -454,15 +365,21 @@ class AgentBusDB:
                 user_waits.end(conn, key)
 
     def list_agents(self, online_only: bool = False) -> list[dict[str, Any]]:
+        """List the sessions, each one under its address, with the title of its conversation."""
         now = time.time()
         with self._lock, self._connect() as conn:
-            rows = conn.execute("SELECT * FROM agents ORDER BY last_seen DESC").fetchall()
+            names: dict[str, sqlite3.Row] = {}
+            for row in conn.execute("SELECT * FROM agents ORDER BY last_seen DESC, registered_at DESC").fetchall():
+                names.setdefault(row["session_key"], row)
+            rows = names.values()
+            titles = {r["session_key"]: r["title"] for r in conn.execute("SELECT * FROM session_titles")}
             blocked = user_waits.reporting_sessions(conn, now) | sessions_awaiting_user(conn, now)
             agents = [
                 {
                     **self._row_to_agent(r, now),
                     "topics": topics.member_topics(conn, r["session_key"]),
                     "waits_for_user": r["session_key"] in blocked,
+                    "title": titles.get(r["session_key"], ""),
                 }
                 for r in rows
             ]
@@ -494,10 +411,10 @@ class AgentBusDB:
             topics.set_by_user(conn, key, topic, member, time.time())
             return topics.member_topics(conn, key)
 
-    def check_recipient_warning(self, to_agent: str, from_agent: str = "") -> str:
-        """Return a warning if `to_agent` is unknown or stale (and suggest active session IDs).
+    def check_recipient_warning(self, to_agent: str, from_agent: str = "", reply_to: int | None = None) -> str:
+        """Return a warning if nobody may read a message to `to_agent` now.
 
-        Invalid and unknown topics are left to `send_message`, which refuses them.
+        What does not exist is left to `send_message`, which refuses it.
         """
         now = time.time()
         try:
@@ -520,32 +437,14 @@ class AgentBusDB:
                 if topics.recipients(conn, target, topics.agent_key(conn, from_agent), now):
                     return ""
             return f"Nobody is active in {target}: no session will receive this message."
-        with self._lock, self._connect() as conn:
-            row = conn.execute(
-                "SELECT * FROM agents WHERE agent_id = ?",
-                (target,),
-            ).fetchone()
-            # Look for active session-scoped agents sharing this prefix (e.g. claude@host:1a2b3c4d)
-            prefix_rows = conn.execute(
-                "SELECT * FROM agents WHERE agent_id LIKE ? ORDER BY last_seen DESC LIMIT 5",
-                (f"{target}:%",),
-            ).fetchall()
-        online_suggestions = [r["agent_id"] for r in prefix_rows if SessionState.of(r, now).online]
-        if row is None:
-            if online_suggestions:
-                return f"Recipient `{target}` is not registered; active session(s) with this prefix: " + ", ".join(
-                    f"`{s}`" for s in online_suggestions
-                )
-            return f"Recipient `{target}` is not registered on the bus yet."
-
-        state = SessionState.of(row, now)
-        if not state.online or (online_suggestions and state.status == "active"):
-            if online_suggestions:
-                return f"Recipient `{target}` appears stale/legacy; active session(s) with this prefix: " + ", ".join(
-                    f"`{s}`" for s in online_suggestions
-                )
-            if not state.online:
-                return f"Recipient `{target}` is currently offline (last seen > 15 min ago)."
+        with self.reading() as conn:
+            try:
+                name = address.find_recipient(conn, target, now, reply_to)
+            except ValueError:
+                return ""
+            row = conn.execute("SELECT * FROM agents WHERE agent_id = ?", (name,)).fetchone()
+        if row is not None and not SessionState.of(row, now).online:
+            return f"Recipient `{name}` is currently offline (last seen > 15 min ago)."
         return ""
 
     def send_message(
@@ -584,6 +483,8 @@ class AgentBusDB:
         with self._lock, self._connect() as conn:
             if is_group and target != "all":
                 topics.require_topic(conn, target)
+            elif not is_group and target != USER:
+                target = address.find_recipient(conn, target, now, reply_to)
             sender_key = topics.agent_key(conn, from_agent)
             filed_under = topics.message_topic(conn, topic, reply_to, sender_key, target)
             cur = conn.execute(
@@ -611,7 +512,6 @@ class AgentBusDB:
             msg_id = cur.lastrowid or 0
             if is_group:
                 topics.snapshot_recipients(conn, msg_id, target, sender_key, now)
-            record_author(conn, msg_id)
             if from_agent == USER:
                 conn.executemany(
                     "INSERT OR IGNORE INTO user_seen (message_id, seen_at) VALUES (?, ?)",
@@ -870,7 +770,7 @@ class AgentBusDB:
                 WHERE NOT {_TAKEN}
                   AND (
                       {_FOR_SESSION}
-                      OR (m.to_agent = 'all' AND m.from_agent != :agent AND m.created_at >= :registered_at)
+                      OR (m.to_agent = 'all' AND m.from_agent != :agent AND m.from_key != :key AND m.created_at >= :registered_at)
                       OR m.id IN (SELECT message_id FROM message_recipients WHERE session_key = :key)
                   )
                 ORDER BY m.id ASC

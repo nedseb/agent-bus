@@ -223,7 +223,7 @@ class NotAnApprovalTest(WritingTestCase):
     def test_every_channel_says_it(self) -> None:
         self.written("codex@h:b")
         (message,) = self.db.fetch_inbox("codex@h:b", mark_read=False)
-        server = mcp_server.MCPBusServer(client_type="codex", client=self.bus, scope_key="")
+        server = mcp_server.MCPBusServer(client_type="codex", client=self.bus)
         texts = {
             "lines": "\n".join(format.message_lines(message)),
             "inbox": server._format_messages([message]),

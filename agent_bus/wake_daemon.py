@@ -243,7 +243,7 @@ class WakeDaemon:
                 _log(f"[dry-run] cwd={wake.cwd} cmd={command}")
                 return
             _log(f"waking {wake.agent_id} (session={wake.session_id}) in {wake.cwd}")
-            extra_env = {"AGENT_BUS_AGENT_ID": wake.agent_id, "AGENT_BUS_IN_WAKE": "1"}
+            extra_env = {"AGENT_BUS_IN_WAKE": "1"}
             try:
                 code = self._runner(command, wake.cwd, self.wake_timeout, extra_env)
             except subprocess.TimeoutExpired:
