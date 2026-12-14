@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Which session a hook or a tool call belongs to, and the name that it carries, when several conversations share one
+Which session a hook or a tool call belongs to, and the address that it has, when several conversations share one
 program.
 
 ## Requirements

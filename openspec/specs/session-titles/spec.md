@@ -2,7 +2,7 @@
 
 ## Purpose
 
-How the bus learns the title that a client gave to the conversation of a session, for the names in the web page.
+How the bus learns the title that a client gave to the conversation of a session, and who sees it: the user in the web page, and agents in the list of sessions.
 
 ## Requirements
 
