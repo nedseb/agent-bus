@@ -22,7 +22,7 @@ from .format import approval_hint, format_time, message_lines, missed_line
 from .identity import forget_name, has_chosen_name, hook_session, resolve_agent_id
 from .titles import read_title
 from .user_waits import seconds_since_user_wrote
-from .wake_daemon import queued_message_ids
+from .wake_text import queued_message_ids
 
 # Copilot CLI caps total additionalContext across all postToolUse hooks at 10 KiB.
 # Keep a 2 KiB margin for other hooks.

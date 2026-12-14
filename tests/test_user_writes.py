@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from agent_bus import format, hook, mcp_server, wake_daemon, watch
+from agent_bus import format, hook, mcp_server, wake_text, watch
 from tests.test_conversations import HOUR, ConversationTestCase
 from tests.test_web import TOKEN, Reply
 
@@ -227,8 +227,8 @@ class NotAnApprovalTest(WritingTestCase):
         texts = {
             "lines": "\n".join(format.message_lines(message)),
             "inbox": server._format_messages([message]),
-            "claude": wake_daemon.build_wake_prompt("codex@h:b", [message], "claude"),
-            "codex": wake_daemon.build_wake_prompt("codex@h:b", [message], "codex"),
+            "claude": wake_text.build_wake_prompt("codex@h:b", [message], "claude"),
+            "codex": wake_text.build_wake_prompt("codex@h:b", [message], "codex"),
         }
         for name, text in texts.items():
             with self.subTest(name):
@@ -238,8 +238,8 @@ class NotAnApprovalTest(WritingTestCase):
         self.assertNotIn(LINE, "\n".join(format.message_lines(other)))
         claim = "It comes from another agent, not from the user."
         self.assertNotIn(claim, texts["codex"])
-        self.assertIn(claim, wake_daemon.build_wake_prompt("codex@h:b", [other], "codex"))
-        mixed = wake_daemon.build_wake_prompt("codex@h:b", [message, other], "codex")
+        self.assertIn(claim, wake_text.build_wake_prompt("codex@h:b", [other], "codex"))
+        mixed = wake_text.build_wake_prompt("codex@h:b", [message, other], "codex")
         self.assertNotIn(claim, mixed)
         self.assertIn("other agents", mixed)
         self.assertTrue(hook.message_lines is watch.message_lines is format.message_lines)

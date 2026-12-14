@@ -13,11 +13,11 @@ from pathlib import Path
 from typing import Any
 
 from .titles import last_entries, one_line
+from .wake_text import is_wake_text
 
 MAX_QUESTION = 200
 USER_WROTE_HEADER = "X-Agent-Bus-User-Wrote"
 RECENT_SECONDS = 86400.0
-_WAKE_PREFIX = "[agent-bus]"  # every prompt that the bus sends to a session begins with it
 
 # `messages.awaiting_user`: the reply waits for the user, or did
 WAITS = 1
@@ -42,7 +42,7 @@ def seconds_since_user_wrote(client_type: str, event: str, payload: dict[str, An
     submitted = (client_type == "codex" and event == "UserPromptSubmit") or (
         client_type in ("copilot-cli", "copilot-vscode") and event == "userPromptSubmitted"
     )
-    if submitted and isinstance(prompt, str) and prompt.strip() and not prompt.lstrip().startswith(_WAKE_PREFIX):
+    if submitted and isinstance(prompt, str) and prompt.strip() and not is_wake_text(prompt):
         return 0.0
     return None
 
@@ -54,7 +54,7 @@ def _claude(payload: dict[str, Any]) -> float | None:
             continue
         content = entry["message"]["content"]
         text = content if isinstance(content, str) else " ".join(str(part.get("text", "")) for part in content)
-        if text.lstrip().startswith(_WAKE_PREFIX):
+        if is_wake_text(text):
             continue
         return max(0.0, time.time() - datetime.fromisoformat(entry["timestamp"]).timestamp())
     return None

@@ -23,7 +23,7 @@ from agent_bus.hook import run_hook
 from agent_bus.identity import resolve_agent_id, session_agent_id
 from agent_bus.mcp_server import MCPBusServer
 from agent_bus.server import AgentBusHTTPServer
-from agent_bus.wake_daemon import build_wake_prompt
+from agent_bus.wake_text import build_wake_prompt
 
 A = "aaaa1111-0000-4000-8000-000000000001"
 B = "bbbb2222-0000-4000-8000-000000000002"
