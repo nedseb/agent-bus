@@ -8,7 +8,7 @@ import sys
 import unittest
 from pathlib import Path
 
-from agent_bus.session_state import WAKEABLE_CLIENTS
+from agent_bus.clients import WAKEABLE_CLIENTS
 from agent_bus.wake_text import build_wake_prompt, is_wake_text, queued_message_ids
 
 MESSAGE = {"id": 7, "from_agent": "claude@h:a", "to_agent": "x", "subject": "", "body": "Hello", "created_at": 0.0}

@@ -9,6 +9,8 @@ import socket
 from pathlib import Path
 from typing import Any
 
+from .clients import client_facts
+
 DEFAULT_CONFIG_DIR = Path.home() / ".config" / "agent-bus"
 DEFAULT_DATA_DIR = Path.home() / ".local" / "share" / "agent-bus"
 DEFAULT_CONFIG_PATH = DEFAULT_CONFIG_DIR / "config.json"
@@ -141,21 +143,7 @@ def detect_ancestor_scope(client_type: str) -> str:
     if os.environ.get("AGENT_BUS_SCOPE"):
         return os.environ["AGENT_BUS_SCOPE"].strip()
 
-    if client_type == "claude":
-        targets: tuple[str, ...] = ("claude",)
-    elif client_type == "antigravity":
-        targets = ("agy", "language_server", "antigravity")
-    elif client_type == "codex":
-        targets = ("codex",)
-    elif client_type == "copilot-cli":
-        targets = ()  # recognised by its command line, see _is_copilot_cli
-    elif client_type == "copilot-vscode":
-        targets = ("copilot-runtime",)
-    elif client_type == "opencode":
-        targets = ("opencode",)
-    else:
-        targets = (client_type,)
-
+    targets = client_facts(client_type).processes
     pid = os.getpid()
     visited: set[int] = set()
     for _ in range(32):

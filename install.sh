@@ -98,10 +98,11 @@ configure_clients() {
   for client in "${found[@]}"; do
     # The wake service handles Claude Code, Codex and Copilot CLI (not Antigravity, Copilot VS Code or OpenCode).
     wake=()
-    if [[ "$client" != antigravity && "$client" != copilot-vscode && "$client" != opencode ]]; then
+    case "$client" in claude | codex | copilot-cli)
       wake=(--with-wake)
       has_wake=1
-    fi
+      ;;
+    esac
     "$DIR/scripts/install-client.sh" --only "$client" "${wake[@]}" "$@"
   done
   if ((has_wake)); then

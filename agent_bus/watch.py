@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from .client import AgentBusClient, AgentBusError
+from .clients import CLIENTS
 from .config import _proc_arguments, detect_ancestor_scope, has_ended, load_config, short_hostname
 from .format import approval_hint, message_lines, missed_line
 from .identity import identify_caller, resolve_agent_id
@@ -231,21 +232,16 @@ def main() -> None:
     if not inferred_client:
         inferred_client = args.agent_id.split("@", 1)[0] if args.agent_id and "@" in args.agent_id else "antigravity"
 
-    if inferred_client in ("codex", "copilot-cli"):
-        # These clients are not woken when a background command ends: the watcher would mark messages
-        # as read without anyone seeing them, and make agent-bus-wake back off.
-        label = "Codex" if inferred_client == "codex" else "Copilot CLI"
+    client = CLIENTS.get(inferred_client)
+    if client and not client.watcher:
+        # This client is not woken when a background command ends: the watcher would mark messages as
+        # read without anyone seeing them, and make agent-bus-wake back off.
+        reason = "a background command does not wake the session"
+        if client.wake == "service":
+            reason = "agent-bus-wake wakes the session (wake=true)"
         sys.stderr.write(
-            f"[agent-bus-watch] not useful with {label}: hooks deliver messages during turns, "
-            "and agent-bus-wake wakes the session (wake=true). Do not retry.\n"
-        )
-        sys.exit(2)
-
-    if inferred_client in ("copilot-vscode", "opencode"):
-        label = "Copilot (VS Code)" if inferred_client == "copilot-vscode" else "OpenCode"
-        sys.stderr.write(
-            f"[agent-bus-watch] not useful with {label}: hooks deliver messages during turns, "
-            "and a background command does not wake the session. Do not retry.\n"
+            f"[agent-bus-watch] not useful with {client.label}: hooks deliver messages during turns, "
+            f"and {reason}. Do not retry.\n"
         )
         sys.exit(2)
 

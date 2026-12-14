@@ -21,8 +21,9 @@ from pathlib import Path
 from typing import Any
 
 from .client import AgentBusClient, AgentBusError
+from .clients import WAKEABLE_CLIENTS
 from .config import load_config, short_hostname
-from .session_state import ONLINE_SECONDS, WAKEABLE_CLIENTS
+from .session_state import ONLINE_SECONDS
 from .wake_text import build_wake_prompt, wake_rules_for
 
 DEFAULT_ALLOWED_TOOLS = (
