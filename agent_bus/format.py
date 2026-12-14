@@ -19,7 +19,14 @@ def format_time(ts: float) -> str:
     return datetime.fromtimestamp(ts, tz=UTC).astimezone().strftime("%H:%M:%S")
 
 
-_STATES = {"working": "at work", "watching": "", "idle": "at rest", "unreported": "state unknown", "offline": "offline"}
+_STATES = {
+    "working": "at work",
+    "watching": "",
+    "idle": "at rest",
+    "unreported": "state unknown",
+    "client_open": "client open",
+    "offline": "offline",
+}
 
 
 def title_text(title: str) -> str:

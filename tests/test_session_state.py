@@ -2,6 +2,7 @@
 
 import json
 import unittest
+from dataclasses import replace
 from typing import Any
 
 from agent_bus.format import state_text
@@ -54,6 +55,12 @@ class ActivityTest(unittest.TestCase):
             (state("busy", silent=16 * MINUTE), "offline"),
             (state("idle", silent=16 * MINUTE), "offline"),
             (state("active", silent=16 * MINUTE), "offline"),
+            (replace(state("idle", silent=HOUR), presence="open"), "idle"),
+            (replace(state("active", silent=HOUR), presence="open"), "unreported"),
+            (replace(state("busy", silent=HOUR), presence="open"), "unreported"),
+            (replace(state("idle", silent=HOUR), presence="client"), "client_open"),
+            (replace(state("idle"), presence="client"), "idle"),
+            (replace(state("busy", watched=1), presence="closed"), "offline"),
         ]
         for found, expected in cases:
             with self.subTest(found):
@@ -125,6 +132,7 @@ class TextTest(unittest.TestCase):
             ({**known, "status": "active", "state": "unreported"}, "state unknown"),
             ({**known, "status": "reviewing", "state": "unreported"}, "state unknown, reviewing"),
             ({**known, "online": False, "state": "offline"}, "offline"),
+            ({**known, "online": False, "state": "client_open"}, "client open"),
             # bus-watch.md: an agent looks for this word before it starts its watcher
             ({**known, "watching": True, "state": "watching"}, "at rest, watching"),
             ({**known, "status": "busy", "watching": True, "state": "working"}, "at work, watching"),

@@ -176,12 +176,14 @@ const showTab = () => $("tabs").querySelector("[aria-current]")?.parentElement.s
 
 // Sessions
 
-const isActive = (session) => session.state !== "offline";
+// An open client says little of a conversation: one that is silent for a day is no longer in use
+const isActive = ({ state, reachable }) => state !== "offline" && (state !== "client_open" || reachable);
 
 function stateText({ state, last_seen: seen }) {
   if (state === "working") return t("working");
   if (state === "watching") return t("watching");
   if (state === "offline") return t("offlineSince", { time: when(seen, true) });
+  if (state === "client_open") return t("clientOpen", { time: when(seen, true) });
   if (state === "unreported") return t("unreported", { time: when(seen, true) });
   return t("idleSince", { time: when(seen, true) });
 }

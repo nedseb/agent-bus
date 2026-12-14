@@ -12,6 +12,7 @@ import time
 import unicodedata
 from typing import Any
 
+from . import presence
 from .session_state import REACHABLE_SECONDS, SessionState
 
 LISTED_SECONDS = 30 * 86400.0  # a topic without active member stays listed this long after its last message
@@ -181,11 +182,9 @@ def _copy_members(conn: sqlite3.Connection, old: str, new: str) -> None:
 
 def current_names(conn: sqlite3.Connection, now: float) -> dict[str, str]:
     """Return {session_key: agent_id} for the active sessions, with the name each used last."""
-    rows = conn.execute(
-        "SELECT session_key, agent_id FROM agents WHERE last_seen >= ? ORDER BY last_seen, registered_at",
-        (now - REACHABLE_SECONDS,),
-    ).fetchall()
-    return {str(r["session_key"]): str(r["agent_id"]) for r in rows}
+    signs = presence.read(conn, now)
+    rows = conn.execute("SELECT * FROM agents ORDER BY last_seen, registered_at").fetchall()
+    return {str(r["session_key"]): str(r["agent_id"]) for r in rows if signs.state(r).reachable}
 
 
 def recipients(conn: sqlite3.Connection, target: str, sender_key: str, now: float) -> dict[str, str]:

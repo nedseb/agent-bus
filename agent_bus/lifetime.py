@@ -12,7 +12,7 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 
-from . import user_waits
+from . import presence, user_waits
 from .requests import is_waiting, message_status
 from .user import USER
 
@@ -162,6 +162,7 @@ def file_existing(conn: sqlite3.Connection, now: float) -> None:
 
 def erase(conn: sqlite3.Connection, days: float, now: float) -> None:
     """Erase the conversations and the sessions without any activity for `days`, or nothing if it is 0."""
+    presence.forget(conn, now)
     if days <= 0:
         return
     before = now - days * DAY
@@ -176,11 +177,13 @@ def erase(conn: sqlite3.Connection, days: float, now: float) -> None:
 
     # The conversations that remain still name their sessions, and a reply can be for them
     gone = """SELECT session_key FROM agents GROUP BY session_key HAVING MAX(last_seen) < ?
-        AND session_key NOT IN (SELECT from_key FROM messages UNION SELECT to_key FROM messages)"""
+        AND session_key NOT IN (SELECT from_key FROM messages UNION SELECT to_key FROM messages)
+        AND session_key NOT IN (SELECT value FROM json_each(?))"""
     names = f"SELECT agent_id FROM agents WHERE session_key IN ({gone})"
-    conn.execute(f"DELETE FROM wake_notes WHERE agent_id IN ({names})", (before,))
+    values = (before, json.dumps(sorted(presence.read(conn, now).open_sessions)))
+    conn.execute(f"DELETE FROM wake_notes WHERE agent_id IN ({names})", values)
     for table in ("session_titles", "topic_members", "user_waits", "missed_notices", "agents"):
-        conn.execute(f"DELETE FROM {table} WHERE session_key IN ({gone})", (before,))
+        conn.execute(f"DELETE FROM {table} WHERE session_key IN ({gone})", values)
 
 
 def date(at: float) -> str:

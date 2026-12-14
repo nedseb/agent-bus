@@ -14,9 +14,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
-from .client import SESSION_HEADER
+from .client import PROCESS_HEADER, SESSION_HEADER
 from .config import load_config
 from .db import AgentBusDB
+from .presence import MAX_PROCESS
 from .session_state import ONLINE_SECONDS
 from .titles import TITLE_HEADER
 from .topics import UnknownTopic
@@ -77,6 +78,9 @@ class AgentBusHandler(BaseHTTPRequestHandler):
         """Return the conversation that calls, or "" from a tool server of a previous version."""
         return unquote(self.headers.get(SESSION_HEADER) or "").strip()
 
+    def _process(self) -> str:
+        return unquote(self.headers.get(PROCESS_HEADER) or "")[:MAX_PROCESS]
+
     def _contact(self, agent_id: str, body: dict[str, Any], metadata: dict[str, Any] | None = None) -> str:
         """Record the contact of a session, and return its address."""
         return self.server.db.touch_agent(
@@ -88,6 +92,7 @@ class AgentBusHandler(BaseHTTPRequestHandler):
             status=str(body.get("status", "")).strip(),
             title=self._title(),
             user_wrote=self._user_wrote(),
+            process=self._process(),
         )
 
     def _caller(self, agent_id: str) -> str:
@@ -301,6 +306,19 @@ class AgentBusHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.CREATED, {"code": self.server.web.create_link()})
             return
 
+        if path == "/api/processes":
+            process, session_id = str(body.get("process") or ""), str(body.get("session_id") or "").strip()
+            try:
+                if session_id:
+                    self.server.db.link_session(process, session_id)
+                else:
+                    self.server.db.sign_of_life(process)
+            except ValueError as exc:
+                self._send_refusal(exc)
+                return
+            self._send_json(HTTPStatus.OK, {})
+            return
+
         if path == "/api/agents/register":
             # Tool servers of the previous versions ask for a name: the session keeps the one it had
             agent_id = str(body.get("previous_id") or body.get("agent_id") or "").strip()
@@ -317,6 +335,7 @@ class AgentBusHandler(BaseHTTPRequestHandler):
                     task=str(body.get("task", "")),
                     status=str(body.get("status", "active")),
                     metadata={"session_id": self._session_id(), **(metadata if isinstance(metadata, dict) else {})},
+                    process=self._process(),
                 )
             except ValueError as exc:
                 self._send_refusal(exc)
