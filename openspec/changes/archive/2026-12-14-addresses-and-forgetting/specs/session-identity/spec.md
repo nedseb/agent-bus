@@ -5,10 +5,10 @@
 ### Requirement: A session has one address
 The bus SHALL give each session one address, computed from its client, its machine and the identifier of its conversation.
 The address MUST be the same after a restart, after the conversation is resumed, and after the bus forgot the session,
-unless another session has the same characters. Neither an agent nor the configuration can choose it.
+unless another session has, or had, the same characters. Neither an agent nor the configuration can choose it.
 
 #### Scenario: Forgotten session that comes back
-- **WHEN** a session is resumed a month after its last contact, and no known session has the same 8 characters
+- **WHEN** a session is resumed a month after its last contact, and no other session ever had the same 8 characters
 - **THEN** it has the same address as before
 
 #### Scenario: Update of the bus
