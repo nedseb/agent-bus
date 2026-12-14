@@ -8,7 +8,7 @@ Each behavior starts with a test that fails without it. Each group is one pull r
   subagent
 - [x] 1.2 Try what becomes of the watcher after `/clear`, in a terminal: it goes on, so it must be stopped (done in 1.12.1)
 - [x] 1.3 Try Copilot CLI after `/clear`: its environment variable gives the new conversation
-- [ ] 1.4 Try Antigravity in its editor: a call from a subagent, and from a resumed conversation
+- [x] 1.4 Try Antigravity in its editor: right in a new conversation, a subagent and a resumed conversation
 - [x] 1.5 Measure the time that the hook adds to a call: 35 ms
 
 ## 2. Addresses

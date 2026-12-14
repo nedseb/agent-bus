@@ -61,6 +61,9 @@ stopped 2 seconds after `/clear`.
 
 Tried with Copilot CLI 1.0.125: `/clear` starts a new tool server, whose variable gives the new conversation.
 
+Tried with Antigravity in its editor, on the real bus: a new conversation, its subagent and the same conversation resumed
+after opening another one all had the same address, the one of the main conversation.
+
 Codex CLI 0.177.4 was also checked with a real session: each call carries its conversation.
 
 Without its source, a call is refused, with the reason. For Claude Code, the answer asks to run the installer again: the
