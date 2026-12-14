@@ -22,6 +22,7 @@ from .config import (
 )
 from .format import approval_hint, archive_lines, hints, state_text, title_text
 from .identity import call_session, session_address
+from .presence import client_process, start_signs
 from .version import get_version
 
 PROTOCOL_VERSION = "2024-11-05"
@@ -60,14 +61,14 @@ TOOLS: list[dict[str, Any]] = [
         "name": "bus_list_agents",
         "description": (
             "List the agents (Antigravity, Claude Code and Codex across all machines) seen by the shared agent-bus "
-            "in the last 24 hours, with their online status, host, repo, and task."
+            "in the last 24 hours or still open, with their state, host, repo, and task."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "online_only": {
                     "type": "boolean",
-                    "description": "If true, only show agents seen in the last 15 minutes.",
+                    "description": "If true, only show agents that are open, or that were seen in the last 15 minutes if the bus cannot tell.",
                 }
             },
         },
@@ -317,6 +318,8 @@ class MCPBusServer:
         self.client_type = resolve_copilot_client(client_type)
         self.cfg = load_config(config_path)
         self.client = client or AgentBusClient(config_path=config_path)
+        self.client.process = client_process(self.client_type)
+        self.config_path = config_path
         self.hostname = short_hostname()
         self.repo = _detect_repo()
         self.session_id = ""  # the conversation that calls: several can share this server
@@ -413,7 +416,7 @@ class MCPBusServer:
                 own = next((a["agent_id"] for a in agents if self._is_caller(a)), self.agent_id)
                 lines = [f"Your ID: `{own}`" if own else self._not_identified(), ""]
                 if not agents:
-                    lines.append("No session contacted the bus in the last 24 hours.")
+                    lines.append("No session is open or contacted the bus in the last 24 hours.")
                 for a in agents:
                     state = state_text(a) + (", waits for its user" if a.get("waits_for_user") else "")
                     task_part = f" — {a['task']}" if a.get("task") else ""
@@ -614,6 +617,7 @@ class MCPBusServer:
         return res
 
     def serve_stdio(self) -> None:
+        start_signs(self.client_type, self.config_path)
         for raw_line in sys.stdin:
             line = raw_line.strip()
             if not line:

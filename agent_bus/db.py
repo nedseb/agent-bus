@@ -12,7 +12,7 @@ from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from typing import Any
 
-from . import address, lifetime, topics, user_waits
+from . import address, lifetime, presence, topics, user_waits
 from .requests import EXPECTS, is_waiting, message_status
 from .session_state import ONLINE_SECONDS, SessionState, load_metadata
 from .titles import clean_title
@@ -193,6 +193,20 @@ class AgentBusDB:
                     title TEXT NOT NULL
                 );
 
+                -- Signs of life of the processes of clients: machine/client/process
+                CREATE TABLE IF NOT EXISTS client_processes (
+                    process TEXT PRIMARY KEY,
+                    signed_at REAL NOT NULL
+                );
+
+                -- The conversations that a process had, with its last contact for each
+                CREATE TABLE IF NOT EXISTS process_sessions (
+                    process TEXT NOT NULL,
+                    session_key TEXT NOT NULL,
+                    linked_at REAL NOT NULL,
+                    PRIMARY KEY (process, session_key)
+                );
+
                 -- Decisions of the user that block a session, one per session
                 CREATE TABLE IF NOT EXISTS user_waits (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -277,6 +291,7 @@ class AgentBusDB:
         task: str = "",
         status: str = "active",
         metadata: dict[str, Any] | None = None,
+        process: str = "",
     ) -> dict[str, Any]:
         """Save the folder and the task of a session, and return what the bus knows of it."""
         now = time.time()
@@ -285,7 +300,9 @@ class AgentBusDB:
             if task:
                 conn.execute("UPDATE agents SET task = ? WHERE agent_id = ?", (task, name))
             row = conn.execute("SELECT * FROM agents WHERE agent_id = ?", (name,)).fetchone()
-            agent = self._row_to_agent(row, now)
+            if process:
+                presence.link(conn, process, row["session_key"], now)
+            agent = self._row_to_agent(row, presence.read(conn, now))
             agent["topics"] = topics.member_topics(conn, row["session_key"])
         return agent
 
@@ -299,17 +316,20 @@ class AgentBusDB:
         status: str = "",
         title: str | None = None,
         user_wrote: float | None = None,
+        process: str = "",
     ) -> str:
         """Record a contact, the first one included, and return the address of the session.
 
         The session is the one of `metadata_update["session_id"]`, or the one that the bus knows as `agent_id`. An
         empty `title` makes the bus forget the title of the session. `user_wrote` says how many seconds ago the
-        user wrote to it: what it was waiting for then ends.
+        user wrote to it: what it was waiting for then ends. `process` is the one of its client, if it is known.
         """
         now = time.time()
         with self._lock, self._connect() as conn:
             name = self._touch(conn, now, agent_id, client_type, hostname, repo, metadata_update, status)
             key = topics.agent_key(conn, name)
+            if process:
+                presence.link(conn, process, key, now)
             if user_wrote is not None:
                 with lifetime.answer_of_user(conn, key, now):
                     user_waits.user_wrote(conn, key, now - user_wrote)
@@ -321,6 +341,16 @@ class AgentBusDB:
                 else:
                     conn.execute("DELETE FROM session_titles WHERE session_key = ?", (key,))
         return name
+
+    def sign_of_life(self, process: str) -> None:
+        """Record that a client runs. It is not a contact of its sessions."""
+        with self._lock, self._connect() as conn:
+            presence.sign(conn, process, time.time())
+
+    def link_session(self, process: str, session_id: str) -> None:
+        """Record the conversation that a client shows, which the bus may not know yet."""
+        with self._lock, self._connect() as conn:
+            presence.link(conn, process, session_id, time.time())
 
     def own_address(self, agent_id: str, session_id: str = "") -> str:
         """Return the address of a session that calls, without recording a contact."""
@@ -386,18 +416,19 @@ class AgentBusDB:
                     user_waits.end(conn, key)
 
     def list_agents(self, online_only: bool = False) -> list[dict[str, Any]]:
-        """List the sessions seen in the last day, each one under its address, with the title of its conversation."""
+        """List the sessions that are not absent, each one under its address, with the title of its conversation."""
         now = time.time()
         with self._lock, self._connect() as conn:
             names: dict[str, sqlite3.Row] = {}
             for row in conn.execute("SELECT * FROM agents ORDER BY last_seen DESC, registered_at DESC").fetchall():
                 names.setdefault(row["session_key"], row)
-            rows = [row for row in names.values() if SessionState.of(row, now).reachable]
+            signs = presence.read(conn, now)
+            rows = [row for row in names.values() if signs.state(row).reachable]
             titles = {r["session_key"]: r["title"] for r in conn.execute("SELECT * FROM session_titles")}
             blocked = user_waits.reporting_sessions(conn) | {key for _, key in lifetime.approvals(conn)}
             agents = [
                 {
-                    **self._row_to_agent(r, now),
+                    **self._row_to_agent(r, signs),
                     "topics": topics.member_topics(conn, r["session_key"]),
                     "waits_for_user": r["session_key"] in blocked,
                     "title": titles.get(r["session_key"], ""),
@@ -464,16 +495,16 @@ class AgentBusDB:
             except ValueError:
                 return ""
             row = conn.execute("SELECT * FROM agents WHERE agent_id = ?", (name,)).fetchone()
-        if row is None:
-            return ""
-        state = SessionState.of(row, now)
+            if row is None:
+                return ""
+            state = presence.read(conn, now).state(row)
         if not state.reachable:
             return (
                 f"`{name}` has been absent since {lifetime.date(row['last_seen'])}: it receives this message only if its "
                 "conversation is opened again within 24 hours."
             )
         if not state.online:
-            return f"Recipient `{name}` is currently offline (last seen > 15 min ago)."
+            return f"Recipient `{name}` is not known to be open (last seen on {lifetime.date(row['last_seen'])})."
         return ""
 
     def send_message(
@@ -562,7 +593,7 @@ class AgentBusDB:
     def _refuse_absent(conn: sqlite3.Connection, agent_id: str, now: float) -> None:
         """Refuse to start a conversation that nobody would read."""
         row = conn.execute("SELECT * FROM agents WHERE agent_id = ?", (agent_id,)).fetchone()
-        if row is not None and not SessionState.of(row, now).reachable:
+        if row is not None and not presence.read(conn, now).state(row).reachable:
             raise ValueError(
                 f"Nothing was sent: `{agent_id}` is absent, last seen on {lifetime.date(row['last_seen'])}. Write to a "
                 "topic or to another session, or ask your user to open its conversation again."
@@ -601,6 +632,7 @@ class AgentBusDB:
             ).fetchall()
             names = topics.current_names(conn, now)
             active = lifetime.active_list(conn, now)
+            signs = presence.read(conn, now)
             results: list[dict[str, Any]] = []
             for arow in agent_rows:
                 if not SessionState.of(arow, now).wake_due(
@@ -629,7 +661,7 @@ class AgentBusDB:
                 if msg_rows:
                     results.append(
                         {
-                            "agent": self._row_to_agent(arow, now),
+                            "agent": self._row_to_agent(arow, signs),
                             "messages": [self._delivered(conn, m) for m in msg_rows],
                         }
                     )
@@ -969,8 +1001,8 @@ class AgentBusDB:
             return [self._in_history(conn, r, params["agent"], params["key"], active) for r in reversed(rows)]
 
     @staticmethod
-    def _row_to_agent(row: sqlite3.Row, now: float) -> dict[str, Any]:
-        state = SessionState.of(row, now)
+    def _row_to_agent(row: sqlite3.Row, signs: presence.Signs) -> dict[str, Any]:
+        state = signs.state(row)
         return {
             "agent_id": row["agent_id"],
             "client_type": row["client_type"],

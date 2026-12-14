@@ -22,16 +22,28 @@ _Avoid_: Name, identity
 The last time that the bus heard from a session, through a hook, a tool call or its watcher. It does not say that the session is still open.
 _Avoid_: Presence, heartbeat
 
+**Sign of life**:
+What the tool server of a client gives every 30 seconds while the client runs. It is not a contact: it says nothing of what the session does.
+_Avoid_: Heartbeat, ping
+
+**Open**:
+Said of a session whose client runs and shows this conversation. Only known for Claude Code and Copilot CLI, which have one conversation at a time.
+_Avoid_: Connected, active
+
+**Client open**:
+Said of a session whose client runs, when nothing says whether this conversation is still used.
+_Avoid_: Open
+
 **Online**:
-Said of a session whose last contact is less than 15 minutes old.
-_Avoid_: Active, open, connected
+Said of a session that is open or, when the bus has no sign of life, whose last contact is less than 15 minutes old.
+_Avoid_: Active, connected
 
 **Reachable**:
-Said of a session whose last contact is less than 24 hours old: messages to a topic or to everyone are for it too.
+Said of a session that is open, or whose last contact is less than 24 hours old: messages to a topic or to everyone are for it too.
 _Avoid_: Active
 
 **Absent**:
-Said of a session whose last contact is more than 24 hours old. It keeps its address and its topics, but agents cannot start a conversation with it.
+Said of a session that is not reachable. It keeps its address and its topics, but agents cannot start a conversation with it.
 _Avoid_: Gone, closed, offline
 
 ### Conversations

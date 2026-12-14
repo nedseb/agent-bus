@@ -15,6 +15,7 @@ from .titles import TITLE_HEADER
 from .user_waits import USER_WROTE_HEADER
 
 SESSION_HEADER = "X-Agent-Bus-Session"
+PROCESS_HEADER = "X-Agent-Bus-Process"
 
 
 class AgentBusError(RuntimeError):
@@ -69,7 +70,7 @@ class AgentBusClient:
     """HTTP client talking to the central agent-bus server with Bearer auth.
 
     `session_id` is the conversation that calls, when it is known: the server works out its address from it, whatever
-    the `agent_id` of the request.
+    the `agent_id` of the request. `process` is the one of its client, which only says whether the session is open.
     """
 
     def __init__(
@@ -86,6 +87,7 @@ class AgentBusClient:
         self.timeout = timeout if timeout is not None else float(cfg["timeout"])
         self.ca_cert = ca_cert if ca_cert is not None else cfg["ca_cert"]
         self.session_id = ""
+        self.process = ""
         self._ssl_ctx: ssl.SSLContext | None = None
         if self.url.startswith("https://"):
             if self.ca_cert:
@@ -110,6 +112,8 @@ class AgentBusClient:
         headers = {**(headers or {}), "Accept": "application/json"}
         if self.session_id:
             headers[SESSION_HEADER] = urllib.parse.quote(self.session_id)
+        if self.process:
+            headers[PROCESS_HEADER] = urllib.parse.quote(self.process)
         if self.token:
             headers["Authorization"] = f"Bearer {self.token}"
 
@@ -139,6 +143,14 @@ class AgentBusClient:
             raise AgentBusError(f"Connection error to {self.url}{path}: {exc}") from exc
         except json.JSONDecodeError as exc:
             raise AgentBusError(f"Invalid JSON response from {path}: {exc}") from exc
+
+    def sign_of_life(self, process: str) -> None:
+        """Say that a client runs. This is not a contact of its sessions."""
+        self._request("POST", "/api/processes", body={"process": process})
+
+    def link_session(self, process: str, session_id: str) -> None:
+        """Say which conversation a client shows now. This is not a contact either."""
+        self._request("POST", "/api/processes", body={"process": process, "session_id": session_id})
 
     def create_web_link(self) -> str:
         """Return a single-use code that signs a browser in to the web page."""

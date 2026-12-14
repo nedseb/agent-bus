@@ -8,6 +8,7 @@ from __future__ import annotations
 import re
 import sqlite3
 
+from . import presence
 from .clients import client_facts
 from .session_state import REACHABLE_SECONDS
 
@@ -79,7 +80,8 @@ def find_recipient(conn: sqlite3.Connection, name: str, now: float, reply_to: in
             ).fetchone()
             if author:
                 return own_address(conn, author["agent_id"], "", "", "")
-    active = {key: row for key, row in found.items() if float(row["last_seen"]) >= now - REACHABLE_SECONDS}
+    signs = presence.read(conn, now)
+    active = {key: row for key, row in found.items() if signs.state(row).reachable}
     if active:
         found = active
     if not found:

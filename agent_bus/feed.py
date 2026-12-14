@@ -11,10 +11,9 @@ import time
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-from . import conversations, topics, user_waits
+from . import conversations, presence, topics, user_waits
 from .conversations import Conversation
 from .requests import message_status
-from .session_state import SessionState
 from .user import USER
 
 FINISHED = 50  # conversations where nothing is expected, until the user asks for more
@@ -101,7 +100,10 @@ def _sessions(conn: sqlite3.Connection, now: float) -> tuple[dict[str, Any], dic
     """Return every known name, the names of each recent session (the last used at the end), and the sessions that
     appear twice."""
     rows = conn.execute("SELECT * FROM agents ORDER BY last_seen, registered_at").fetchall()
-    recent = [row for row in rows if float(row["last_seen"]) >= now - LISTED_SECONDS]
+    still_open = presence.read(conn, now).open_sessions
+    recent = [
+        row for row in rows if float(row["last_seen"]) >= now - LISTED_SECONDS or row["session_key"] in still_open
+    ]
     aliases = _twins(recent)
     titles = {row["session_key"]: row["title"] for row in conn.execute("SELECT * FROM session_titles")}
     since: dict[str, float] = {}  # when the bus first saw each session
@@ -130,15 +132,17 @@ def _sessions(conn: sqlite3.Connection, now: float) -> tuple[dict[str, Any], dic
     return dict(sorted(names.items())), sessions, aliases
 
 
-def _session(conn: sqlite3.Connection, key: str, names: list[Row], last: dict[str, Any] | None, now: float) -> Any:
-    state = SessionState.of_names(names, now)
+def _session(
+    conn: sqlite3.Connection, key: str, names: list[Row], last: dict[str, Any] | None, signs: presence.Signs
+) -> Any:
+    state = signs.state(*names)
     seen = max(float(row["last_seen"]) for row in names)
     return {
         "id": names[-1]["agent_id"],
         "state": state.activity,
         "topics": topics.member_topics(conn, key),
         "last": last,
-        "reachable": state.reachable,  # by a message to a group
+        "reachable": state.reachable,  # not absent
         "wake": state.wake,
         # A session at work, or its watcher, calls all the time: this would change without anything to show
         "last_seen": seen // 60 * 60 if state.activity not in ("working", "watching") else None,
@@ -204,6 +208,7 @@ def state(conn: sqlite3.Connection, view: View, opened: int | None, limit: int) 
     now = time.time()
     agents, sessions, aliases = _sessions(conn, now)
     found = conversations.every(conn, now)
+    signs = presence.read(conn, now)
     waits = [wait | _context(conn, found, wait["session"], aliases) for wait in user_waits.shown(conn)]
     waiting = [c for c in found if c.awaited_since() is not None]
 
@@ -228,7 +233,7 @@ def state(conn: sqlite3.Connection, view: View, opened: int | None, limit: int) 
     return {
         "agents": agents,
         "sessions": sorted(
-            (_session(conn, key, names, last.get(key), now) for key, names in sessions.items()),
+            (_session(conn, key, names, last.get(key), signs) for key, names in sessions.items()),
             key=lambda s: str(s["id"]),
         ),
         "topics": [{"name": t["name"]} | marks(t["name"]) for t in topics.list_topics(conn, now)],

@@ -1,7 +1,7 @@
 """What the bus knows of a session at a given time: its last contact, what it does, and whether it can be woken.
 
-These rules are here only, with the words of GLOSSARY.md. The bus sees a session through what its hooks, its tools and its watcher send: nothing says
-yet whether it is still open.
+These rules are here only, with the words of GLOSSARY.md. The bus sees a session through what its hooks, its tools and its
+watcher send. `presence` adds whether it is still open.
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ from typing import Any
 from .clients import client_facts
 
 ONLINE_SECONDS = 900.0  # past this delay, a session at work was probably interrupted
-REACHABLE_SECONDS = 86400.0  # sessions never sign off: past this delay, messages to groups no longer reach them
+REACHABLE_SECONDS = 86400.0  # past this delay, a session that is not known to be open is absent
 WATCHING_SECONDS = 15.0  # a watcher polls every 2 seconds
 
 
@@ -35,6 +35,9 @@ class SessionState:
     status: str
     silent: float  # seconds since its last contact
     watching: bool  # an `agent-bus-watch` listens for it
+    # What the signs of life of its client say: 'open' (this conversation is), 'client' (the client is, with several
+    # conversations), 'closed', or nothing
+    presence: str = ""
 
     @classmethod
     def of(cls, agent: sqlite3.Row | Mapping[str, Any], now: float) -> SessionState:
@@ -55,32 +58,42 @@ class SessionState:
 
     @property
     def online(self) -> bool:
-        return self.silent <= ONLINE_SECONDS
+        """Whether the session is open, or was a short time ago when nothing says it."""
+        return self.activity not in ("client_open", "offline")
 
     @property
     def reachable(self) -> bool:
-        """Whether a message to a topic or to everyone is for this session too."""
-        return self.silent <= REACHABLE_SECONDS
+        """Whether agents can write to this session, and messages to a topic or to everyone are for it too."""
+        return self.presence == "open" or self.silent <= REACHABLE_SECONDS
+
+    @property
+    def _long_silent(self) -> bool:
+        return self.silent > ONLINE_SECONDS
 
     @property
     def activity(self) -> str:
-        """Return 'working', 'watching', 'idle', 'unreported' or 'offline'."""
-        if not self.online:
+        """Return 'working', 'watching', 'idle', 'unreported', 'client_open' or 'offline'."""
+        if self.presence == "closed":
             return "offline"
+        if self._long_silent and self.presence != "open":
+            return "client_open" if self.presence == "client" else "offline"
         if self.status == "busy":
-            return "working"
+            return "unreported" if self._long_silent else "working"
         if self.watching:
             return "watching"
         return "idle" if self.status == "idle" else "unreported"
 
     @property
     def wake(self) -> str:
-        """Tell which messages can wake the session now: those to a 'group' and to it, only 'direct' ones, or none."""
-        if not self.reachable or self.watching:
+        """Tell which messages can wake the session now: those to a 'group' and to it, only 'direct' ones, or none.
+
+        As for the wake daemon, only what the session reported and its last contact count, not whether it is open.
+        """
+        if self.silent > REACHABLE_SECONDS or self.watching:
             return ""
         woken_by = client_facts(self.client).wake
         if woken_by == "service":
-            interrupted = self.status == "busy" and not self.online
+            interrupted = self.status == "busy" and self._long_silent
             return "group" if self.status == "idle" or interrupted else ""
         # The VS Code extension leaves out messages to groups
         return "direct" if woken_by == "extension" and self.status == "idle" else ""

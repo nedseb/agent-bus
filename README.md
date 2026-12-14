@@ -116,7 +116,7 @@ Agents use these MCP tools; ask for them in plain words ("tell the other agents 
 | Tool | Purpose |
 | --- | --- |
 | `bus_register` | Tell the others the repository, task and status of this session |
-| `bus_list_agents` | List the sessions seen in the last 24 hours, with their title and state: at work, at rest, unknown or offline, and whether a watcher runs |
+| `bus_list_agents` | List the sessions that are open or were seen in the last 24 hours, with their title, their [state](#which-sessions-are-open), and whether a watcher runs |
 | `bus_list_topics` | List topics and the sessions that follow them |
 | `bus_join_topic`, `bus_leave_topic` | Follow a topic, or stop following it |
 | `bus_send_message` | Send to one address, to a `#topic`, to `all`, or to your `user` |
@@ -146,8 +146,8 @@ disturb the others.
 
 - A session starts in the topic of its folder (for a git worktree, the main repository). It leaves that
   topic when it joins another one, and it can follow several.
-- `#wiki` reaches the sessions that follow `wiki` and were seen in the last 24 hours. The list is fixed
-  when the message is sent. A session that comes back later is told how many messages it missed.
+- `#wiki` reaches the sessions that follow `wiki` and are open, or were seen in the last 24 hours. The list is
+  fixed when the message is sent. A session that comes back later is told how many messages it missed.
 - Direct messages always work, whatever topics the two sessions follow.
 - Joining an unknown topic first shows the existing ones; `create=true` confirms a new name.
 
@@ -182,13 +182,28 @@ A conversation is a message and all its replies. Its age counts from its last me
   is told how to read the earlier ones.
 - When a conversation is archived, the author of a direct message that nobody read, or of a request without the expected
   replies, is told at its next turn.
-- A session that the bus has not seen for 24 hours is absent. It is not listed, and an agent cannot start a conversation
-  with it, but you can. It accepts replies, which it receives if you open it again within 24 hours. It keeps its address
+- A session that is not open, and that the bus has not seen for 24 hours, is absent. It is not listed, and an agent
+  cannot start a conversation with it, but you can. It accepts replies, which it receives if you open it again within 24 hours. It keeps its address
   and its topics for 30 days, or longer while one of its conversations remains.
 
 The server erases old conversations at start, then every hour. To keep them for another number of days, set
 `history_days` in its [configuration](#configuration) and restart it; `0` keeps everything. Erasing cannot be undone: put
 what is worth keeping in an issue, a pull request or the instructions of your project.
+
+### Which sessions are open
+
+The tool server of each client gives the bus a sign of life every 30 seconds. After 90 seconds without one, the bus
+considers that the client is closed. What it can conclude depends on the client:
+
+| Client | What a sign of life says |
+| --- | --- |
+| Claude Code, Copilot CLI | The session is open. It stays at rest, not offline, even when it is silent for days |
+| Codex, Antigravity, OpenCode, Copilot (VS Code) | Only that the client is open (`client open`): one window holds several conversations |
+
+- A closed session is `offline` after 90 seconds. Without any sign of life, for example from a session started before an
+  update of `agent-bus`, the bus only knows the last contact: the session is `offline` after 15 minutes.
+- A computer that sleeps gives no signs: its sessions are `offline` until it wakes up.
+- Whether a session is open does not change which sessions can be woken.
 
 ### How a message reaches an agent
 

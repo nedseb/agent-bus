@@ -19,6 +19,7 @@ from .clients import CLIENTS
 from .config import folder_name, load_config, resolve_copilot_client, short_hostname
 from .format import approval_hint, archive_lines, format_time, message_lines
 from .identity import hook_session, record_conversation, session_address
+from .presence import client_process
 from .titles import read_title
 from .user_waits import seconds_since_user_wrote
 from .wake_text import queued_message_ids
@@ -144,7 +145,14 @@ def run_hook(
     if not agent_id:
         return {}
     record_conversation(resolved_client, cfg, session_id, scope_key)
+    bus = client or AgentBusClient(
+        config_path=config_path,
+        timeout=min(float(cfg.get("timeout", 3.0)), 1.5),
+    )
     if event_name == "SessionStart":
+        if not from_subagent and (process := client_process(resolved_client)):
+            with contextlib.suppress(AgentBusError):
+                bus.link_session(process, session_id)
         # The first prompt will receive the messages. Until then, the bus knows which conversation the window shows
         argument = CLIENTS[resolved_client].call_argument if resolved_client in CLIENTS else ""
         if not argument or from_subagent:
@@ -152,10 +160,6 @@ def run_hook(
         text = f'[agent-bus] In each call to an agent-bus tool, give {argument}="{session_id}": it says who calls.'
         return {"hookSpecificOutput": {"hookEventName": event_name, "additionalContext": text}}
 
-    bus = client or AgentBusClient(
-        config_path=config_path,
-        timeout=min(float(cfg.get("timeout", 3.0)), 1.5),
-    )
     bus.session_id = session_id
 
     if from_subagent:
@@ -171,6 +175,7 @@ def run_hook(
             )
         return {}
 
+    bus.process = client_process(resolved_client)
     # None when there is no title to tell: the bus keeps the one it knows. An empty one makes it forget.
     title = (read_title(resolved_client, session_id, payload) or None) if cfg["share_titles"] else ""
     user_wrote = seconds_since_user_wrote(resolved_client, event_name, payload)
