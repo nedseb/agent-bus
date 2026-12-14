@@ -86,6 +86,7 @@ def configure_claude(home: Path, bin_dir: Path) -> None:
     settings = _load(settings_path)
     hooks = settings.setdefault("hooks", {})
     hook = {"type": "command", "command": f"{bin_dir / 'agent-bus-hook'} --client claude", "timeout": 5}
+    _set_hook(hooks, "SessionStart", hook)
     _set_hook(hooks, "UserPromptSubmit", hook)
     _set_hook(hooks, "PostToolUse", hook, matcher="*")
     _set_hook(hooks, "Stop", hook)

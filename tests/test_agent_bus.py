@@ -32,6 +32,7 @@ from agent_bus.wake_text import build_wake_prompt, queued_message_ids
 from agent_bus.watch import (
     _claim_watcher_slot,
     _is_agent_bus_watch_process,
+    _read_pid,
     _watcher_pid_file,
     watch_once,
 )
@@ -1422,6 +1423,78 @@ class TestAgentBus(unittest.TestCase):
                 proc.stdout.close()
             if proc.stderr is not None:
                 proc.stderr.close()
+
+    def window_hook(self, client: str, session_id: str, event: str) -> dict[str, object]:
+        payload = {"session_id": session_id, "hook_event_name": event, "prompt": "hello"}
+        return run_hook(payload, client_type=client, config_path=str(self.cfg_path), scope_key="window")
+
+    def watch_window(self, client: str, agent_id: str) -> subprocess.Popen[str]:
+        """Start the watcher in the window where `window_hook` runs the hooks."""
+        script = Path(__file__).resolve().parent.parent / "bin" / "agent-bus-watch"
+        arguments = ["--agent-id", agent_id, "--interval", "0.2", "--timeout", "4", "--config", str(self.cfg_path)]
+        watcher = subprocess.Popen(
+            [sys.executable, str(script), *arguments],
+            env={**os.environ, "AGENT_BUS_SCOPE": "window"},
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        self.addCleanup(watcher.wait)
+        self.addCleanup(watcher.kill)
+        deadline = time.monotonic() + 5
+        while _read_pid(_watcher_pid_file(agent_id, self.cfg_path.parent)) != watcher.pid:
+            self.assertLess(time.monotonic(), deadline, "the watcher does not start")
+            time.sleep(0.05)
+        return watcher
+
+    def test_the_watcher_of_a_conversation_stops_when_its_window_shows_another(self) -> None:
+        old, new = "0a0a0a0a-1111-4222-8333-444444444444", "0b0b0b0b-1111-4222-8333-444444444444"
+        for event in ("SessionStart", "UserPromptSubmit"):  # without the first one, if the installer did not run again
+            with self.subTest(event):
+                self.window_hook("claude", old, "UserPromptSubmit")
+                name = session_agent_id("claude", old)
+                watcher = self.watch_window("claude", name)
+                self.window_hook("claude", new, event)
+                out, _ = watcher.communicate(timeout=10)
+                self.assertIn("another conversation", out)
+                message = self.db.send_message("codex@h:x", name, "for the old conversation")
+                self.assertEqual([m["id"] for m in self.db.fetch_inbox(name)], [message["id"]])
+
+    def test_the_watcher_goes_on_when_its_conversation_does(self) -> None:
+        cases = [
+            ("claude", "0c0c0c0c-1111-4222-8333-444444444444"),  # /compact starts the same conversation again
+            ("antigravity", "0d0d0d0d-1111-4222-8333-444444444444"),  # several conversations run side by side
+        ]
+        for client, other in cases:
+            with self.subTest(client):
+                mine = "0c0c0c0c-1111-4222-8333-444444444444"
+                self.window_hook(client, mine, "UserPromptSubmit")
+                name = session_agent_id(client, mine)
+                watcher = self.watch_window(client, name)
+                self.window_hook(client, other, "SessionStart")
+                time.sleep(0.6)
+                self.db.send_message("codex@h:x", name, "still here")
+                out, _ = watcher.communicate(timeout=10)
+                self.assertIn("still here", out)
+
+    def test_the_watcher_goes_on_when_the_conversation_of_the_window_is_not_known(self) -> None:
+        mine = "0f0f0f0f-1111-4222-8333-444444444444"
+        self.window_hook("claude", mine, "UserPromptSubmit")
+        name = session_agent_id("claude", mine)
+        watcher = self.watch_window("claude", name)
+        for path in self.cfg_path.parent.glob("*.sessions"):
+            path.unlink()
+        time.sleep(0.6)
+        self.db.send_message("codex@h:x", name, "still here")
+        out, _ = watcher.communicate(timeout=10)
+        self.assertIn("still here", out)
+
+    def test_a_conversation_that_starts_does_not_take_its_messages(self) -> None:
+        session = "0e0e0e0e-1111-4222-8333-444444444444"
+        name = session_agent_id("claude", session)
+        self.window_hook("claude", session, "UserPromptSubmit")
+        self.db.send_message("codex@h:x", name, "hello")
+        self.assertEqual(self.window_hook("claude", session, "SessionStart"), {})
+        self.assertIn("hello", json.dumps(self.window_hook("claude", session, "UserPromptSubmit")))
 
     @unittest.skipUnless(Path("/proc/self/cmdline").is_file(), "requires /proc")
     def test_watch_ignores_unrelated_pid_and_preserves_successor_pid(self) -> None:
