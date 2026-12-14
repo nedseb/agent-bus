@@ -15,7 +15,6 @@ from .requests import Request, is_waiting, message_status
 from .titles import one_line
 from .user import USER
 
-MAX_ABANDONED = 200
 MAX_TITLE = 200
 
 Row = sqlite3.Row
@@ -28,7 +27,7 @@ class Conversation:
     messages: list[Row]
     topic: str = ""  # where the page files it: recipients do not depend on it
     waiting: list[Request] = field(default_factory=list)  # its requests, while it is active
-    abandoned: bool = False  # archived with a request that still waited
+    archived: bool = False
 
     @property
     def id(self) -> int:
@@ -68,35 +67,23 @@ class Conversation:
     def group(self) -> str:
         if self.awaited_since() is not None:
             return "approval"
-        if self.waiting:
-            return "running"
-        return "older" if self.abandoned else "recent"
-
-    def involves(self, keys: set[str], asked: set[int]) -> bool:
-        """Tell whether a session wrote here, was written to, or was `asked` something with its group."""
-        return any(m["from_key"] in keys or m["to_key"] in keys or m["id"] in asked for m in self.messages)
+        return "running" if self.waiting else "recent"
 
 
-def _add_requests(conn: sqlite3.Connection, of_number: Mapping[int, Conversation], active: set[int]) -> None:
-    """Add to their conversations the requests that still wait, and mark those that were archived so."""
-    rows = conn.execute("SELECT * FROM messages WHERE expects_reply != '' AND closed_at IS NULL ORDER BY id DESC")
-    abandoned = 0
+def _add_requests(conn: sqlite3.Connection, of_number: Mapping[int, Conversation]) -> None:
+    """Add to the active conversations their requests that still wait."""
+    rows = conn.execute("SELECT * FROM messages WHERE expects_reply != '' AND closed_at IS NULL ORDER BY id")
     for row in rows.fetchall():
-        conversation, archived = of_number[row["conversation"]], row["conversation"] not in active
-        if archived and abandoned == MAX_ABANDONED:
-            continue
-        status = message_status(conn, row)
-        if not is_waiting(status):
-            continue
-        if archived:
-            conversation.abandoned = True
-            abandoned += 1
-        else:
-            conversation.waiting.insert(0, (row, status))
+        conversation = of_number[row["conversation"]]
+        if not conversation.archived:
+            status = message_status(conn, row)
+            if is_waiting(status):
+                conversation.waiting.append((row, status))
 
 
 def every(conn: sqlite3.Connection, now: float) -> list[Conversation]:
     """Return all the conversations, in the order of their first message."""
+    active = lifetime.active(conn, now)
     of_number: dict[int, Conversation] = {}
     found = []
     for row in conn.execute(
@@ -108,7 +95,7 @@ def every(conn: sqlite3.Connection, now: float) -> list[Conversation]:
     ):
         conversation = of_number.get(row["conversation"])
         if conversation is None:
-            conversation = of_number[row["conversation"]] = Conversation([])
+            conversation = of_number[row["conversation"]] = Conversation([], archived=row["conversation"] not in active)
             found.append(conversation)
         conversation.messages.append(row)
 
@@ -122,32 +109,52 @@ def every(conn: sqlite3.Connection, now: float) -> list[Conversation]:
         conversation.topic = first["topic"]
         if not first["topic"] and first["to_agent"] != "all" and len(of_session) == 1:
             conversation.topic = of_session[0]
-    _add_requests(conn, of_number, lifetime.active(conn, now))
+    _add_requests(conn, of_number)
     return found
 
 
 def in_view(
-    conn: sqlite3.Connection, conversations: Iterable[Conversation], kind: str, value: str, aliases: Mapping[str, str]
+    conn: sqlite3.Connection, conversations: Iterable[Conversation], kind: str, value: str
 ) -> list[Conversation]:
-    """Keep those of a view: 'all', a 'topic', a 'session' (its key) or one 'conversation' (any of its messages).
-
-    `aliases` gives the session that also appears under another key.
-    """
+    """Keep those of a view: 'all', a 'topic', one 'conversation' (any of its messages), or those of a 'session' (its
+    key), which can be limited to what it 'sent' or 'received'."""
     if kind == "topic":
         return [c for c in conversations if c.topic == value]
     if kind == "conversation":
         return [c for c in conversations if any(m["id"] == int(value) for m in c.messages)]
-    if kind == "session":
-        keys = {value} | {other for other, session in aliases.items() if session == value}
-        marks = ",".join("?" * len(keys))
-        rows = conn.execute(
-            f"SELECT r.message_id FROM message_recipients r JOIN messages m ON m.id = r.message_id "
-            f"WHERE m.expects_reply != '' AND r.session_key IN ({marks})",
-            list(keys),
-        )
-        asked = {row["message_id"] for row in rows}
-        return [c for c in conversations if c.involves(keys, asked)]
+    if kind in ("session", "sent", "received"):
+        return of_session(conn, conversations, value, sent=kind != "received", received=kind != "sent")
     return list(conversations)
+
+
+def of_session(
+    conn: sqlite3.Connection,
+    conversations: Iterable[Conversation],
+    key: str,
+    sent: bool = True,
+    received: bool = True,
+    announcements: bool = True,
+) -> list[Conversation]:
+    """Keep those where a session wrote, or received a message: for it, or for its group.
+
+    Without `announcements`, a message to its group only counts when it expects a reply.
+    """
+    rows = conn.execute(
+        """
+        SELECT r.message_id FROM message_recipients r JOIN messages m ON m.id = r.message_id
+        WHERE r.session_key = ? AND (? OR m.expects_reply != '')
+        """,
+        (key, announcements),
+    )
+    with_group = {row["message_id"] for row in rows}
+    return [
+        c
+        for c in conversations
+        if any(
+            (sent and m["from_key"] == key) or (received and (m["to_key"] == key or m["id"] in with_group))
+            for m in c.messages
+        )
+    ]
 
 
 def message_title(conn: sqlite3.Connection, row: Row) -> str:
@@ -193,6 +200,7 @@ def summary(conn: sqlite3.Connection, conversation: Conversation) -> dict[str, A
         "at": conversation.at,
         "unseen": conversation.unseen,
         "group": conversation.group(),
+        "archived": conversation.archived,
         "approvals": conversation.approvals(),
         "questions": conversation.questions(),
         "pending": [_pending(request) for request in conversation.waiting],
@@ -201,7 +209,7 @@ def summary(conn: sqlite3.Connection, conversation: Conversation) -> dict[str, A
 
 def close(conn: sqlite3.Connection, conversation: int, now: float) -> None:
     """Stop waiting for the replies that are missing in a conversation."""
-    for found in in_view(conn, every(conn, now), "conversation", str(conversation), {}):
+    for found in in_view(conn, every(conn, now), "conversation", str(conversation)):
         for message in found.messages:
             row = conn.execute("SELECT * FROM messages WHERE id = ?", (message["id"],)).fetchone()
             if row["expects_reply"] and is_waiting(message_status(conn, row)):

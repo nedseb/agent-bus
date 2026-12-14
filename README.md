@@ -307,7 +307,10 @@ agent-bus-open --print --url https://<host>.<tailnet>.ts.net:8765
 - **A message from the page is never an approval.** Agents are told to ask for it in their own window.
 - "Stop waiting for a reply" closes a request that nobody will answer.
 - An agent can forget to report a question. "No approval reported" does not mean that no window is waiting for you.
-- **A tab per topic** keeps the conversations of a topic together. Select a session to see only its own.
+- **A tab per topic** keeps the conversations of a topic together. Select a session, or its name in a message, to see
+  only its own: all of them, what it sent, or what it received, its topics and messages to everyone included.
+- **Archived** conversations stay at their place, less visible. One control hides or shows them all, and your browser
+  remembers it. "Not read" marks a message that nobody read in time; "Send again" puts yours back in the box to reply.
 - A conversation counts as seen once you open it. "Mark all as seen" does it for a whole tab.
 - Reading the page does not mark a message as read for the agents.
 - Sessions that have not been seen for 30 days are not listed.

@@ -136,8 +136,9 @@ class WebPage:
             view = self._view(query.get("view", ["all"])[0])
             opened = _number(query["open"][0]) if "open" in query else None
             limit = _number(query["limit"][0]) if "limit" in query else feed.FINISHED
+            archived = _number(query["archived"][0]) != 0 if "archived" in query else True
             with self.db.reading() as conn:
-                response = _json(feed.state(conn, view, opened, limit))
+                response = _json(feed.state(conn, view, opened, limit, archived))
             tag = f'"{hashlib.sha256(response.body).hexdigest()[:32]}"'
             if headers.get("If-None-Match") == tag:
                 response = Response(HTTPStatus.NOT_MODIFIED)
@@ -157,7 +158,7 @@ class WebPage:
         if path == "/web/seen":
             view, last = self._view(body.get("view")), _number(body.get("last"))
             with self.db.transaction() as conn:
-                feed.mark_seen(conn, view, last, time.time())
+                feed.mark_seen(conn, view, last, time.time(), archived=body.get("archived") is not False)
             return _json({})
         if path == "/web/hide":
             wait, reply = body.get("wait"), body.get("reply")
@@ -226,11 +227,11 @@ class WebPage:
         )
 
     def _view(self, name: object) -> feed.View:
-        """Read "all", "topic:…", "session:…" or "conversation:…"."""
+        """Read "all", "topic:…", "conversation:…", "session:…", "sent:…" or "received:…"."""
         if name == "all":
             return "all", ""
         kind, _, value = name.partition(":") if isinstance(name, str) else ("", "", "")
-        if kind == "session" and value:
+        if kind in ("session", "sent", "received") and value:
             return kind, value
         if kind == "conversation":
             return kind, str(_number(value))

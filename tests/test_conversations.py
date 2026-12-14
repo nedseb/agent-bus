@@ -165,15 +165,15 @@ class GroupsTest(ConversationTestCase):
         old, recent = self.send("claude@h:a", "codex@h:b"), self.send("claude@h:a", "codex@h:b")
         self.age(30 * HOUR, old)
         self.age(1 * HOUR, recent)
-        self.assertEqual(self.groups(), {"recent": [recent, old]})  # old, but nothing was abandoned
+        self.assertEqual(self.groups(), {"recent": [recent, old]})
         self.send("codex@h:b", "claude@h:a", reply_to=old)
         self.assertEqual(self.ids(), [old, recent])
 
-    def test_abandoned_requests_are_apart_and_stay_open(self) -> None:
+    def test_archived_requests_no_longer_wait_and_stay_open(self) -> None:
         old = self.ask()
         self.age(25 * HOUR, old)
         state = self.show()
-        self.assertEqual([c["group"] for c in state["conversations"]], ["older"])
+        self.assertEqual([(c["group"], c["archived"]) for c in state["conversations"]], [("recent", True)])
         self.assertEqual(state["conversations"][0]["pending"], [])
         self.assertEqual(self.execute("SELECT closed_at FROM messages WHERE id = ?", old), [(None,)])
 
@@ -193,6 +193,65 @@ class GroupsTest(ConversationTestCase):
         state = self.show(limit=100)
         self.assertEqual([c["id"] for c in state["conversations"]], [request, *sent[::-1]])
         self.assertFalse(state["more"])
+
+
+class ArchivedTest(ConversationTestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.old = self.send("claude@h:a", "codex@h:b")
+        self.ask_user = self.ask("claude@h:a", "user")
+        self.new = self.send("claude@h:a", "codex@h:b")
+        self.age(25 * HOUR, self.old, self.ask_user)
+
+    def test_archived_conversations_keep_their_place(self) -> None:
+        state = self.show()
+        found = [(c["id"], c["archived"]) for c in state["conversations"]]
+        self.assertEqual(found, [(self.ask_user, False), (self.new, False), (self.old, True)])
+        self.assertEqual(state["archived"], 1)
+
+    def test_hidden(self) -> None:
+        state = self.show(archived=0, open=self.old)
+        self.assertEqual([c["id"] for c in state["conversations"]], [self.ask_user, self.new])
+        self.assertEqual((state["archived"], state["open"]["id"]), (1, self.old))
+        self.assertEqual(self.show("topic:wiki", archived=0)["archived"], 0)
+
+    def test_hidden_ones_do_not_count_as_older_conversations(self) -> None:
+        state = self.show(archived=0, limit=1)
+        self.assertEqual(([c["id"] for c in state["conversations"]][1:], state["more"]), ([self.new], False))
+        self.assertTrue(self.show(limit=1)["more"])
+
+    def test_hidden_ones_are_neither_new_nor_marked_as_seen(self) -> None:
+        self.assertEqual([self.show()["unseen"], self.show(archived=0)["unseen"]], [3, 2])
+        body = {"view": "all", "last": self.new, "archived": False}
+        self.assertEqual(self.request("POST", "/web/seen", body, cookie=self.cookie).status, 200)
+        self.assertEqual([self.show()["unseen"], self.show(archived=0)["unseen"]], [1, 0])
+
+    def test_reply_of_the_user_makes_it_active(self) -> None:
+        body = {"to": "codex@h:b", "body": "Again", "reply_to": self.old}
+        self.assertEqual(self.request("POST", "/web/send", body, cookie=self.cookie).status, 200)
+        self.assertEqual(self.show()["archived"], 0)
+
+    def undelivered(self, number: int) -> list[bool]:
+        return [m["undelivered"] for m in self.show(open=number)["open"]["messages"]]
+
+    def test_message_that_nobody_read(self) -> None:
+        self.assertEqual(self.undelivered(self.old), [True])
+        self.assertEqual(self.undelivered(self.new), [False], "it can still be delivered")
+        self.assertEqual(self.undelivered(self.ask_user), [False])
+        self.send("user", "codex@h:b", reply_to=self.old)
+        self.assertEqual(self.undelivered(self.old), [True, False], "only the reply is delivered")
+
+    def test_message_that_somebody_read(self) -> None:
+        self.session("codex@h:d", repo="wiki")
+        group = self.send("claude@h:a", "#wiki")
+        self.db.fetch_inbox("codex@h:d")
+        self.age(25 * HOUR, group)
+        self.assertEqual(self.undelivered(group), [False])
+
+    def test_old_message_to_the_user(self) -> None:
+        told = self.send("claude@h:a", "user")
+        self.age(25 * HOUR, told)
+        self.assertEqual(self.undelivered(told), [False], "the page shows it to them")
 
 
 class TabsTest(ConversationTestCase):
@@ -249,20 +308,34 @@ class TabsTest(ConversationTestCase):
         self.assertEqual([c["id"] for c in found], sent[:1:-1])
         self.assertEqual((found[0]["title"], found[0]["at"] > 0), ("Subject 6", True))
 
-    def test_a_session_shows_what_it_wrote_and_what_it_was_asked(self) -> None:
+    def test_a_session_shows_what_it_sent_and_what_it_received(self) -> None:
         wrote = self.send("codex@h:b", "#steamicc")
         received = self.send("antigravity@h:c", "codex@h:b")
         asked = self.ask("claude@h:a", "#wiki")
-        self.send("claude@h:a", "#wiki")  # an announcement, which every session gets
+        news = self.send("claude@h:a", "#wiki")
+        everyone = self.send("claude@h:a", "all")
         self.send("claude@h:a", "antigravity@h:c")
-        self.assertEqual(sorted(self.ids(f"session:{session_id('codex@h:b')}")), [wrote, received, asked])
+        both = self.send("claude@h:a", "codex@h:b")
+        self.send("codex@h:b", "claude@h:a", reply_to=both)
+        key = session_id("codex@h:b")
+        self.assertEqual(sorted(self.ids(f"session:{key}")), [wrote, received, asked, news, everyone, both])
+        self.assertEqual(sorted(self.ids(f"sent:{key}")), [wrote, both])
+        self.assertEqual(sorted(self.ids(f"received:{key}")), [received, asked, news, everyone, both])
         self.assertEqual(self.ids("session:nobody"), [])
+
+    def test_announcements_do_not_explain_a_reported_wait(self) -> None:
+        asked = self.ask("claude@h:a", "#wiki")
+        self.send("claude@h:a", "#wiki")
+        self.db.set_user_wait("codex@h:b", "Merge?")
+        self.assertEqual([c["id"] for c in self.show()["awaited"]["waits"][0]["conversations"]], [asked])
 
     def test_refused_views(self) -> None:
         for view, status, error in (
             ("topic:nothing", 404, "unknown_topic"),
             ("topic:", 400, "bad_request"),
             ("session:", 400, "bad_request"),
+            ("sent:", 400, "bad_request"),
+            ("all&archived=x", 400, "bad_request"),
             ("waiting", 400, "bad_request"),
             ("all&open=x", 400, "bad_request"),
             ("all&limit=x", 400, "bad_request"),
@@ -360,39 +433,6 @@ class SessionsTest(ConversationTestCase):
         self.assertIsNone(found["claude@h:busy"]["last_seen"])
         self.assertIsNone(found["claude@h:watch"]["last_seen"])  # its watcher calls every two seconds
 
-    def test_a_session_that_appears_twice_is_listed_once(self) -> None:
-        self.session("codex@h", "codex@h", repo="wiki", status="busy")
-        received = self.send("claude@h:a", "codex@h")
-        state = self.show()
-        self.assertEqual(sorted(self.sessions()), ["claude@h:a", "codex@h:b"])
-        # Its hooks speak under its own name: they say what it does, and the wake daemon follows them too
-        self.assertEqual(self.sessions()["codex@h:b"]["state"], "idle")
-        self.assertEqual(state["agents"]["codex@h"], state["agents"]["codex@h:b"])
-        self.assertEqual(self.ids(f"session:{session_id('codex@h:b')}"), [received])
-        self.send("codex@h", "claude@h:a", subject="Without hooks")
-        self.assertEqual(self.sessions()["codex@h:b"]["last"]["title"], "Without hooks")
-
-    def test_a_session_of_another_day_is_another_session(self) -> None:
-        self.session("codex@h", "codex@h", repo="wiki")
-        self.execute("UPDATE agents SET last_seen = last_seen - ? WHERE agent_id = 'codex@h:b'", 25 * HOUR)
-        self.assertEqual(sorted(self.sessions()), ["claude@h:a", "codex@h", "codex@h:b"])
-
-    def test_two_candidates_leave_the_session_unidentified(self) -> None:
-        self.session("codex@h", "codex@h", repo="wiki")
-        self.session("codex@h:c", "sc", repo="wiki")
-        self.assertEqual(sorted(self.sessions()), ["claude@h:a", "codex@h", "codex@h:b", "codex@h:c"])
-        agents = self.show()["agents"]
-        self.assertEqual({k: a["identified"] for k, a in agents.items() if a["client"] == "codex"},
-                         {"codex@h": False, "codex@h:b": True, "codex@h:c": True})  # fmt: skip
-
-    def test_another_folder_is_another_session(self) -> None:
-        for repo in ("other", ""):
-            self.session("codex@h", "codex@h", repo=repo)
-            self.assertIn("codex@h", self.sessions(), repo)
-        self.session("opencode@h", repo="")  # no folder says nothing
-        self.session("opencode@h:c", "sc", repo="")
-        self.assertIn("opencode@h", self.sessions())
-
 
 class SpeedTest(ConversationTestCase):
     def test_10000_messages_stay_fast(self) -> None:
@@ -400,7 +440,7 @@ class SpeedTest(ConversationTestCase):
         rows = []
         for i in range(1, 10001):
             group, reply = i % 5 == 1, i % 5 > 1
-            # One request in two was answered, the others were abandoned
+            # One request in two was answered, the others were archived
             expects = "one" if i % 5 == 1 else ""
             rows.append(
                 (

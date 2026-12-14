@@ -162,9 +162,15 @@ h1 circle:first-of-type { fill: currentColor; }
 .row.new::before { background: var(--topic); }
 .row.new .title { color: var(--ink); font-weight: 600; }
 .all { padding: 1px 8px; border-radius: 9px; background: var(--ink); color: var(--panel); font: 600 12px/1.4 var(--title); white-space: nowrap; }
-.older { margin-top: 22px; }
-.older > div { padding-top: 8px; }
-#list .older .hero { background: var(--panel); color: var(--ink); }
+.row.archived .title { color: var(--soft); font-size: 14px; font-weight: 500; }
+.row.archived::before { border-color: var(--line); }
+.row.archived.new::before { background: var(--line); }
+.heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 12px; }
+.heading .quiet { margin: 0; }
+.parts { display: flex; gap: 4px; margin: 0 0 12px; }
+.parts button { min-height: 34px; padding: 4px 14px; border-radius: 17px; color: var(--soft); font-size: 14px; font-weight: 600; }
+.parts button:hover { background: var(--pick); }
+.parts [aria-pressed="true"] { background: var(--panel); color: var(--ink); }
 
 /* Conversation: messages are stops on the line of their topic */
 .back { display: none; }
@@ -189,7 +195,13 @@ h1 circle:first-of-type { fill: currentColor; }
 .miss .face.you { border-color: var(--you); border-style: solid; color: var(--you); }
 .by { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; min-height: 30px; padding-top: 3px; }
 .by strong { font-size: 18px; font-weight: 600; }
-.by span, .by time { color: var(--soft); font-size: 13px; }
+.by > :not(.author), .by .author span { color: var(--soft); font-size: 13px; }
+.by a { color: inherit; text-decoration: none; overflow-wrap: anywhere; }
+.by a:hover { text-decoration: underline; }
+.by .author > * { display: inline-block; }
+.by .author > span { margin-left: 10px; }
+.unread { display: flex; flex-wrap: wrap; gap: 0 14px; align-items: baseline; margin-top: 8px; color: var(--soft); font-size: 13px; font-weight: 600; }
+.unread button { color: var(--link); font-size: 14px; font-weight: 600; }
 .body h3 { margin: 2px 0 6px; font-size: 18px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
 .text { overflow-wrap: anywhere; }
 .text p { white-space: pre-wrap; }
@@ -259,7 +271,7 @@ dd { overflow-wrap: anywhere; }
   body:not(.reading) #talk, .reading #list { display: none; }
   .back { display: flex; align-items: center; min-height: 44px; font-weight: 600; text-decoration: none; }
   #pane > h2 { font-size: 27px; }
-  .quiet { min-height: 44px; }
+  .quiet, .parts button, .unread button { min-height: 44px; }
   #write { min-height: 40px; margin: 0; padding: 2px 13px; }
   .stop { margin-left: 0; }
   .write { padding: 12px; }

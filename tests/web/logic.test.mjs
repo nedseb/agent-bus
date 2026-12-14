@@ -6,6 +6,7 @@ import { test } from "node:test";
 import {
   address,
   approvalEntries,
+  besideClient,
   decisionsAwaited,
   delivery,
   firstLines,
@@ -18,6 +19,7 @@ import {
   recipientOf,
   replyChoices,
   replyTarget,
+  resendTo,
   sessionNames,
   sessionsAwaiting,
   stops,
@@ -35,10 +37,9 @@ const agent = (client, session, task = "", fields = {}) => ({
   machine: "pc",
   folder: "x",
   since: 7,
-  identified: true,
   ...fields,
 });
-const labels = { when: (seconds) => `at ${seconds}`, unidentified: "unidentified session" };
+const labels = { when: (seconds) => `at ${seconds}` };
 const texts = (names) => Object.fromEntries([...names].map(([id, { text }]) => [id, text]));
 
 test("a session is named by its task, or its title, or its folder and first time", () => {
@@ -51,8 +52,6 @@ test("a session is named by its task, or its title, or its folder and first time
       "copilot-vscode@pc:5": agent("copilot-vscode", "s5", "docs"),
       "opencode@pc:6": agent("opencode", "s6", "", { folder: "" }),
       "new-client@pc:7": agent("new-client", "s7", "docs"),
-      "codex@pc": agent("codex", "codex@pc", "", { identified: false }),
-      "claude@pc": agent("claude", "claude@pc", "wiki", { identified: false }),
     },
     labels,
   );
@@ -64,8 +63,6 @@ test("a session is named by its task, or its title, or its folder and first time
     "copilot-vscode@pc:5": "Copilot (VS Code) · docs",
     "opencode@pc:6": "OpenCode · pc, at 7",
     "new-client@pc:7": "new-client · docs",
-    "codex@pc": "Codex · unidentified session",
-    "claude@pc": "Claude · wiki",
   });
   assert.deepEqual(names.get("codex@pc:1"), { client: "Codex", name: "review", text: "Codex · review" });
 });
@@ -304,6 +301,30 @@ test("a reply answers the question of its recipient, or follows its last message
   assert.deepEqual(target("claude@pc:a", [question]), { message: 3, answers: false });
   assert.deepEqual(target("claude@pc:b"), { message: 3, answers: false }); // it has not written
   assert.deepEqual(target("#wiki", [question]), { message: 3, answers: false });
+});
+
+test("a message names the session that wrote it when it has a title, or when its client is not enough", () => {
+  const known = { a: agent("claude", "s1", "", { title: "Login page" }), b: agent("claude", "s2"), c: agent("codex", "s3"), d: agent("codex", "s4", "review") };
+  const named = sessionNames(known, labels);
+  const beside = (id, ...others) => besideClient(id, peopleNames([id, ...others], named, known), named, known);
+  assert.equal(beside("a"), "Login page");
+  assert.equal(beside("d"), "review");
+  assert.equal(beside("b"), "");
+  assert.equal(beside("b", "a"), "x, at 7");
+  assert.equal(beside("user"), "");
+});
+
+test("the user can send again what nobody read", () => {
+  const message = (id, from, to, undelivered = true) => ({ id, from, to, undelivered });
+  const to = (...messages) => resendTo(messages[0], messages, bus);
+  assert.equal(to(message(1, "user", "codex@pc:c")), "codex@pc:c");
+  assert.equal(to(message(1, "user", "codex@pc:old")), "codex@pc:c"); // renamed since
+  assert.equal(to(message(1, "user", "#wiki")), "#wiki");
+  assert.equal(to(message(1, "user", "codex@pc:c", false)), "");
+  assert.equal(to(message(1, "claude@pc:a", "codex@pc:c")), ""); // only its author could
+  assert.equal(to(message(1, "user", "codex@pc:deleted")), "");
+  assert.equal(to(message(1, "user", "codex@pc:old"), message(2, "user", "codex@pc:c", false)), ""); // already done
+  assert.equal(to(message(1, "user", "codex@pc:c"), message(2, "user", "claude@pc:a")), "codex@pc:c");
 });
 
 test("the page says when a message will be read, and what can be woken", () => {
