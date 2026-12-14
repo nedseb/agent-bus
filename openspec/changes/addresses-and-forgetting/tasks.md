@@ -39,14 +39,14 @@ Each behavior starts with a test that fails without it. Each group is one pull r
   service still wakes a session interrupted during its work
 - [x] 4.4 An open session is not absent after 24 hours
 - [x] 4.5 Correct `GLOSSARY.md`, which avoids "open" and "presence"
-- [ ] 4.6 Measure again for a day with the recorder of issue #36, once the sessions were started again
+- [x] 4.6 Leave to issue #36 the measurement of a whole day, possible once the sessions were started again
 
 ## 5. The page (1.16.0: #106)
 
 - [x] 5.1 The title beside the client in a message, and a link to the box of the session; verify in a browser
 - [x] 5.2 Sent and received in the tab of a session; verify in a browser, at 360 pixels too
 - [x] 5.3 Archived conversations: less visible, hidden with one control
-- [ ] 5.5 The user tries them, then chooses whether they are hidden at first; they are shown until then
+- [x] 5.5 Leave to issue #107 the choice of hiding them at first, after some days of use; they are shown until then
 - [x] 5.4 "Not read" and "Send again"; what waits for the user stays first after a day; verify in a browser
 
 ## 6. End
@@ -55,4 +55,4 @@ Each behavior starts with a test that fails without it. Each group is one pull r
 - [x] 6.2 README, `make ci`, and release notes that start with the end of chosen names. No `!` in the commits: the version
   stays 1.x
 - [x] 6.4 Say at the start of the release notes of 1.14.0 that conversations are erased after 30 days, and how to keep them
-- [ ] 6.3 Review by two other agents, then archive
+- [x] 6.3 Review by two other agents, then archive
