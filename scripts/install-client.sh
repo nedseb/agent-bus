@@ -32,7 +32,7 @@ CONFIG_FILE="$CFG_DIR/config.json"
 
 # Run agent_bus/client_config.py of this clone, whatever the current directory is
 edit_config() {
-  python3 -c 'import sys; sys.path[0] = sys.argv.pop(1); from agent_bus.client_config import main; main()' "$REPO_DIR" "$@"
+  python3 -c 'import sys; sys.path.insert(0, sys.argv.pop(1)); from agent_bus.client_config import main; main()' "$REPO_DIR" "$@"
 }
 
 mkdir -p "$BIN_DIR" "$CFG_DIR"
