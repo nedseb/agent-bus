@@ -17,6 +17,7 @@ from collections.abc import Callable
 from typing import Any
 
 from .client import AgentBusClient, AgentBusError, NameTakenError
+from .clients import CLIENTS
 from .config import folder_name, load_config, resolve_copilot_client, short_hostname
 from .format import approval_hint, format_time, message_lines, missed_line
 from .identity import forget_name, has_chosen_name, hook_session, resolve_agent_id
@@ -300,7 +301,7 @@ def main() -> None:
     )
     parser.add_argument(
         "--client",
-        choices=["antigravity", "claude", "codex", "copilot-cli", "copilot-vscode", "opencode"],
+        choices=list(CLIENTS),
         default=None,
         help="Explicit host agent type (auto-detected from stdin if omitted).",
     )

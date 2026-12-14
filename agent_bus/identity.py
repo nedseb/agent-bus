@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .clients import client_facts
 from .config import (
     DEFAULT_CONFIG_DIR,
     detect_ancestor_scope,
@@ -22,24 +23,6 @@ from .config import (
     load_config,
     short_hostname,
 )
-
-# Where each client names the conversation in the `_meta` of a tool call. The main conversation comes
-# first: a subagent works under its name.
-_CALL_MARKERS = {
-    "codex": ("sessionId", "threadId"),
-    "antigravity": ("antigravity.google/root_conversation_id", "antigravity.google/conversation_id"),
-    "opencode": ("ai.opencode/sessionID",),
-}
-# Clients that start one tool server for each conversation, and name it in the environment. The programs
-# that they start inherit the variable: it says nothing about another client.
-_ENVIRONMENT_MARKERS = {
-    "claude": "CLAUDE_CODE_SESSION_ID",
-    "copilot-cli": "COPILOT_AGENT_SESSION_ID",
-    "copilot-vscode": "COPILOT_AGENT_SESSION_ID",
-}
-# One process of these clients has one conversation at a time: the last hook knows it better than the
-# environment, which does not follow /clear. All the chats of VS Code share one process.
-_ONE_AT_A_TIME = ("claude", "copilot-cli")
 
 _MAX_SESSION_ID = 200
 _MAX_LISTED = 200
@@ -65,13 +48,9 @@ def default_agent_id(client_type: str = "agent") -> str:
 
 
 def session_agent_id(client_type: str, session_id: str) -> str:
-    """Build the automatic name of a session (e.g. claude@host:1a2b3c4d).
-
-    The identifiers of OpenCode and Codex start with their creation time: two conversations started within
-    a minute, or a conversation and its subagents, share their first characters. The last ones are random.
-    """
+    """Build the automatic name of a session (e.g. claude@host:1a2b3c4d)."""
     alnum = "".join(ch for ch in session_id if ch.isalnum())
-    short_sid = alnum[-8:] if client_type in ("opencode", "codex") else alnum[:8]
+    short_sid = alnum[-8:] if client_facts(client_type).starts_with_time else alnum[:8]
     if short_sid:
         return f"{client_type}@{short_hostname()}:{short_sid}"
     return default_agent_id(client_type)
@@ -167,17 +146,18 @@ def forget_name(client_type: str, cfg: dict[str, Any], session_id: str) -> None:
 
 
 def _caller_session(client_type: str, process: _Process, call_meta: object) -> tuple[str, bool]:
+    client = client_facts(client_type)
     if isinstance(call_meta, dict):
-        for key in _CALL_MARKERS.get(client_type, ()):
+        for key in client.call_markers:
             if session_id := _valid_session_id(call_meta.get(key)):
                 return session_id, True
     seen = process.sessions()
-    from_environment = _valid_session_id(os.environ.get(_ENVIRONMENT_MARKERS.get(client_type, "")))
+    from_environment = _valid_session_id(os.environ.get(client.session_variable))
     # A process that is not found is only known by its folder, which several windows can share
-    last_hook_is_certain = client_type in _ONE_AT_A_TIME and bool(seen) and process.is_known
+    last_hook_is_certain = client.one_at_a_time and bool(seen) and process.is_known
     if from_environment and not last_hook_is_certain:
         return from_environment, True
-    if client_type in _ENVIRONMENT_MARKERS:  # an older version, which does not set the variable
+    if client.session_variable:  # an older version, which does not set the variable
         return (seen[-1] if seen else ""), True
     if len(seen) > 1:
         return "", False
@@ -190,7 +170,7 @@ def _valid_session_id(value: object) -> str:
 
 
 def _is_automatic(client_type: str, name: str) -> bool:
-    letters = "0-9A-Za-z" if client_type == "opencode" else "0-9a-f"
+    letters = client_facts(client_type).id_letters
     prefix = re.escape(default_agent_id(client_type))
     return re.fullmatch(rf"{prefix}(:[{letters}]{{8}})?", name) is not None
 
@@ -233,7 +213,7 @@ class _Process:
             return
         if self.name() != name:
             self.rename(name)
-        last_one_matters = self.client_type in _ENVIRONMENT_MARKERS
+        last_one_matters = bool(client_facts(self.client_type).session_variable)
         if seen[-1:] == [session_id] or (session_id in seen and not last_one_matters):
             return
         if len(seen) >= _MAX_LISTED:

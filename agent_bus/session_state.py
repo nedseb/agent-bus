@@ -12,11 +12,11 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
+from .clients import client_facts
+
 ONLINE_SECONDS = 900.0  # past this delay, a session at work was probably interrupted
 REACHABLE_SECONDS = 86400.0  # sessions never sign off: past this delay, messages to groups no longer reach them
 WATCHING_SECONDS = 15.0  # a watcher polls every 2 seconds
-WAKEABLE_CLIENTS = ("claude", "codex", "copilot-cli")
-WAKEABLE_DIRECTLY = ("copilot-vscode",)  # by the VS Code extension, which leaves out messages to groups
 
 
 def load_metadata(raw: str | None) -> dict[str, Any]:
@@ -78,10 +78,12 @@ class SessionState:
         """Tell which messages can wake the session now: those to a 'group' and to it, only 'direct' ones, or none."""
         if not self.reachable or self.watching:
             return ""
-        if self.client in WAKEABLE_CLIENTS:
+        woken_by = client_facts(self.client).wake
+        if woken_by == "service":
             interrupted = self.status == "busy" and not self.online
             return "group" if self.status == "idle" or interrupted else ""
-        return "direct" if self.client in WAKEABLE_DIRECTLY and self.status == "idle" else ""
+        # The VS Code extension leaves out messages to groups
+        return "direct" if woken_by == "extension" and self.status == "idle" else ""
 
     def wake_due(self, grace_seconds: float, busy_ttl_seconds: float, max_idle_age_seconds: float) -> bool:
         """Tell whether a wake daemon may wake the session, whatever its client: each daemon asks for its own clients.
