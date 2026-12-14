@@ -102,12 +102,12 @@ export function listPeople(ids, names, agents, language) {
 
 // Conversations
 
-/** Say who takes part in a conversation, or which group its first message was sent to. */
+/** Say who takes part in a conversation, or who started it and for which topic. */
 export function who({ to, people, count }, names, agents, t, language) {
   let text = listPeople(people, names, agents, language);
   if (to) {
     const name = listPeople(people.slice(0, 1), names, agents, language);
-    text = to === "all" ? t("toEveryone", { name }) : t("toGroup", { name, topic: to.slice(1) });
+    text = to === "all" ? name : t("toGroup", { name, topic: to.slice(1) });
   }
   return count > 1 ? `${text}, ${t("messageCount", { n: count })}` : text;
 }
