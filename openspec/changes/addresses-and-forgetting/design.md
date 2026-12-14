@@ -50,6 +50,12 @@ Tried with Claude Code 2.1.337 and 2.1.346 in a terminal, with a test server. Th
 conversation after `/clear`. The written argument does not appear in the calls recorded in the conversation, and a tool
 that the user did not allow stays refused.
 
+The end of a conversation by `/clear` does not stop its background commands. Its watcher then went on, took a message for
+the old conversation and woke the new one with it: the old one could no longer receive it. The hook of the end of a session
+says `clear`, so it can stop the watcher.
+
+Tried with Copilot CLI 1.0.125: `/clear` starts a new tool server, whose variable gives the new conversation.
+
 Codex CLI 0.177.4 was also checked with a real session: each call carries its conversation.
 
 Without its source, a call is refused, with the reason. For Claude Code, the answer asks to run the installer again: the
@@ -71,9 +77,13 @@ not from an instruction of Friday.
 What waits for the user is the exception: an approval requested on Friday still matters on Monday. The cost is that a
 wait forgotten by its agent stays at the top of the page until the user hides it, or for 30 days.
 
-The state is computed from the dates, not stored. One date is stored: when a reply made the conversation active again.
-Messages older than this date are not delivered. Otherwise a reply to an old announcement would send it again to
-everyone who had not read it.
+Messages sent before a reply made the conversation active again are not delivered. Otherwise a reply to an old
+announcement would send it again to everyone who had not read it.
+
+Today a message only knows the one that it answers, and finding its conversation means following the chain. Each message
+therefore gets the number of its conversation, filled for the existing ones at the first start. A new table keeps, for each
+conversation, the date of its last message, the date when it became active again, and who was already told that a message
+was not read. The state is computed from these dates at each reading, without a task that changes it.
 
 ### 5. Absent is not forgotten
 
@@ -86,7 +96,8 @@ one. It is delivered if the session comes back within 24 hours. The wake service
 ### 6. Erasing whole conversations
 
 All the replies go with the conversation, so that no half of it remains. The server does it at start and once a day.
-`history_days` changes the duration, and `0` keeps everything. Backups made by the user are not touched: they keep the
+What the bus keeps of a forgotten session goes too: its title, topics,
+waits and notices. `history_days` changes the duration, and `0` keeps everything. Backups made by the user are not touched: they keep the
 erased messages until the user deletes them.
 
 A decision worth keeping belongs in an issue, a pull request or the instructions of the project.
@@ -104,7 +115,8 @@ what tells two sessions of one folder apart, so this choice is reversed. `share_
 
 ## Risks / Trade-offs
 
-- [The hook of Claude Code costs a short program at each call to the bus] → Only for the tools of agent-bus. To measure.
+- [The hook of Claude Code costs a short program at each call to the bus] → Only for the tools of agent-bus.
+  Measured on one machine: 35 ms for a small separate program, 122 ms if it loads the code of the current hook.
 - [A client stops giving its identifier] → Its calls are refused with a clear reason, instead of using a wrong address.
 - [The user expects an old message to be delivered] → The page says that it was not read, and offers to send it again.
 - [Archived conversations fill the list] → One control hides them. Whether they are hidden at first is to try with the user.
@@ -116,8 +128,8 @@ what tells two sessions of one folder apart, so this choice is reversed. `share_
 2. Tool servers of the previous version keep working: they send the identifier, and the server computes the address.
 3. Local name files are no longer read. They can be deleted one version later.
 
-Going back to the previous version is possible: it ignores the column that this version adds to the
-database, and delivers unread messages of archived conversations again. Erased conversations are only
+Going back to the previous version is possible: it ignores the column and the table that this version
+adds to the database, and delivers unread messages of archived conversations again. Erased conversations are only
 in the backups.
 
 ## Open Questions
@@ -126,5 +138,3 @@ in the backups.
   bus every 2 seconds, so an open session with a watcher is never absent, while an open Codex session is absent after a
   weekend. It loses nothing, but agents cannot start a conversation with it. A heartbeat would avoid it, and would show at
   once which sessions are open. To decide with the measurements of issue #36.
-- **Watcher after `/clear`.** The watcher of the old conversation may go on in the same window, and wake the new one with
-  messages that are not for it. To try before coding.

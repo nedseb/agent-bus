@@ -25,6 +25,10 @@ shown as archived.
 - **WHEN** an agent asks `bus_history` for an archived conversation in which it takes part
 - **THEN** it gets all its messages, and the answer says that the conversation is archived
 
+#### Scenario: Conversation of a topic
+- **WHEN** a new session asks `bus_history` for an archived conversation of a topic, without having received its messages
+- **THEN** it gets them, as for an active conversation
+
 ### Requirement: What waits for the user is not archived
 A conversation SHALL stay active while it waits for an approval of the user, or for their answer to a question. Messages for
 the sessions of this conversation stay deliverable too.
@@ -69,7 +73,7 @@ and offer to send it again.
 
 #### Scenario: Message of the user
 - **WHEN** a message that the user wrote in the page was not read when its conversation is archived
-- **THEN** the page says so in this conversation, with a button to send it again
+- **THEN** the page says so in this conversation, with a button to send it again as a reply in the same conversation
 
 ### Requirement: An absent session keeps its topics
 A session is absent 24 hours after its last contact. `bus_list_agents` SHALL leave it out, and messages to a group are not
@@ -79,6 +83,10 @@ contact.
 #### Scenario: Back after a weekend
 - **WHEN** a session that had joined `#review` is resumed after three days
 - **THEN** it still follows `#review`, and one line says how many messages of this topic it missed
+
+#### Scenario: Absent session that waits for the user
+- **WHEN** a session has waited for the user since Friday, without any contact
+- **THEN** on Monday, the page still shows its wait, and `bus_list_agents` leaves the session out
 
 #### Scenario: Back after two months
 - **WHEN** a session is resumed two months after its last contact

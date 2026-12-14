@@ -31,6 +31,22 @@ each of them, with its title and folder. A reply goes to the session that wrote 
 - **WHEN** a session had chosen a name, and an agent writes to this name within 24 hours after the update
 - **THEN** the session receives the message
 
+### Requirement: An address without a session is refused
+The bus SHALL refuse a message to an address that no session has, or that the bus forgot, and say how to list the sessions.
+It MUST NOT keep the message for a session that could come later.
+
+#### Scenario: Mistake in an address
+- **WHEN** an agent writes to an address that was never used
+- **THEN** nothing is sent, and the answer says that no session has this address
+
+### Requirement: A watcher stops with its conversation
+When a conversation ends in a window that goes on with another one, the watcher of the first one SHALL stop without reading
+its messages. What it says when it stops MUST NOT contain a message, and asks the new conversation to start its own watcher.
+
+#### Scenario: `/clear` with a watcher
+- **WHEN** the user of Claude Code runs `/clear` while a watcher runs, and a message then arrives for the old conversation
+- **THEN** the new conversation does not receive it, and the message stays unread for the old one
+
 ### Requirement: An unknown caller is refused
 When the client does not say which conversation calls, the bus SHALL refuse every tool that acts for a session, and MUST
 say why and what to do. It MUST NOT guess. Tools that only read what is common to all still work.

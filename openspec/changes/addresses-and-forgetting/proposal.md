@@ -59,5 +59,5 @@ from these two choices. It also never forgets: an agent can receive an instructi
 - **Database**: the old versions can still open it. Conversations older than 30 days are erased at the first start, unless
   the user sets another duration before. This departs from the rule that databases open without loss: the release notes
   must say so.
-- **`web-page-participation`**: this change must be corrected before it is applied. It keeps the questions of the user open
-  without limit, while their conversations are archived here.
+- **`web-page-participation`**: this change must be corrected before it is applied. A question that the user asks to
+  agents stays open without limit there, while its conversation is archived after 24 hours here.

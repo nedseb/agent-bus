@@ -5,15 +5,16 @@ Each behavior starts with a test that fails without it. Each group is one pull r
 ## 1. Before coding
 
 - [ ] 1.1 Try the hook of Claude Code in VS Code: new conversation, `/clear`, resumed conversation, subagent
-- [ ] 1.2 Try what becomes of the watcher after `/clear`, and correct the design if needed
-- [ ] 1.3 Try Copilot CLI after `/clear`: its environment variable may keep the old conversation, as with Claude Code
+- [x] 1.2 Try what becomes of the watcher after `/clear`, in a terminal: it goes on, so it must be stopped
+- [x] 1.3 Try Copilot CLI after `/clear`: its environment variable gives the new conversation
 - [ ] 1.4 Try Antigravity in its editor: a call from a subagent, and from a resumed conversation
-- [ ] 1.5 Measure the time that the hook adds to a call
+- [x] 1.5 Measure the time that the hook adds to a call: 35 ms
 
 ## 2. Addresses
 
 - [ ] 2.1 Automatic names become the only addresses; a chosen name still reaches its session for 24 hours
-- [ ] 2.2 The hook of Claude Code writes the conversation on each call; install it, and verify `/clear`
+- [ ] 2.2 The hook of Claude Code writes the conversation on each call, in a small separate program; install it, and verify
+  `/clear`. The end of a conversation stops its watcher
 - [ ] 2.3 Refuse a call without a conversation, and an address shared by two sessions
 - [ ] 2.4 Remove chosen names, the fixed name, the search by process and the local files; `agent-bus-watch` asks for `--agent-id`
 - [ ] 2.5 Titles in `bus_list_agents`; verify `share_titles`

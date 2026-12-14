@@ -67,7 +67,7 @@ that nothing waits.
 - **THEN** the top of the list reads "No approval reported"
 
 #### Scenario: Abandoned request
-- **WHEN** a request and its replies are all more than 24 hours old and it is still waiting
+- **WHEN** a request and its replies are all more than 24 hours old, and it still waits for an agent
 - **THEN** its conversation is archived, and the request is no longer counted
 
 ### Requirement: Questions to the user come first
