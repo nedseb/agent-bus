@@ -139,7 +139,8 @@ test("who takes part in a conversation, in words", () => {
   assert.equal(say({ people: ["claude@pc:a", "claude@pc:b", "codex@pc:c"] }), "2 Claude and Codex");
   assert.equal(say({ people: ["claude@pc:a", "claude@pc:a2"] }), "Claude");
   assert.equal(say({ to: "#wiki", people: ["claude@pc:a"] }), "Claude to the group wiki");
-  assert.equal(say({ to: "all", people: ["claude@pc:a"] }, "fr"), "Claude à tout le monde");
+  // The page adds a label to these conversations: see toAll
+  assert.equal(say({ to: "all", people: ["claude@pc:a", "codex@pc:c"], count: 2 }), "Claude, 2 messages");
   assert.equal(say({ to: "#wiki", count: 2 }), "Claude to the group wiki, 2 messages");
 });
 

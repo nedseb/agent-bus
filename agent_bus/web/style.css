@@ -158,8 +158,10 @@ h1 circle:first-of-type { fill: currentColor; }
 .row:first-child::after { top: 14px; }
 .row:last-child::after { bottom: calc(100% - 14px); }
 .row::before { content: ""; position: absolute; z-index: 1; left: 8px; top: 11px; width: 13px; height: 13px; border-radius: 50%; border: 3px solid var(--topic); background: var(--page); }
+.row.wide::before { left: 4px; width: 21px; border-radius: 7px; } /* a message to everyone is a stop across the lines */
 .row.new::before { background: var(--topic); }
 .row.new .title { color: var(--ink); font-weight: 600; }
+.all { padding: 1px 8px; border-radius: 9px; background: var(--ink); color: var(--panel); font: 600 12px/1.4 var(--title); white-space: nowrap; }
 .older { margin-top: 22px; }
 .older > div { padding-top: 8px; }
 #list .older .hero { background: var(--panel); color: var(--ink); }
@@ -168,6 +170,9 @@ h1 circle:first-of-type { fill: currentColor; }
 .back { display: none; }
 #pane > h2 { font-size: 34px; font-weight: 600; line-height: 1.12; overflow-wrap: anywhere; text-wrap: balance; }
 .state { display: flex; align-items: center; gap: 9px; margin: 8px 0 26px; color: var(--soft); }
+.state:has(.all)::before { display: none; }
+#pane > h2:not(:has(+ .state)) { margin-bottom: 26px; }
+.state .all { padding: 2px 11px; border-radius: 12px; font-size: 15px; }
 .state::before { content: ""; flex: none; width: 22px; height: 5px; border-radius: 3px; background: var(--topic); }
 .ask { margin: 18px 0 28px; padding: 14px 18px; border-left: 5px solid var(--you); border-radius: 6px; background: var(--pick); }
 .ask .asks { color: var(--you); font-weight: 600; }

@@ -248,19 +248,22 @@ function heroElement(entry, large) {
   );
 }
 
+/** Label a conversation that starts with a message to every session. */
+const allLabel = ({ to }) => to === "all" && [h("span", { class: "all" }, t("toAll")), " "];
+
 function rowElement(conversation) {
-  const { id, title, last_subject: subject, topic, group, unseen, at } = conversation;
+  const { id, to, title, last_subject: subject, topic, group, unseen, at } = conversation;
   const key = `message/${id}`;
   const running = group === "running";
   const text = (running && progress(conversation, names, data.agents, t, language)) || who(conversation, names, data.agents, t, language);
   const { answered, missing } = stops(conversation, names, data.agents, t);
-  const content = [title, subject, topic, group, unseen > 0, at, text, answered, missing.length, isOpen(key), keyOf(place.tab), when(at)];
+  const content = [title, subject, topic, to, group, unseen > 0, at, text, answered, missing.length, isOpen(key), keyOf(place.tab), when(at)];
   return keep(`row ${key}`, content, () => {
     const track = [...Array(Math.min(answered, 6)).fill(false), ...missing.map(() => true)];
     return h(
       "a",
       {
-        class: `${running ? "run" : "row"} ${lineColor(topic)}${unseen ? " new" : ""}`,
+        class: `${running ? "run" : "row"} ${lineColor(topic)}${unseen ? " new" : ""}${to === "all" ? " wide" : ""}`,
         href: address(place.tab, key),
         "data-key": key,
         "aria-current": isOpen(key),
@@ -271,7 +274,7 @@ function rowElement(conversation) {
       running &&
         missing.length > 0 &&
         h("span", { class: "track", "aria-hidden": "true" }, track.map((miss, i) => [i > 0 && h("b", { class: miss ? "gap" : "" }), h("i", { class: miss ? "miss" : "" })])),
-      h("span", { class: "who" }, text),
+      h("span", { class: "who" }, allLabel(conversation), text),
     );
   });
 }
@@ -431,10 +434,12 @@ const backLink = () =>
 const titleElement = (text) => keep("title", text, () => h("h2", { id: "subject", tabindex: "-1" }, elements(inline(text))));
 
 function conversationContent(conversation) {
-  const { title, topic, messages } = conversation;
+  const { to, title, topic, messages } = conversation;
   const state = [topic, progress(conversation, names, data.agents, t, language)].filter(Boolean).join(" · ");
   const content = [backLink(), titleElement(title)];
-  if (state) content.push(keep("state", [state, topic], () => h("p", { class: `state ${lineColor(topic)}` }, state)));
+  if (state || to === "all") {
+    content.push(keep("state", [state, topic, to], () => h("p", { class: `state ${lineColor(topic)}` }, allLabel(conversation), state)));
+  }
   if (!messages) return [...content, keep("loading", null, () => h("p", { class: "about" }, t("loading")))];
 
   content.push(...conversation.approvals.map((approval) => approvalBox(approval.agent, { reply: approval.reply })));
