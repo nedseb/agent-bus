@@ -60,6 +60,7 @@ class WaitTestCase(test_web.WebTestCase):
         self.execute("UPDATE user_waits SET created_at = created_at - ?", seconds)
         self.execute("UPDATE agents SET last_seen = last_seen - ?", seconds)
         self.execute("UPDATE messages SET created_at = created_at - ?", seconds)
+        self.execute("UPDATE conversations SET last_at = last_at - ?", seconds)
 
 
 class ReportTest(WaitTestCase):
@@ -67,7 +68,7 @@ class ReportTest(WaitTestCase):
         self.assertEqual(self.waiting(), {"approvals": [], "waits": [], "messages": []})
         self.report()
         wait = self.waiting()["waits"][0]
-        self.assertEqual((wait["agent"], wait["question"], wait["older"]), (self.agent, "May I merge?", False))
+        self.assertEqual((wait["agent"], wait["question"]), (self.agent, "May I merge?"))
         self.assertTrue(self.state(self.cookie)["waiting"])
         self.report("Which name?")
         self.assertEqual(self.questions(), ["Which name?"])
@@ -108,10 +109,9 @@ class ReportTest(WaitTestCase):
 
     def test_a_wait_outlives_the_activity_of_its_session(self) -> None:
         self.report()
-        self.age(3600)
-        self.assertEqual((self.state(self.cookie)["waiting"], self.waiting()["waits"][0]["older"]), (True, False))
-        self.age(86400)
-        self.assertEqual((self.state(self.cookie)["waiting"], self.waiting()["waits"][0]["older"]), (False, True))
+        for seconds in (3600, 3 * 86400):
+            self.age(seconds)
+            self.assertEqual((self.state(self.cookie)["waiting"], self.questions()), (True, ["May I merge?"]))
 
     def test_other_agents_see_the_block_and_not_the_question(self) -> None:
         self.report()
@@ -142,10 +142,12 @@ class ReportTest(WaitTestCase):
         ask = self.bus.send_message("claude@h:b", "#steamicc", "Ready?", expects_reply="everyone")["id"]
         self.bus.send_message(self.agent, "claude@h:b", "I ask", reply_to=ask, awaiting_user=True)
         self.age(90000)
-        for approvals in (0, 1):
-            blocked = [a["agent_id"] for a in self.bus.list_agents() if a["waits_for_user"]]
-            self.assertEqual((len(self.waiting()["approvals"]), len(blocked)), (approvals, approvals))
-            self.bus.send_message("antigravity@h:c", "claude@h:b", "Yes", reply_to=ask)
+        self.bus.send_message("antigravity@h:c", "claude@h:b", "Yes", reply_to=ask)
+        self.db.touch_agent(self.agent)
+        for blocked in ([self.agent], []):
+            self.assertEqual([a["agent"] for a in self.waiting()["approvals"]], blocked)
+            self.assertEqual([a["agent_id"] for a in self.bus.list_agents() if a["waits_for_user"]], blocked)
+            self.bus.send_message(self.agent, "claude@h:b", "Yes", reply_to=ask)
 
 
 class EndTest(WaitTestCase):

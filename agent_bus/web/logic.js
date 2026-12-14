@@ -186,7 +186,7 @@ export function firstLines(text) {
 // Decisions of the user
 
 /**
- * Return what waits for the user in a tab: { current, older }, oldest first. An entry is a conversation with a reply
+ * Return what waits for the user in a tab, oldest first. An entry is a conversation with a reply
  * that waits for them, or with a `question` to them, or the question that a session reported alone.
  */
 export function approvalEntries({ conversations, awaited }, tab) {
@@ -201,14 +201,10 @@ export function approvalEntries({ conversations, awaited }, tab) {
     });
   const belongs = (wait) =>
     tab.kind === "all" || (tab.kind === "topic" ? wait.topics.includes(tab.value) : wait.session === tab.value);
-  const waits = awaited.waits.filter(belongs).map(({ id, question, agent, gone, older, created_at: at }) => {
-    return { key: `wait/${id}`, title: question, topic: "", agents: [agent], gone, question: false, at, older };
+  const waits = awaited.waits.filter(belongs).map(({ id, question, agent, gone, created_at: at }) => {
+    return { key: `wait/${id}`, title: question, topic: "", agents: [agent], gone, question: false, at };
   });
-  const oldestFirst = (list) => list.sort((a, b) => a.at - b.at);
-  return {
-    current: oldestFirst([...entries, ...waits.filter((wait) => !wait.older)]),
-    older: oldestFirst(waits.filter((wait) => wait.older)),
-  };
+  return [...entries, ...waits].sort((a, b) => a.at - b.at);
 }
 
 /**
@@ -220,7 +216,7 @@ export function decisionsAwaited({ approvals, waits, messages }) {
     ...approvals.map(({ conversation, reply, agent }) => {
       return { key: `reply ${reply}`, agent, gone: false, session: undefined, target: `message/${conversation}` };
     }),
-    ...waits.filter((wait) => !wait.older).map(({ id, agent, gone, session }) => {
+    ...waits.map(({ id, agent, gone, session }) => {
       return { key: `wait ${id}`, agent, gone, session, target: `wait/${id}` };
     }),
     ...messagesToUser(messages.filter((message) => message.question)),

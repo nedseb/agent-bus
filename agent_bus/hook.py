@@ -17,7 +17,7 @@ from typing import Any
 from .client import AgentBusClient, AgentBusError
 from .clients import CLIENTS
 from .config import folder_name, load_config, resolve_copilot_client, short_hostname
-from .format import approval_hint, format_time, message_lines, missed_line
+from .format import approval_hint, archive_lines, format_time, message_lines
 from .identity import hook_session, record_conversation, session_address
 from .titles import read_title
 from .user_waits import seconds_since_user_wrote
@@ -46,19 +46,19 @@ def _fit_messages_for_budget(
     agent_id: str,
     messages: list[dict[str, Any]],
     wake_notes: list[dict[str, Any]] | None,
-    missed: dict[str, int] | None,
+    archived: str,
     max_bytes: int,
 ) -> tuple[list[dict[str, Any]], str]:
     """Select whole messages that fit within `max_bytes` UTF-8; truncate only if the first alone exceeds it."""
     if not messages:
-        notice = format_injected_notice(agent_id, [], wake_notes=wake_notes, missed=missed)
+        notice = format_injected_notice(agent_id, [], wake_notes=wake_notes, archived=archived)
         return [], _truncate_utf8(notice, max_bytes)
 
     selected: list[dict[str, Any]] = []
     last_notice = ""
     for msg in messages:
         candidate = [*selected, msg]
-        notice = format_injected_notice(agent_id, candidate, wake_notes=wake_notes, missed=missed)
+        notice = format_injected_notice(agent_id, candidate, wake_notes=wake_notes, archived=archived)
         if _utf8_len(notice) <= max_bytes:
             selected = candidate
             last_notice = notice
@@ -72,13 +72,13 @@ def _fit_messages_for_budget(
                 agent_id,
                 [{**msg, "body": TRUNCATED_HINT}],
                 wake_notes=wake_notes,
-                missed=missed,
+                archived=archived,
             )
         )
         body_budget = max(0, max_bytes - overhead)
         trimmed["body"] = _truncate_utf8(str(msg.get("body", "")), body_budget) + TRUNCATED_HINT
         selected = [trimmed]
-        last_notice = format_injected_notice(agent_id, selected, wake_notes=wake_notes, missed=missed)
+        last_notice = format_injected_notice(agent_id, selected, wake_notes=wake_notes, archived=archived)
         if _utf8_len(last_notice) > max_bytes:
             last_notice = _truncate_utf8(last_notice, max_bytes)
         break
@@ -89,11 +89,11 @@ def format_injected_notice(
     agent_id: str,
     messages: list[dict[str, Any]],
     wake_notes: list[dict[str, Any]] | None = None,
-    missed: dict[str, int] | None = None,
+    archived: str = "",
 ) -> str:
     lines: list[str] = []
-    if missed:
-        lines.append(missed_line(missed))
+    if archived:
+        lines.append(archived)
         if messages or wake_notes:
             lines.append("")
     if wake_notes:
@@ -233,9 +233,9 @@ def run_hook(
     except AgentBusError:
         return {}
 
-    messages, missed = inbox.get("messages", []), inbox.get("missed")
+    messages, archived = inbox.get("messages", []), archive_lines(inbox)
     wake_notes = inbox.get("wake_notes", [])
-    if not messages and not wake_notes and not missed:
+    if not messages and not wake_notes and not archived:
         return {}
 
     if is_copilot_budgeted:
@@ -243,7 +243,7 @@ def run_hook(
             agent_id,
             messages,
             wake_notes=wake_notes,
-            missed=missed,
+            archived=archived,
             max_bytes=COPILOT_MAX_CONTEXT_BYTES,
         )
         if delivered:
@@ -251,7 +251,7 @@ def run_hook(
                 bus.ack_messages(agent_id, [int(m["id"]) for m in delivered])
         return {"additionalContext": notice}
 
-    notice = format_injected_notice(agent_id, messages, wake_notes=wake_notes, missed=missed)
+    notice = format_injected_notice(agent_id, messages, wake_notes=wake_notes, archived=archived)
 
     if resolved_client == "antigravity":
         return {

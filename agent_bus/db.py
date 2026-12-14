@@ -6,13 +6,14 @@ import json
 import sqlite3
 import threading
 import time
+from collections import Counter
 from collections.abc import Iterator
 from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from typing import Any
 
-from . import address, topics, user_waits
-from .requests import EXPECTS, message_status, sessions_awaiting_user
+from . import address, lifetime, topics, user_waits
+from .requests import EXPECTS, is_waiting, message_status
 from .session_state import ONLINE_SECONDS, SessionState, load_metadata
 from .titles import clean_title
 from .user import USER, is_user
@@ -36,6 +37,11 @@ _TAKEN = """(EXISTS (
 # A direct message for the session `:key` using the name `:agent`. The name alone is enough only when nobody had it
 # when the message was sent: another session may have had it since.
 _FOR_SESSION = "(m.to_key = :key OR (m.to_agent = :agent AND m.to_key = :agent))"
+
+# The same, and the messages to groups. A session gets the messages to all sent since its first contact.
+_ADDRESSED = f"""({_FOR_SESSION}
+    OR (m.to_agent = 'all' AND m.from_agent != :agent AND m.from_key != :key AND m.created_at >= :registered_at)
+    OR m.id IN (SELECT message_id FROM message_recipients WHERE session_key = :key))"""
 
 
 def _normalize_target(to_agent: str) -> str:
@@ -115,7 +121,16 @@ class AgentBusDB:
                     awaiting_user INTEGER NOT NULL DEFAULT 0,
                     closed_at REAL,
                     from_key TEXT NOT NULL DEFAULT '',       -- session of the sender
-                    to_key TEXT NOT NULL DEFAULT ''          -- session of the recipient, for a direct message
+                    to_key TEXT NOT NULL DEFAULT '',         -- session of the recipient, for a direct message
+                    conversation INTEGER NOT NULL DEFAULT 0, -- its first message
+                    told INTEGER NOT NULL DEFAULT 0          -- its sender knows that it was archived
+                );
+
+                CREATE TABLE IF NOT EXISTS conversations (
+                    id INTEGER PRIMARY KEY,
+                    last_at REAL NOT NULL,                   -- last message
+                    answered_at REAL NOT NULL DEFAULT 0,     -- last time that the user answered a session that waited
+                    reopened_by INTEGER NOT NULL DEFAULT 0   -- the messages before this one are no longer delivered
                 );
 
                 CREATE INDEX IF NOT EXISTS idx_messages_to_created
@@ -220,6 +235,8 @@ class AgentBusDB:
                 ("closed_at", "REAL"),
                 ("from_key", "TEXT NOT NULL DEFAULT ''"),
                 ("to_key", "TEXT NOT NULL DEFAULT ''"),
+                ("conversation", "INTEGER NOT NULL DEFAULT 0"),
+                ("told", "INTEGER NOT NULL DEFAULT 0"),
             ):
                 if column not in msg_cols:
                     conn.execute(f"ALTER TABLE messages ADD COLUMN {column} {definition}")
@@ -247,7 +264,9 @@ class AgentBusDB:
             conn.execute("CREATE INDEX IF NOT EXISTS idx_agents_session_key ON agents(session_key)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_messages_reply_to ON messages(reply_to)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_messages_topic ON messages(topic, created_at)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(conversation)")
             address.give_addresses(conn)
+            lifetime.file_existing(conn, time.time())
 
     def register_agent(
         self,
@@ -292,7 +311,8 @@ class AgentBusDB:
             name = self._touch(conn, now, agent_id, client_type, hostname, repo, metadata_update, status)
             key = topics.agent_key(conn, name)
             if user_wrote is not None:
-                user_waits.user_wrote(conn, key, now - user_wrote)
+                with lifetime.answer_of_user(conn, key, now):
+                    user_waits.user_wrote(conn, key, now - user_wrote)
             if title is not None:
                 if title := clean_title(title):
                     conn.execute(
@@ -358,22 +378,23 @@ class AgentBusDB:
     def set_user_wait(self, agent_id: str, question: str) -> None:
         """Report the decision of its user that blocks a known session, or end the report with an empty question."""
         with self._lock, self._connect() as conn:
-            key = topics.agent_key(conn, agent_id)
-            if question:
-                user_waits.report(conn, key, agent_id, question, time.time())
-            else:
-                user_waits.end(conn, key)
+            key, now = topics.agent_key(conn, agent_id), time.time()
+            with lifetime.answer_of_user(conn, key, now):
+                if question:
+                    user_waits.report(conn, key, agent_id, question, now)
+                else:
+                    user_waits.end(conn, key)
 
     def list_agents(self, online_only: bool = False) -> list[dict[str, Any]]:
-        """List the sessions, each one under its address, with the title of its conversation."""
+        """List the sessions seen in the last day, each one under its address, with the title of its conversation."""
         now = time.time()
         with self._lock, self._connect() as conn:
             names: dict[str, sqlite3.Row] = {}
             for row in conn.execute("SELECT * FROM agents ORDER BY last_seen DESC, registered_at DESC").fetchall():
                 names.setdefault(row["session_key"], row)
-            rows = names.values()
+            rows = [row for row in names.values() if SessionState.of(row, now).reachable]
             titles = {r["session_key"]: r["title"] for r in conn.execute("SELECT * FROM session_titles")}
-            blocked = user_waits.reporting_sessions(conn, now) | sessions_awaiting_user(conn, now)
+            blocked = user_waits.reporting_sessions(conn) | {key for _, key in lifetime.approvals(conn)}
             agents = [
                 {
                     **self._row_to_agent(r, now),
@@ -443,7 +464,15 @@ class AgentBusDB:
             except ValueError:
                 return ""
             row = conn.execute("SELECT * FROM agents WHERE agent_id = ?", (name,)).fetchone()
-        if row is not None and not SessionState.of(row, now).online:
+        if row is None:
+            return ""
+        state = SessionState.of(row, now)
+        if not state.reachable:
+            return (
+                f"`{name}` has been absent since {lifetime.date(row['last_seen'])}: it receives this message only if its "
+                "conversation is opened again within 24 hours."
+            )
+        if not state.online:
             return f"Recipient `{name}` is currently offline (last seen > 15 min ago)."
         return ""
 
@@ -485,6 +514,9 @@ class AgentBusDB:
                 topics.require_topic(conn, target)
             elif not is_group and target != USER:
                 target = address.find_recipient(conn, target, now, reply_to)
+            conversation = lifetime.conversation_of(conn, reply_to)
+            if conversation is None and not is_group and USER not in (target, from_agent):
+                self._refuse_absent(conn, target, now)
             sender_key = topics.agent_key(conn, from_agent)
             filed_under = topics.message_topic(conn, topic, reply_to, sender_key, target)
             cur = conn.execute(
@@ -510,6 +542,7 @@ class AgentBusDB:
                 ),
             )
             msg_id = cur.lastrowid or 0
+            lifetime.add(conn, msg_id, conversation, now)
             if is_group:
                 topics.snapshot_recipients(conn, msg_id, target, sender_key, now)
             if from_agent == USER:
@@ -524,6 +557,16 @@ class AgentBusDB:
                 )
             row = conn.execute("SELECT * FROM messages WHERE id = ?", (msg_id,)).fetchone()
         return self._row_to_message(row)
+
+    @staticmethod
+    def _refuse_absent(conn: sqlite3.Connection, agent_id: str, now: float) -> None:
+        """Refuse to start a conversation that nobody would read."""
+        row = conn.execute("SELECT * FROM agents WHERE agent_id = ?", (agent_id,)).fetchone()
+        if row is not None and not SessionState.of(row, now).reachable:
+            raise ValueError(
+                f"Nothing was sent: `{agent_id}` is absent, last seen on {lifetime.date(row['last_seen'])}. Write to a "
+                "topic or to another session, or ask your user to open its conversation again."
+            )
 
     def close_request(self, message_id: int) -> bool:
         """Stop waiting for replies to a request. Return False if there is no such request."""
@@ -557,6 +600,7 @@ class AgentBusDB:
                 (hostname, client_type or "", client_type),
             ).fetchall()
             names = topics.current_names(conn, now)
+            active = lifetime.active_list(conn, now)
             results: list[dict[str, Any]] = []
             for arow in agent_rows:
                 if not SessionState.of(arow, now).wake_due(
@@ -571,6 +615,7 @@ class AgentBusDB:
                     f"""
                     SELECT m.* FROM messages m
                     WHERE NOT {_TAKEN}
+                      AND {lifetime.DELIVERED}
                       AND m.created_at <= :idle_cutoff
                       AND (
                           (m.wake = 1 AND {_FOR_SESSION})
@@ -579,13 +624,13 @@ class AgentBusDB:
                     ORDER BY m.id ASC
                     LIMIT 20
                     """,
-                    {"agent": aid, "key": key, "now": now, "idle_cutoff": idle_cutoff},
+                    {"agent": aid, "key": key, "now": now, "idle_cutoff": idle_cutoff, "active": active},
                 ).fetchall()
                 if msg_rows:
                     results.append(
                         {
                             "agent": self._row_to_agent(arow, now),
-                            "messages": [self._row_to_message(m) for m in msg_rows],
+                            "messages": [self._delivered(conn, m) for m in msg_rows],
                         }
                     )
         return results
@@ -762,37 +807,125 @@ class AgentBusDB:
     ) -> list[dict[str, Any]]:
         now = time.time()
         with self._lock, self._connect() as conn:
-            arow = conn.execute("SELECT registered_at FROM agents WHERE agent_id = ?", (agent_id,)).fetchone()
-            registered_at = float(arow["registered_at"]) if arow else 0.0
+            params = self._reader(conn, agent_id, now)
             rows = conn.execute(
                 f"""
                 SELECT m.* FROM messages m
-                WHERE NOT {_TAKEN}
-                  AND (
-                      {_FOR_SESSION}
-                      OR (m.to_agent = 'all' AND m.from_agent != :agent AND m.from_key != :key AND m.created_at >= :registered_at)
-                      OR m.id IN (SELECT message_id FROM message_recipients WHERE session_key = :key)
-                  )
+                WHERE NOT {_TAKEN} AND {_ADDRESSED} AND {lifetime.DELIVERED}
                 ORDER BY m.id ASC
                 LIMIT :limit
                 """,
-                {
-                    "agent": agent_id,
-                    "key": topics.agent_key(conn, agent_id),
-                    "now": now,
-                    "registered_at": registered_at,
-                    "limit": limit,
-                },
+                params | {"limit": limit},
             ).fetchall()
             if mark_read and rows:
                 self._write_reads(conn, agent_id, [r["id"] for r in rows], now)
+            return [self._delivered(conn, r) for r in rows]
 
-        return [self._row_to_message(r) for r in rows]
+    @staticmethod
+    def _reader(conn: sqlite3.Connection, agent_id: str, now: float) -> dict[str, Any]:
+        """Return the parameters of the conditions on the messages of a session."""
+        row = conn.execute("SELECT registered_at FROM agents WHERE agent_id = ?", (agent_id,)).fetchone()
+        return {
+            "agent": agent_id,
+            "key": topics.agent_key(conn, agent_id),
+            "now": now,
+            "registered_at": float(row["registered_at"]) if row else 0.0,
+            "active": lifetime.active_list(conn, now),
+        }
+
+    def _delivered(self, conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
+        """Return a message for its recipient, who may have to read the ones before."""
+        return {**self._row_to_message(row), "earlier": lifetime.earlier(conn, row)}
 
     def take_missed(self, agent_id: str, keep: bool = False) -> dict[str, int]:
-        """Return how many messages of each topic were sent while this session was away, only once."""
+        """Return how many messages this session will never receive, only once: by topic, or "" if sent to it or to all.
+
+        They were sent while it was away, or their conversation was archived before it read them.
+        """
+        now = time.time()
         with self._lock, self._connect() as conn:
-            return topics.take_missed(conn, topics.agent_key(conn, agent_id), keep)
+            params = self._reader(conn, agent_id, now)
+            rows = conn.execute(
+                f"""
+                SELECT m.id, m.to_agent FROM messages m
+                WHERE NOT {_TAKEN} AND {_ADDRESSED} AND NOT {lifetime.DELIVERED}
+                  AND NOT EXISTS (
+                      SELECT 1 FROM message_reads r
+                      WHERE r.message_id = m.id AND r.session_key = :key AND r.state = 'missed'
+                  )
+                """,
+                params,
+            ).fetchall()
+            if not keep:
+                conn.executemany(
+                    """
+                    INSERT INTO message_reads (message_id, agent_id, read_at, state, session_key)
+                    VALUES (?, ?, ?, 'missed', ?)
+                    ON CONFLICT(message_id, agent_id) DO UPDATE SET state = 'missed', session_key = excluded.session_key
+                    """,
+                    [(row["id"], agent_id, now, params["key"]) for row in rows],
+                )
+            missed = Counter(topics.take_missed(conn, params["key"], keep))
+            missed.update(row["to_agent"][1:] if row["to_agent"].startswith("#") else "" for row in rows)
+            return dict(sorted(missed.items()))
+
+    def take_unread(self, agent_id: str, keep: bool = False) -> list[dict[str, Any]]:
+        """Return the messages of this session that were archived without a reader or the expected replies, only once."""
+        now = time.time()
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT * FROM messages m
+                WHERE m.from_key = :key AND m.told = 0 AND m.to_agent != '{USER}'
+                  AND (m.to_key != '' OR m.expects_reply != '') AND NOT {lifetime.DELIVERED}
+                ORDER BY m.id
+                """,
+                self._reader(conn, agent_id, now),
+            ).fetchall()
+            if not keep:
+                conn.executemany("UPDATE messages SET told = 1 WHERE id = ?", [(row["id"],) for row in rows])
+            found = [(row, message_status(conn, row)) for row in rows]
+        return [
+            self._row_to_message(row) | {"status": status}
+            for row, status in found
+            if (is_waiting(status) if row["expects_reply"] else not status["read"])
+        ]
+
+    def erase(self, days: float) -> None:
+        """Erase the conversations and the sessions without any activity for `days`; 0 keeps everything."""
+        with self._lock, self._connect() as conn:
+            lifetime.erase(conn, days, time.time())
+
+    def conversation(self, agent_id: str, message_id: int) -> dict[str, Any]:
+        """Return the messages of the conversation of a message, archived or not."""
+        with self.reading() as conn:
+            number = lifetime.conversation_of(conn, message_id)
+            if number is None:
+                raise ValueError(f"There is no message #{message_id}.")
+            key = topics.agent_key(conn, agent_id)
+            rows = conn.execute("SELECT * FROM messages WHERE conversation = ? ORDER BY id", (number,)).fetchall()
+            if not any(not row["to_key"] or key in (row["from_key"], row["to_key"]) for row in rows):
+                raise ValueError(f"You are not part of the conversation of message #{message_id}.")
+            active = lifetime.active(conn, time.time())
+            return {
+                "conversation": number,
+                "archived": number not in active,
+                "messages": [self._in_history(conn, row, agent_id, key, active) for row in rows],
+            }
+
+    def _in_history(
+        self, conn: sqlite3.Connection, row: sqlite3.Row, agent_id: str, key: str, active: set[int]
+    ) -> dict[str, Any]:
+        read = conn.execute(
+            "SELECT 1 FROM message_reads WHERE message_id = ? AND state != 'missed' AND (agent_id = ? OR session_key = ?)",
+            (row["id"], agent_id, key),
+        ).fetchone()
+        return {
+            **self._row_to_message(row),
+            "read": read is not None,
+            "status": message_status(conn, row),
+            "archived": row["conversation"] not in active,
+        }
 
     def list_messages(
         self,
@@ -825,21 +958,15 @@ class AgentBusDB:
                 params["registered_at"] = row["registered_at"] if row else 0.0
             rows = conn.execute(
                 f"""
-                SELECT m.*, EXISTS (
-                    SELECT 1 FROM message_reads r
-                    WHERE r.message_id = m.id AND (r.agent_id = :agent OR r.session_key = :key)
-                ) AS is_read
-                FROM messages m
+                SELECT m.* FROM messages m
                 {"WHERE " + " AND ".join(where) if where else ""}
                 ORDER BY m.id DESC
                 LIMIT :limit
                 """,
                 params,
             ).fetchall()
-            return [
-                {**self._row_to_message(r), "read": bool(r["is_read"]), "status": message_status(conn, r)}
-                for r in reversed(rows)
-            ]
+            active = lifetime.active(conn, time.time())
+            return [self._in_history(conn, r, params["agent"], params["key"], active) for r in reversed(rows)]
 
     @staticmethod
     def _row_to_agent(row: sqlite3.Row, now: float) -> dict[str, Any]:
@@ -863,6 +990,7 @@ class AgentBusDB:
     def _row_to_message(row: sqlite3.Row) -> dict[str, Any]:
         return {
             "id": row["id"],
+            "conversation": row["conversation"],
             "from_agent": row["from_agent"],
             "to_agent": row["to_agent"],
             "subject": row["subject"],

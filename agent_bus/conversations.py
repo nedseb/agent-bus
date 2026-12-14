@@ -10,7 +10,8 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from .requests import RECENT_SECONDS, Request, is_waiting, message_status, recent_requests
+from . import lifetime
+from .requests import Request, is_waiting, message_status
 from .titles import one_line
 from .user import USER
 
@@ -26,8 +27,8 @@ class Conversation:
 
     messages: list[Row]
     topic: str = ""  # where the page files it: recipients do not depend on it
-    waiting: list[Request] = field(default_factory=list)  # with some activity in the last day
-    abandoned: bool = False
+    waiting: list[Request] = field(default_factory=list)  # its requests, while it is active
+    abandoned: bool = False  # archived with a request that still waited
 
     @property
     def id(self) -> int:
@@ -64,55 +65,52 @@ class Conversation:
         """Return since when something waits for the user here, if anything does."""
         return min((found["at"] for found in self.approvals() + self.questions()), default=None)
 
-    def group(self, now: float) -> str:
+    def group(self) -> str:
         if self.awaited_since() is not None:
             return "approval"
         if self.waiting:
             return "running"
-        # Something new must not arrive in a group that is folded
-        return "older" if self.abandoned and self.at < now - RECENT_SECONDS else "recent"
+        return "older" if self.abandoned else "recent"
 
     def involves(self, keys: set[str], asked: set[int]) -> bool:
         """Tell whether a session wrote here, was written to, or was `asked` something with its group."""
         return any(m["from_key"] in keys or m["to_key"] in keys or m["id"] in asked for m in self.messages)
 
 
-def _abandoned_requests(conn: sqlite3.Connection, now: float) -> list[int]:
-    """Return the last waiting requests without activity for a day."""
-    rows = conn.execute(
-        """
-        SELECT * FROM messages m WHERE expects_reply != '' AND closed_at IS NULL AND created_at < :since
-          AND NOT EXISTS (SELECT 1 FROM messages r WHERE r.reply_to = m.id AND r.created_at >= :since)
-        ORDER BY id DESC
-        """,
-        {"since": now - RECENT_SECONDS},
-    )
-    found: list[int] = []
-    for row in rows:
-        if is_waiting(message_status(conn, row)):
-            found.append(row["id"])
-            if len(found) == MAX_ABANDONED:
-                break
-    return found
+def _add_requests(conn: sqlite3.Connection, of_number: Mapping[int, Conversation], active: set[int]) -> None:
+    """Add to their conversations the requests that still wait, and mark those that were archived so."""
+    rows = conn.execute("SELECT * FROM messages WHERE expects_reply != '' AND closed_at IS NULL ORDER BY id DESC")
+    abandoned = 0
+    for row in rows.fetchall():
+        conversation, archived = of_number[row["conversation"]], row["conversation"] not in active
+        if archived and abandoned == MAX_ABANDONED:
+            continue
+        status = message_status(conn, row)
+        if not is_waiting(status):
+            continue
+        if archived:
+            conversation.abandoned = True
+            abandoned += 1
+        else:
+            conversation.waiting.insert(0, (row, status))
 
 
 def every(conn: sqlite3.Connection, now: float) -> list[Conversation]:
     """Return all the conversations, in the order of their first message."""
-    of_message: dict[int, Conversation] = {}
+    of_number: dict[int, Conversation] = {}
     found = []
     for row in conn.execute(
         """
-        SELECT id, from_agent, to_agent, from_key, to_key, topic, subject, reply_to, expects_reply, created_at,
+        SELECT id, conversation, from_agent, to_agent, from_key, to_key, topic, subject, expects_reply, created_at,
           EXISTS (SELECT 1 FROM user_seen s WHERE s.message_id = m.id) AS seen
         FROM messages m ORDER BY id
         """
     ):
-        conversation = of_message.get(row["reply_to"])
+        conversation = of_number.get(row["conversation"])
         if conversation is None:
-            conversation = Conversation([])
+            conversation = of_number[row["conversation"]] = Conversation([])
             found.append(conversation)
         conversation.messages.append(row)
-        of_message[row["id"]] = conversation
 
     followed: dict[str, list[str]] = {}
     for row in conn.execute("SELECT session_key, topic FROM topic_members WHERE state = 'member'"):
@@ -124,10 +122,7 @@ def every(conn: sqlite3.Connection, now: float) -> list[Conversation]:
         conversation.topic = first["topic"]
         if not first["topic"] and first["to_agent"] != "all" and len(of_session) == 1:
             conversation.topic = of_session[0]
-    for request in recent_requests(conn, now):
-        of_message[request[0]["id"]].waiting.append(request)
-    for message_id in _abandoned_requests(conn, now):
-        of_message[message_id].abandoned = True
+    _add_requests(conn, of_number, lifetime.active(conn, now))
     return found
 
 
@@ -175,7 +170,7 @@ def _pending(request: Request) -> dict[str, Any]:
     }
 
 
-def summary(conn: sqlite3.Connection, conversation: Conversation, now: float) -> dict[str, Any]:
+def summary(conn: sqlite3.Connection, conversation: Conversation) -> dict[str, Any]:
     """Return what the list shows of a conversation."""
     first = conversation.messages[0]
     title = message_title(conn, first)
@@ -197,7 +192,7 @@ def summary(conn: sqlite3.Connection, conversation: Conversation, now: float) ->
         "count": len(conversation.messages),
         "at": conversation.at,
         "unseen": conversation.unseen,
-        "group": conversation.group(now),
+        "group": conversation.group(),
         "approvals": conversation.approvals(),
         "questions": conversation.questions(),
         "pending": [_pending(request) for request in conversation.waiting],

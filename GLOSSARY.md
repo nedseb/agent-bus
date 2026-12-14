@@ -30,6 +30,28 @@ _Avoid_: Active, open, connected
 Said of a session whose last contact is less than 24 hours old: messages to a topic or to everyone are for it too.
 _Avoid_: Active
 
+**Absent**:
+Said of a session whose last contact is more than 24 hours old. It keeps its address and its topics, but agents cannot start a conversation with it.
+_Avoid_: Gone, closed, offline
+
+### Conversations
+
+**Conversation**:
+A message that replies to nothing, and all the replies to it, directly or not. Its age counts from its last message.
+_Avoid_: Thread, discussion
+
+**Active**:
+Said of a conversation whose messages are delivered: less than 24 hours old, or waiting for the user.
+_Avoid_: Open, running
+
+**Archived**:
+Said of a conversation whose messages are no longer delivered, but can still be read. A reply makes it active again.
+_Avoid_: Closed, expired
+
+**Erased**:
+Said of a conversation that the bus no longer has, 30 days after its last message.
+_Avoid_: Archived, deleted
+
 ### What a session does
 
 **At work**:

@@ -528,15 +528,15 @@ class TestAgentBus(unittest.TestCase):
             {"session_id": sid, "hook_event_name": "Stop", "cwd": str(self.base)},
             config_path=str(self.cfg_path),
         )
-        thirty_days_ago = time.time() - (30 * 86400)
-        with sqlite3.connect(str(self.db_path)) as conn:
-            conn.execute("UPDATE agents SET last_seen = ? WHERE agent_id = ?", (thirty_days_ago, old_id))
         client.send_message(
             from_agent=f"antigravity@{host}",
             to_agent=old_id,
             body="Hello old session",
             wake=True,
         )
+        thirty_days_ago = time.time() - (30 * 86400)
+        with sqlite3.connect(str(self.db_path)) as conn:
+            conn.execute("UPDATE agents SET last_seen = ? WHERE agent_id = ?", (thirty_days_ago, old_id))
         pending = client.fetch_wake_pending(hostname=host, grace_seconds=0.0, max_idle_age_seconds=86400.0)
         self.assertEqual(pending, [])
 

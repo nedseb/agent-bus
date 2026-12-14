@@ -31,6 +31,9 @@ class ConversationTestCase(test_web.WebTestCase):
     def age(self, seconds: float, *message_ids: int) -> None:
         for message_id in message_ids:
             self.execute("UPDATE messages SET created_at = created_at - ? WHERE id = ?", seconds, message_id)
+        self.execute(
+            "UPDATE conversations SET last_at = (SELECT MAX(created_at) FROM messages m WHERE conversation = conversations.id)"
+        )
 
     def show(self, view: str = "all", **fields: Any) -> dict[str, Any]:
         query = "".join(f"&{name}={value}" for name, value in fields.items())
@@ -168,25 +171,18 @@ class GroupsTest(ConversationTestCase):
 
     def test_abandoned_requests_are_apart_and_stay_open(self) -> None:
         old = self.ask()
-        hold = self.send("codex@h:b", "claude@h:a", reply_to=old, awaiting_user=True)
-        self.age(25 * HOUR, old, hold)
+        self.age(25 * HOUR, old)
         state = self.show()
         self.assertEqual([c["group"] for c in state["conversations"]], ["older"])
-        self.assertEqual(state["awaited"]["approvals"], [])
-        self.assertFalse(state["waiting"])
+        self.assertEqual(state["conversations"][0]["pending"], [])
         self.assertEqual(self.execute("SELECT closed_at FROM messages WHERE id = ?", old), [(None,)])
 
-    def test_a_conversation_still_active_is_not_hidden_with_the_old_ones(self) -> None:
+    def test_an_old_request_of_an_active_conversation_still_waits(self) -> None:
         old = self.ask()
         reply = self.send("claude@h:a", "codex@h:b", reply_to=old)
         self.age(25 * HOUR, old, reply)
         self.send("claude@h:a", "codex@h:b", reply_to=reply)
-        self.assertEqual(self.one()["group"], "recent")
-        for _ in range(3):
-            self.send("claude@h:a", "codex@h:b")
-        state = self.show(limit=2)  # nobody answered it: it is sent whatever its place
-        self.assertEqual(([c["id"] for c in state["conversations"]][-1], state["more"]), (old, True))
-        self.assertEqual(len(state["conversations"]), 3)
+        self.assertEqual((self.one()["group"], [p["request"] for p in self.one()["pending"]]), ("running", [old]))
 
     def test_only_the_last_finished_conversations_are_sent(self) -> None:
         request = self.ask()
@@ -243,7 +239,7 @@ class TabsTest(ConversationTestCase):
         self.assertEqual(self.show()["awaited"]["waits"][0]["topics"], ["wiki"])
         self.assertEqual({k: v[1] for k, v in self.tabs().items()}, {"steamicc": False, "wiki": True, "": True})
         self.execute("UPDATE user_waits SET created_at = created_at - ?", 25 * HOUR)
-        self.assertFalse(any(waiting for _, waiting in self.tabs().values()))
+        self.assertEqual({k: v[1] for k, v in self.tabs().items()}, {"steamicc": False, "wiki": True, "": True})
 
     def test_a_reported_wait_gives_the_last_conversations_of_its_session(self) -> None:
         self.send("claude@h:a", "antigravity@h:c")

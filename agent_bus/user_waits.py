@@ -17,7 +17,6 @@ from .wake_text import is_wake_text
 
 MAX_QUESTION = 200
 USER_WROTE_HEADER = "X-Agent-Bus-User-Wrote"
-RECENT_SECONDS = 86400.0
 
 # `messages.awaiting_user`: the reply waits for the user, or did
 WAITS = 1
@@ -105,13 +104,12 @@ def hide(conn: sqlite3.Connection, wait: int | None, reply: int | None) -> None:
         conn.execute("UPDATE messages SET awaiting_user = ? WHERE id = ? AND awaiting_user = ?", (WAITED, reply, WAITS))
 
 
-def reporting_sessions(conn: sqlite3.Connection, now: float) -> set[str]:
-    """Return the keys of the sessions that reported a question in the last day."""
-    rows = conn.execute("SELECT session_key FROM user_waits WHERE created_at >= ?", (now - RECENT_SECONDS,))
-    return {str(row["session_key"]) for row in rows}
+def reporting_sessions(conn: sqlite3.Connection) -> set[str]:
+    """Return the keys of the sessions that reported a question."""
+    return {str(row["session_key"]) for row in conn.execute("SELECT session_key FROM user_waits")}
 
 
-def shown(conn: sqlite3.Connection, now: float) -> list[dict[str, Any]]:
+def shown(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     """Return the waits for the page, oldest first, under the last name that each session used."""
     rows = conn.execute(
         """
@@ -128,7 +126,6 @@ def shown(conn: sqlite3.Connection, now: float) -> list[dict[str, Any]]:
             "session": row["session_key"],
             "question": row["question"],
             "created_at": row["created_at"],
-            "older": row["created_at"] < now - RECENT_SECONDS,
         }
         for row in rows
     ]

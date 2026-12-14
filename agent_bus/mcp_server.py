@@ -20,7 +20,7 @@ from .config import (
     resolve_copilot_client,
     short_hostname,
 )
-from .format import approval_hint, hints, missed_line, state_text, title_text
+from .format import approval_hint, archive_lines, hints, state_text, title_text
 from .identity import call_session, session_address
 from .version import get_version
 
@@ -59,8 +59,8 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "bus_list_agents",
         "description": (
-            "List all agents (Antigravity, Claude Code and Codex across all machines) "
-            "registered on the shared agent-bus, with their online status, host, repo, and task."
+            "List the agents (Antigravity, Claude Code and Codex across all machines) seen by the shared agent-bus "
+            "in the last 24 hours, with their online status, host, repo, and task."
         ),
         "inputSchema": {
             "type": "object",
@@ -226,11 +226,16 @@ TOOLS: list[dict[str, Any]] = [
         "name": "bus_history",
         "description": (
             "View recent message history involving this agent (sent, received, and broadcasts), "
-            "with the state of each request."
+            "with the state of each request, or one whole conversation. A conversation is archived 24 hours after its "
+            "last message: it can still be read here, and a reply makes it active again."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
+                "conversation_of": {
+                    "type": "integer",
+                    "description": "Message ID: return all the messages of its conversation, archived or not.",
+                },
                 "topic": {
                     "type": "string",
                     "description": "Only this topic, including its announcements you did not receive.",
@@ -408,7 +413,7 @@ class MCPBusServer:
                 own = next((a["agent_id"] for a in agents if self._is_caller(a)), self.agent_id)
                 lines = [f"Your ID: `{own}`" if own else self._not_identified(), ""]
                 if not agents:
-                    lines.append("No session contacted the bus yet.")
+                    lines.append("No session contacted the bus in the last 24 hours.")
                 for a in agents:
                     state = state_text(a) + (", waits for its user" if a.get("waits_for_user") else "")
                     task_part = f" — {a['task']}" if a.get("task") else ""
@@ -474,35 +479,41 @@ class MCPBusServer:
                 inbox = self._read_messages(mark_read, limit)
                 msgs = inbox.get("messages", [])
                 text = self._format_messages(msgs) if msgs else f"No unread messages for `{self.agent_id}`."
-                return self._text(self._with_missed(text, inbox.get("missed", {})))
+                return self._text(self._with_archive(text, archive_lines(inbox)))
 
             if name == "bus_wait_for_message":
                 timeout_s = max(1, min(120, _integer(args, "timeout_seconds", 30)))
                 expected_from = str(args.get("from_agent") or "").strip()
                 deadline = time.monotonic() + timeout_s
-                missed: dict[str, int] = {}
+                archive = ""  # told once, by any of the readings
                 while True:
                     # When waiting for one agent, only look: what is marked as read must have been shown
                     inbox = self._read_messages(not expected_from, 200 if expected_from else 50)
                     msgs = inbox.get("messages", [])
                     if not expected_from:
-                        missed.update(inbox.get("missed", {}))
+                        archive = "\n".join(filter(None, [archive, archive_lines(inbox)]))
                     if any(not expected_from or m["from_agent"] == expected_from for m in msgs):
                         if expected_from:
                             self.client.ack_messages(self.agent_id, [m["id"] for m in msgs])
-                        return self._text(self._with_missed(self._format_messages(msgs), missed))
+                        return self._text(self._with_archive(self._format_messages(msgs), archive))
                     if time.monotonic() >= deadline:
                         text = f"No new messages for `{self.agent_id}` after waiting {timeout_s}s."
                         if expected_from:
                             text = f"No message from `{expected_from}` after waiting {timeout_s}s."
                         if msgs:
                             text += f" {len(msgs)} unread message(s) from other agents: use bus_check_inbox."
-                        return self._text(self._with_missed(text, missed))
+                        return self._text(self._with_archive(text, archive))
                     time.sleep(1.5)
 
             if name == "bus_history":
                 limit = max(1, min(100, _integer(args, "limit", 20)))
                 topic = str(args.get("topic") or "").strip()
+                number = _integer(args, "conversation_of", None)
+                if number is not None:
+                    found = self.client.conversation(self.agent_id, number)
+                    title = f"Conversation #{found['conversation']}, {len(found['messages'])} message(s)"
+                    title += ", archived: a reply makes it active again." if found["archived"] else "."
+                    return self._text(f"{title}\n\n{self._format_messages(found['messages'], show_read=True)}")
                 msgs = self.client.list_messages(agent_id=self.agent_id, limit=limit, topic=topic)
                 if not msgs:
                     return self._text(f"No message history for `{self.agent_id}`.")
@@ -566,8 +577,8 @@ class MCPBusServer:
         )
 
     @staticmethod
-    def _with_missed(text: str, missed: dict[str, int]) -> str:
-        return f"{missed_line(missed)}\n\n{text}" if missed else text
+    def _with_archive(text: str, archive: str) -> str:
+        return f"{archive}\n\n{text}" if archive else text
 
     @staticmethod
     def _format_messages(msgs: list[dict[str, Any]], show_read: bool = False) -> str:
@@ -581,6 +592,7 @@ class MCPBusServer:
                     read_tag = _request_tag(m)
                 else:
                     read_tag = " [read]" if m.get("read") else " [unread]"
+                read_tag += " [archived]" if m.get("archived") else ""
             header = (
                 f"### #{m['id']} from `{m['from_agent']}` -> `{m['to_agent']}`"
                 f"{subj}{reply}{read_tag} ({_fmt_ts(m['created_at'])})"
