@@ -31,7 +31,7 @@ better served by a topic: `#review` reaches whoever follows it.
 
 They give 4.3 billion values. Among 1,000 sessions of one client on one machine, the risk that two share an address is
 1 in 8,600. As Git does with short commit numbers, the bus refuses an address that matches two sessions, and gives a
-longer form of each. The rare case costs one more call, never a message to the wrong session.
+longer form of each. Only the sessions that agents can still write to count, not those that the bus forgot. The rare case costs one more call, never a message to the wrong session.
 
 ### 3. The client says who calls
 
@@ -46,8 +46,11 @@ Tried with Claude Code 2.1.337 and 2.1.346 in a terminal, with a test server. Th
 conversation after `/clear`. The written argument does not appear in the calls recorded in the conversation, and a tool
 that the user did not allow stays refused.
 
-When the hook is missing, the variable is used: it is right until the first `/clear`. Without any source, the bus refuses
-the call. The process of the client, the last hook and the local files are no longer used for identity.
+Codex CLI 0.177.4 was also checked with a real session: each call carries its conversation.
+
+Without its source, a call is refused, with the reason. For Claude Code, the answer asks to run the installer again: the
+variable is not used instead of the hook, since it would be wrong after `/clear`. `agent-bus-watch` needs `--agent-id`,
+which agents already give. The process of the client, the last hook and the local files are no longer used for identity.
 
 ### 4. One duration for agents
 
@@ -91,7 +94,7 @@ what tells two sessions of one folder apart, so this choice is reversed. `share_
 - [The hook of Claude Code costs a short program at each call to the bus] → Only for the tools of agent-bus. To measure.
 - [A client stops giving its identifier] → Its calls are refused with a clear reason, instead of using a wrong address.
 - [The user expects an old message to be delivered] → The page says that it expired unread, and offers to send it again.
-- [Claude Code in VS Code behaves differently] → Not tried yet: first task.
+- [A client behaves differently from what was tried] → The first tasks try each one, before the old way is removed.
 
 ## Migration Plan
 
@@ -106,7 +109,9 @@ in the backups.
 ## Open Questions
 
 - **Presence.** Here a session is forgotten 24 hours after its last contact. A session left open without activity is
-  forgotten too, which costs it only the topics that it joined. A heartbeat would avoid it, and would show at once which
+  forgotten too, which costs it only the topics that it joined. Sessions are not equal here: the watcher of Claude Code
+  and Antigravity contacts the bus every 2 seconds, so an open session with a watcher is never forgotten, while an open
+  Codex session is forgotten after a weekend. A heartbeat would avoid it, and would show at once which
   sessions are open. To decide with the measurements of issue #36.
 - **Watcher after `/clear`.** The watcher of the old conversation may go on in the same window, and wake the new one with
   messages that are not for it. To try before coding.

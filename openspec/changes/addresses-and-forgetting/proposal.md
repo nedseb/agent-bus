@@ -49,6 +49,7 @@ from these two choices. It also never forgets: an agent can receive an instructi
 
 ## Impact
 
+- **Version**: the two breaking changes make the next release 2.0.0.
 - **Agents**: one that wrote to a chosen name must use the address from `bus_list_agents`, or a topic for a role.
 - **Configuration**: Claude Code needs one more hook. The installer must run again; `git pull` is not enough.
 - **Database**: no change of format. Conversations older than 30 days are erased at the first start, unless the user

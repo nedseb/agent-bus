@@ -16,7 +16,7 @@ Neither an agent nor the configuration can choose it.
 - **THEN** its folder and task are saved, its address does not change, and the answer says so
 
 ### Requirement: A message never goes to the wrong session
-When an address matches two sessions that the bus knows, the bus SHALL refuse the message and give a longer address for
+When an address matches two sessions seen in the last 24 hours, the bus SHALL refuse the message and give a longer address for
 each of them, with its title and folder.
 
 #### Scenario: Two sessions with the same last characters
@@ -34,6 +34,10 @@ say why and what to do. It MUST NOT guess. Tools that only read what is common t
 #### Scenario: No conversation in the call
 - **WHEN** a client sends a message without saying which conversation calls
 - **THEN** nothing is sent, and the answer says that the client did not identify the conversation
+
+#### Scenario: Claude Code without its hook
+- **WHEN** Claude Code calls a tool and the hook of agent-bus is not installed
+- **THEN** the call is refused, and the answer asks to run the installer again
 
 #### Scenario: List of sessions
 - **WHEN** the same client lists the sessions

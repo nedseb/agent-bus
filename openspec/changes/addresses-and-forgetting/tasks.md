@@ -6,14 +6,16 @@ Each behavior starts with a test that fails without it. Each group is one pull r
 
 - [ ] 1.1 Try the hook of Claude Code in VS Code: new conversation, `/clear`, resumed conversation, subagent
 - [ ] 1.2 Try what becomes of the watcher after `/clear`, and correct the design if needed
-- [ ] 1.3 Measure the time that the hook adds to a call
+- [ ] 1.3 Try Copilot CLI after `/clear`: its environment variable may keep the old conversation, as with Claude Code
+- [ ] 1.4 Try Antigravity in its editor: a call from a subagent, and from a resumed conversation
+- [ ] 1.5 Measure the time that the hook adds to a call
 
 ## 2. Addresses
 
 - [ ] 2.1 One rule for the six clients; verify that old addresses still reach their session
 - [ ] 2.2 The hook of Claude Code writes the conversation on each call; install it, and verify `/clear`
 - [ ] 2.3 Refuse a call without a conversation, and an address shared by two sessions
-- [ ] 2.4 Remove chosen names, the fixed name, the search by process and the local files
+- [ ] 2.4 Remove chosen names, the fixed name, the search by process and the local files; `agent-bus-watch` asks for `--agent-id`
 - [ ] 2.5 Titles in `bus_list_agents`; verify `share_titles`
 
 ## 3. Forgetting
@@ -32,5 +34,5 @@ Each behavior starts with a test that fails without it. Each group is one pull r
 ## 5. End
 
 - [ ] 5.1 Correct `web-page-participation` and `GLOSSARY.md`
-- [ ] 5.2 README, release notes that announce the erasing and the end of chosen names, `make ci`
+- [ ] 5.2 README, release notes that announce version 2.0.0, the erasing and the end of chosen names, `make ci`
 - [ ] 5.3 Review by two other agents, then archive

@@ -6,7 +6,7 @@ How long agents can receive a message and the user can read it, and when the bus
 
 ## ADDED Requirements
 
-### Requirement: An unread message expires after 24 hours
+### Requirement: A message unread by a session expires after 24 hours
 The bus SHALL NOT deliver a message to a session, nor wake it, more than 24 hours after the message was sent. The message
 MUST stay readable in the page and in `bus_history`, where it is shown as expired.
 
