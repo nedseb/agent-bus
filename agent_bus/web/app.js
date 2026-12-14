@@ -823,10 +823,10 @@ function receive(next, asked) {
   $("app").hidden = false;
   $("sign-in").hidden = true;
   if (!before && wide.matches && !place.open) {
-    const { current } = approvalEntries(data, place.tab);
-    if (awaited.length) {
+    const [first] = approvalEntries(data, place.tab);
+    if (first) {
       // Only what waits for the user opens by itself: opening a conversation marks it as seen
-      history.replaceState(null, "", address(place.tab, current[0].key));
+      history.replaceState(null, "", address(place.tab, first.key));
       place = readAddress(location.hash);
       etag = ""; // the same answer would not be sent again
       render();

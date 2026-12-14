@@ -61,7 +61,10 @@ def _waiting(conn: sqlite3.Connection) -> set[tuple[int, str]]:
         """
         SELECT DISTINCT c.id, w.session_key
         FROM user_waits w
-        JOIN messages m ON m.from_key = w.session_key OR m.to_key = w.session_key
+        JOIN messages m ON m.from_key = w.session_key OR m.to_key = w.session_key OR (
+            m.expects_reply != ''  -- an announcement to a group asks nothing
+            AND m.id IN (SELECT message_id FROM message_recipients WHERE session_key = w.session_key)
+        )
         JOIN conversations c ON c.id = m.conversation
         WHERE MAX(c.last_at, c.answered_at) >= w.created_at - ?
         """,
@@ -162,15 +165,18 @@ def erase(conn: sqlite3.Connection, days: float, now: float) -> None:
     if days <= 0:
         return
     before = now - days * DAY
-    old = "SELECT m.id FROM messages m JOIN conversations c ON c.id = m.conversation WHERE c.last_at < ?"
+    ended = "SELECT id FROM conversations WHERE MAX(last_at, answered_at) < ?"
+    old = f"SELECT id FROM messages WHERE conversation IN ({ended})"
     for table in ("user_seen", "message_reads", "message_recipients"):
         conn.execute(f"DELETE FROM {table} WHERE message_id IN ({old})", (before,))
     conn.execute(f"DELETE FROM messages WHERE id IN ({old})", (before,))
-    conn.execute("DELETE FROM conversations WHERE last_at < ?", (before,))
+    conn.execute(f"DELETE FROM conversations WHERE id IN ({ended})", (before,))
     conn.execute("DELETE FROM wake_notes WHERE created_at < ?", (before,))  # they quote messages
     conn.execute("DELETE FROM user_waits WHERE created_at < ?", (before,))
 
-    gone = "SELECT session_key FROM agents GROUP BY session_key HAVING MAX(last_seen) < ?"
+    # The conversations that remain still name their sessions, and a reply can be for them
+    gone = """SELECT session_key FROM agents GROUP BY session_key HAVING MAX(last_seen) < ?
+        AND session_key NOT IN (SELECT from_key FROM messages UNION SELECT to_key FROM messages)"""
     names = f"SELECT agent_id FROM agents WHERE session_key IN ({gone})"
     conn.execute(f"DELETE FROM wake_notes WHERE agent_id IN ({names})", (before,))
     for table in ("session_titles", "topic_members", "user_waits", "missed_notices", "agents"):

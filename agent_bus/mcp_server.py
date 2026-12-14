@@ -479,19 +479,19 @@ class MCPBusServer:
                 inbox = self._read_messages(mark_read, limit)
                 msgs = inbox.get("messages", [])
                 text = self._format_messages(msgs) if msgs else f"No unread messages for `{self.agent_id}`."
-                return self._text(self._with_archive(text, inbox))
+                return self._text(self._with_archive(text, archive_lines(inbox)))
 
             if name == "bus_wait_for_message":
                 timeout_s = max(1, min(120, _integer(args, "timeout_seconds", 30)))
                 expected_from = str(args.get("from_agent") or "").strip()
                 deadline = time.monotonic() + timeout_s
-                archive: dict[str, Any] = {}  # told once, by any of the readings
+                archive = ""  # told once, by any of the readings
                 while True:
                     # When waiting for one agent, only look: what is marked as read must have been shown
                     inbox = self._read_messages(not expected_from, 200 if expected_from else 50)
                     msgs = inbox.get("messages", [])
                     if not expected_from:
-                        archive |= {name: inbox[name] for name in ("missed", "unread") if name in inbox}
+                        archive = "\n".join(filter(None, [archive, archive_lines(inbox)]))
                     if any(not expected_from or m["from_agent"] == expected_from for m in msgs):
                         if expected_from:
                             self.client.ack_messages(self.agent_id, [m["id"] for m in msgs])
@@ -577,8 +577,7 @@ class MCPBusServer:
         )
 
     @staticmethod
-    def _with_archive(text: str, inbox: dict[str, Any]) -> str:
-        archive = archive_lines(inbox)
+    def _with_archive(text: str, archive: str) -> str:
         return f"{archive}\n\n{text}" if archive else text
 
     @staticmethod

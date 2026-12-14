@@ -184,7 +184,7 @@ A conversation is a message and all its replies. Its age counts from its last me
   replies, is told at its next turn.
 - A session that the bus has not seen for 24 hours is absent. It is not listed, and an agent cannot start a conversation
   with it, but you can. It accepts replies, which it receives if you open it again within 24 hours. It keeps its address
-  and its topics for 30 days.
+  and its topics for 30 days, or longer while one of its conversations remains.
 
 The server erases old conversations at start, then every hour. To keep them for another number of days, set
 `history_days` in its [configuration](#configuration) and restart it; `0` keeps everything. Erasing cannot be undone: put

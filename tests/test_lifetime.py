@@ -187,6 +187,13 @@ class WaitForUserTest(LifetimeTest):
         self.assertEqual(self.inbox(C), [], f"#{other} has nothing to do with the wait")
         self.assertEqual(self.inbox(B), [number])
 
+    def test_wait_of_a_session_that_was_asked_with_its_topic(self) -> None:
+        request = self.send(A, "#wiki", expects_reply="everyone")
+        news = self.send(A, "#wiki")
+        self.db.set_user_wait(B, "May I use the board?")
+        self.later(63)
+        self.assertEqual(self.inbox(B), [request], f"#{news} asked nothing")
+
     def test_wait_does_not_bring_back_older_conversations(self) -> None:
         self.send(A, B)
         self.later(25, A, B)
@@ -473,6 +480,29 @@ class EraseTest(LifetimeTest):
         self.assertEqual(self.count("user_waits"), 0)
         self.assertEqual(self.count("agents"), 1)
 
+    def test_conversation_that_the_user_just_answered(self) -> None:
+        request = self.send(A, B, expects_reply="one")
+        self.send(B, A, reply_to=request, awaiting_user=True)
+        self.later(29.8 * 24, A)
+        self.contact(B, user_wrote=0.0)
+        self.later(6)
+        self.erase()
+        self.assertEqual(self.group(request), "running")
+        self.later(31 * 24)
+        self.erase()
+        self.assertEqual(self.count("messages"), 0)
+
+    def test_session_of_a_conversation_that_remains(self) -> None:
+        self.db.touch_agent(B, title="Login")
+        question = self.send(B, A)
+        self.later(29 * 24, A)
+        last = self.send(A, B, reply_to=question)
+        self.later(3 * 24, A)
+        self.erase()
+        self.send(A, B, reply_to=last)
+        self.assertEqual(self.state(question)["agents"][B]["title"], "Login")
+        self.assertNotIn(C, self.state(question)["agents"])
+
     def test_another_duration_or_everything(self) -> None:
         self.send(A, B)
         self.later(40 * 24)
@@ -569,6 +599,17 @@ class ChannelTest(test_topics.TopicServerTestCase):
         self.age(25)
         for mark_read in (False, False, True):
             self.assertIn("was not read", self.call(self.a, "bus_check_inbox", mark_read=mark_read))
+
+    def test_notices_received_while_waiting_are_all_shown(self) -> None:
+        inboxes: list[dict[str, Any]] = [{"missed": {"": 1}}, {"missed": {"wiki": 2}}, {"messages": []}]
+        with (
+            mock.patch.object(self.a, "_read_messages", side_effect=inboxes),
+            mock.patch("agent_bus.mcp_server.time.sleep"),
+            mock.patch("agent_bus.mcp_server.time.monotonic", side_effect=[0.0, 1.0, 2.0, 99.0]),
+        ):
+            text = self.call(self.a, "bus_wait_for_message")
+        self.assertIn("missed 1", text)
+        self.assertIn("missed 2", text)
 
     def test_history_of_a_conversation(self) -> None:
         self.assertIn("1 message(s).", self.call(self.b, "bus_history", conversation_of=self.number))
