@@ -8,29 +8,26 @@ import os
 import sys
 import time
 import traceback
-from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TypeVar
 
-from .client import AgentBusClient, AgentBusError, NameTakenError, UnknownTopicError
+from .client import AgentBusClient, AgentBusError, UnknownTopicError
+from .clients import client_facts
 from .config import (
-    detect_ancestor_scope,
     folder_name,
     load_config,
     resolve_copilot_client,
     short_hostname,
 )
-from .format import approval_hint, hints, missed_line, state_text
-from .identity import Identity, choose_name, forget_name, identify_caller
+from .format import approval_hint, hints, missed_line, state_text, title_text
+from .identity import call_session, session_address
 from .version import get_version
 
 PROTOCOL_VERSION = "2024-11-05"
 
-NOT_IDENTIFIED = (
-    "Several sessions share this tool server, and your client does not say which session calls: this call used "
-    "the plain name of your client. Your hooks still deliver the messages sent to your own name."
-)
+# These tools read what is common to all the sessions: they need no caller
+_FOR_ANYONE = ("bus_list_agents", "bus_list_topics")
 
 Default = TypeVar("Default", int, None)
 
@@ -38,17 +35,12 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "bus_register",
         "description": (
-            "Register or update your identity on the shared multi-machine agent-bus "
-            "(Antigravity, Claude Code, Codex, Copilot and OpenCode). The chosen name belongs to this conversation, "
-            "also after a restart."
+            "Tell the other sessions of the shared agent-bus your folder and what you work on. Your address never "
+            "changes: for a role, such as a reviewer, use a topic."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "name": {
-                    "type": "string",
-                    "description": "Readable agent name (e.g. 'antigravity@desktop:docs' or 'claude@laptop:api'). Optional; by default, your name does not change.",
-                },
                 "repo": {
                     "type": "string",
                     "description": "Current repository or workspace name.",
@@ -316,29 +308,17 @@ class MCPBusServer:
         client_type: str = "agent",
         config_path: str | None = None,
         client: AgentBusClient | None = None,
-        scope_key: str | None = None,
     ) -> None:
         self.client_type = resolve_copilot_client(client_type)
         self.cfg = load_config(config_path)
         self.client = client or AgentBusClient(config_path=config_path)
         self.hostname = short_hostname()
-        self.scope_key = scope_key if scope_key is not None else detect_ancestor_scope(self.client_type)
-        try:
-            self.cwd = str(Path.cwd())
-        except OSError:
-            self.cwd = ""
         self.repo = _detect_repo()
-        self.caller = self._identify(None)
-
-    def _identify(self, call_meta: object) -> Identity:
-        """Find the session that calls: several can share this server, and one can change its name."""
-        return identify_caller(
-            self.client_type, self.cfg, cwd=self.cwd or None, scope_key=self.scope_key, call_meta=call_meta
-        )
+        self.session_id = ""  # the conversation that calls: several can share this server
 
     @property
     def agent_id(self) -> str:
-        return self.caller.agent_id
+        return session_address(self.client_type, self.session_id)
 
     def handle_request(self, req: dict[str, Any]) -> dict[str, Any] | None:
         if not isinstance(req, dict):
@@ -373,8 +353,6 @@ class MCPBusServer:
             result = self._call_tool(
                 params.get("name", ""), params.get("arguments") or {}, call_meta=params.get("_meta")
             )
-            if not self.caller.identified:
-                result["content"].append({"type": "text", "text": NOT_IDENTIFIED})
             return self._ok(req_id, result)
 
         return {
@@ -385,40 +363,26 @@ class MCPBusServer:
 
     def _call_tool(self, name: str, args: dict[str, Any], call_meta: object = None) -> dict[str, Any]:
         try:
-            self.caller = self._identify(call_meta)
             if not isinstance(args, dict):
                 return self._text("The arguments must be an object.", is_error=True)
+            self.session_id = self.client.session_id = call_session(self.client_type, args, call_meta)
+            if not self.agent_id and name not in _FOR_ANYONE:
+                return self._text(self._not_identified(), is_error=True)
             if name == "bus_register":
-                previous = self.agent_id
-                chosen = str(args.get("name") or "").strip() or previous
-                if chosen != previous and not self.caller.identified:
-                    return self._text("This session cannot choose a name.", is_error=True)
-                repo = str(args.get("repo") or self.repo)
-                task = str(args.get("task") or "")
-                status = str(args.get("status") or "active")
                 agent = self.client.register_agent(
-                    agent_id=chosen,
+                    agent_id=self.agent_id,
                     client_type=self.client_type,
                     hostname=self.hostname,
-                    repo=repo,
-                    task=task,
-                    status=status,
-                    previous_id=previous if previous != chosen else "",
+                    repo=str(args.get("repo") or self.repo),
+                    task=str(args.get("task") or ""),
+                    status=str(args.get("status") or "active"),
                 )
-                if chosen != previous:
-                    choose_name(
-                        chosen,
-                        self.caller,
-                        self.client_type,
-                        self.cfg,
-                        cwd=self.cwd or None,
-                        scope_key=self.scope_key,
-                    )
-                    self.caller = replace(self.caller, agent_id=chosen, chosen=True)
+                asked = str(args.get("name") or "").strip()
                 followed = _topic_names(agent.get("topics", [])) or "none"
                 return self._text(
                     f"Registered as `{agent['agent_id']}` (host={agent['hostname']}, repo={agent['repo']}, status={agent['status']}).\n"
-                    f"Topics: {followed}. Use bus_join_topic to follow the topic you work on."
+                    + ("Addresses cannot be chosen: yours did not change.\n" if asked else "")
+                    + f"Topics: {followed}. Use bus_join_topic to follow the topic you work on."
                 )
 
             if name == "bus_list_topics":
@@ -441,16 +405,18 @@ class MCPBusServer:
             if name == "bus_list_agents":
                 online_only = bool(args.get("online_only", False))
                 agents = self.client.list_agents(online_only=online_only)
+                own = next((a["agent_id"] for a in agents if self._is_caller(a)), self.agent_id)
+                lines = [f"Your ID: `{own}`" if own else self._not_identified(), ""]
                 if not agents:
-                    return self._text(f"No agents registered yet. Your current ID is `{self.agent_id}`.")
-                lines = [f"Your ID: `{self.agent_id}`", ""]
+                    lines.append("No session contacted the bus yet.")
                 for a in agents:
                     state = state_text(a) + (", waits for its user" if a.get("waits_for_user") else "")
                     task_part = f" — {a['task']}" if a.get("task") else ""
                     repo_part = f" [{a['repo']}]" if a.get("repo") else ""
                     topic_part = f" {_topic_names(a['topics'])}" if a.get("topics") else ""
+                    title_part = f" {title_text(a['title'])}" if a.get("title") else ""
                     lines.append(
-                        f"- `{a['agent_id']}` ({a['client_type']}@{a['hostname']}, {state}){repo_part}{topic_part}{task_part} (last seen {_fmt_ts(a['last_seen'])})"
+                        f"- `{a['agent_id']}`{title_part} ({a['client_type']}@{a['hostname']}, {state}){repo_part}{topic_part}{task_part} (last seen {_fmt_ts(a['last_seen'])})"
                     )
                 return self._text("\n".join(lines))
 
@@ -550,10 +516,6 @@ class MCPBusServer:
                 "bus_send_message": "Use one of them, or create yours with bus_join_topic.",
             }.get(name, "")
             return self._text(f"{exc} {existing} {advice}".strip(), is_error=True)
-        except NameTakenError as exc:
-            forget_name(self.client_type, self.cfg, self.caller.session_id)
-            self.caller = self._identify(call_meta)
-            return self._text(f"{exc} This session is now `{self.agent_id}`: call the tool again.", is_error=True)
         except AgentBusError as exc:
             return self._text(f"agent-bus error: {exc}", is_error=True)
         except BadArgumentError as exc:
@@ -561,6 +523,19 @@ class MCPBusServer:
         except Exception as exc:  # an error that stops this process takes the bus away from the whole session
             traceback.print_exc()
             return self._text(f"agent-bus error: {type(exc).__name__}: {exc}", is_error=True)
+
+    def _is_caller(self, agent: dict[str, Any]) -> bool:
+        return bool(self.session_id) and agent.get("metadata", {}).get("session_id") == self.session_id
+
+    def _not_identified(self) -> str:
+        client = client_facts(self.client_type)
+        reason = f"{client.label} did not say which conversation calls: the bus cannot act for this session."
+        if client.call_argument:
+            return (
+                f"{reason} Its hook is missing: ask your user to run the installer of agent-bus again, then to restart "
+                "this session."
+            )
+        return f"{reason} Ask your user to update {client.label} and agent-bus."
 
     def _read_messages(self, take: bool, limit: int) -> dict[str, Any]:
         """Take the messages of the caller, or only look at them."""
@@ -571,8 +546,7 @@ class MCPBusServer:
             client_type=self.client_type,
             hostname=self.hostname,
             repo=self.repo,
-            session_id=self.caller.session_id,
-            chosen=self.caller.chosen,
+            session_id=self.session_id,
         )
 
     @staticmethod

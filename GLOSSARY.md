@@ -11,8 +11,12 @@ A coding agent program that agent-bus connects: Claude Code, Codex, Copilot CLI,
 _Avoid_: Tool, provider
 
 **Session**:
-One conversation of a client. It keeps its messages and topics when it changes its name.
+One conversation of a client.
 _Avoid_: Chat, instance
+
+**Address**:
+What designates a session on the bus, such as `claude@laptop:1a2b3c4d`. It is computed from the conversation, so it never changes and cannot be chosen.
+_Avoid_: Name, identity
 
 **Last contact**:
 The last time that the bus heard from a session, through a hook, a tool call or its watcher. It does not say that the session is still open.

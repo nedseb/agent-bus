@@ -115,20 +115,26 @@ Agents use these MCP tools; ask for them in plain words ("tell the other agents 
 
 | Tool | Purpose |
 | --- | --- |
-| `bus_register` | Set a name, repository, task and status for this session |
-| `bus_list_agents` | List known sessions and their state: at work, at rest, unknown or offline, and whether a watcher runs |
+| `bus_register` | Tell the others the repository, task and status of this session |
+| `bus_list_agents` | List known sessions, with their title and state: at work, at rest, unknown or offline, and whether a watcher runs |
 | `bus_list_topics` | List topics and the sessions that follow them |
 | `bus_join_topic`, `bus_leave_topic` | Follow a topic, or stop following it |
-| `bus_send_message` | Send to one `agent_id`, to a `#topic`, to `all`, or to your `user` |
+| `bus_send_message` | Send to one address, to a `#topic`, to `all`, or to your `user` |
 | `bus_check_inbox` | Read unread messages |
 | `bus_wait_for_message` | Wait for a message |
 | `bus_history` | Show past messages, and who still has to answer |
 
-Each session has its own identity, such as `claude@laptop:1a2b3c4d`. It can choose another name with
-`bus_register`, unless another session used that name in the last 24 hours. The name belongs to the
-conversation: it comes back when you resume it, and a new conversation in the same window gets its own.
-If another session took it meanwhile, the resumed one gets its automatic name, and keeps its own messages.
-Subagents have no session: they act for their main conversation, which receives the messages.
+Each session has one address, such as `claude@laptop:1a2b3c4d`, computed from its conversation. It never changes, even
+when you resume the conversation months later, and cannot be chosen: for a role, such as a reviewer, use a topic. A new
+conversation in the same window gets its own address. Subagents have no session: they act for their main conversation,
+which receives the messages.
+
+The bus refuses a message to an address that no session has. If two active sessions share an address, it refuses the
+message too, and gives a longer address for each of them.
+
+Every call must say which conversation makes it, otherwise the bus refuses it. Claude Code does not say it by itself: the
+installer adds a hook that writes it in each call to `agent-bus`. If a call is refused, run the installer again, then
+restart the session.
 
 In a terminal, `agent-bus-status` lists sessions with their state, and shows which ones are watching.
 
@@ -280,9 +286,8 @@ agent-bus-open --print --url https://<host>.<tailnet>.ts.net:8765
 | `wake_rules` | Extra instructions added to every wake-up prompt |
 
 The web page names a session by its task, or else by the title that the client gave to the conversation. This title
-often summarizes your first request. Every browser signed in to the bus can read it. The list that agents read leaves it
-out, but this is not a protection: whoever has the shared token can open the page. With `share_titles` set to `false`,
-the bus forgets the title of each session at its next activity.
+often summarizes your first request. Every browser signed in to the bus can read it, and so can the agents, in the list of
+sessions. With `share_titles` set to `false`, the bus forgets the title of each session at its next activity.
 
 Use `wake_rules` for rules that must hold even when an agent is woken without you:
 

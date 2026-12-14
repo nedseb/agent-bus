@@ -14,6 +14,7 @@ from unittest import mock
 
 from agent_bus.hook import run_hook
 from agent_bus.titles import MAX_TITLE, clean_title, read_title
+from tests.sessions import SessionServer
 from tests.test_web import WebTestCase
 
 SID = "0a1b2c3d-0000-4000-8000-000000000001"
@@ -194,12 +195,18 @@ class ReadTitleTest(TitleFiles):
 
 
 class SendTitleTest(TitleFiles):
-    agent = "codex@h:a"
+    agent = "codex@h:00000001"
+
+    def setUp(self) -> None:
+        super().setUp()
+        for module in ("hook", "identity"):
+            host = mock.patch(f"agent_bus.{module}.short_hostname", return_value="h")
+            host.start()
+            self.addCleanup(host.stop)
 
     def hook(self, event: str = "PostToolUse", sid: str = SID) -> dict[str, Any]:
         payload = {"hook_event_name": event, "session_id": sid, "cwd": str(self.home)}
-        with mock.patch("agent_bus.hook.resolve_agent_id", return_value=self.agent):
-            return run_hook(payload, client_type="codex", config_path=str(self.config))
+        return run_hook(payload, client_type="codex", config_path=str(self.config))
 
     def title(self, text: str) -> None:
         self.lines(".codex/session_index.jsonl", {"id": SID, "thread_name": text})
@@ -239,75 +246,6 @@ class SendTitleTest(TitleFiles):
                 self.assertEqual(self.known(), "")
                 self.assertNotIn("Private", str(self.execute("SELECT * FROM session_titles")))
 
-    def test_the_title_is_forgotten_under_every_name_of_the_session(self) -> None:
-        self.title("Private")
-        self.hook()
-        old, self.agent = self.agent, "codex@h:new"
-        self.db.register_agent(self.agent, "codex", "h", metadata={"session_id": SID}, previous_id=old)
-        self.assertEqual(self.known(), "Private")
-        config = json.loads(self.config.read_text())
-        self.config.write_text(json.dumps({**config, "share_titles": False}))
-        self.hook()
-        self.assertEqual((self.known(), self.known(old)), ("", ""))
-
-    def test_another_session_under_the_same_name_does_not_keep_the_title(self) -> None:
-        self.title("First")
-        self.hook()
-        self.hook(sid=OTHER)
-        self.assertEqual(self.known(), "")
-
-    def test_a_name_taken_over_does_not_bring_its_title(self) -> None:
-        self.title("First")
-        self.hook()
-        self.execute("UPDATE agents SET last_seen = 0")
-        self.session("codex@h:b", OTHER)
-        agent = self.db.register_agent(self.agent, "codex", "h", previous_id="codex@h:b")
-        self.assertEqual(self.known(), "")
-        self.assertEqual(agent["metadata"], {"session_id": OTHER})  # nor its folder
-
-    def test_a_session_keeps_its_title_when_it_takes_an_old_name_back(self) -> None:
-        self.title("First")
-        self.hook()
-        self.db.register_agent("codex@h:new", "codex", "h", previous_id=self.agent)
-        self.db.register_agent(self.agent, "codex", "h", previous_id="codex@h:new")
-        self.assertEqual(self.known(), "First")
-
-    def test_a_name_taken_over_by_a_session_still_without_identifier(self) -> None:
-        self.title("First")
-        self.hook()
-        self.execute("UPDATE agents SET last_seen = 0, registered_at = 1, task = 'old task'")
-        for previous in ("codex@h", "codex@h:unseen"):
-            with self.subTest(previous=previous):
-                if previous == "codex@h":
-                    self.db.touch_agent(previous, "codex")
-                self.db.register_agent(self.agent, "codex", "h", previous_id=previous)
-                agent = self.state(self.sign_in())["agents"][self.agent]
-                self.assertEqual((agent["session"], agent["title"], agent["task"]), (self.agent, "", ""))
-                self.assertGreater(agent["since"], 1)
-                self.execute("DELETE FROM agents")
-                self.hook()
-                self.execute("UPDATE agents SET last_seen = 0, registered_at = 1, task = 'old task'")
-
-    def test_a_session_keeps_its_title_when_another_takes_its_old_name(self) -> None:
-        self.title("First")
-        self.hook()
-        old = self.agent
-        self.db.register_agent("codex@h:new", "codex", "h", previous_id=old)
-        self.execute("UPDATE agents SET last_seen = 0")
-        self.session("codex@h:b", OTHER)
-        self.db.register_agent(old, "codex", "h", previous_id="codex@h:b")
-        self.assertEqual((self.known("codex@h:new"), self.known(old)), ("First", ""))
-
-    def test_an_old_name_does_not_bring_an_old_title_back(self) -> None:
-        self.title("Old")
-        self.hook()
-        old, self.agent = self.agent, "codex@h:new"
-        self.db.register_agent(self.agent, "codex", "h", previous_id=old)
-        self.title("New")
-        self.hook()
-        self.db.touch_agent(old, "codex")
-        self.assertEqual((self.known(), self.known(old)), ("New", "New"))
-
     def test_titles_stay_out_of_the_log(self) -> None:
         self.title("Privé")
         self.hook()
@@ -325,11 +263,15 @@ class SendTitleTest(TitleFiles):
         self.db.touch_agent(self.agent, "codex", title="c\nd")
         self.assertEqual(self.known(), "c d")
 
-    def test_agents_do_not_see_titles(self) -> None:
-        self.title("Private")
+    def test_agents_see_titles(self) -> None:
+        self.title("Login page")
         self.hook()
-        self.assertEqual(self.known(), "Private")
-        self.assertNotIn("Private", json.dumps(self.bus.list_agents()))
+        self.assertEqual([a["title"] for a in self.bus.list_agents()], ["Login page"])
+        params = {"name": "bus_list_agents", "arguments": {}}
+        reply = SessionServer("codex", SID, self.config).handle_request(
+            {"id": 1, "method": "tools/call", "params": params}
+        )
+        self.assertIn(f'- `{self.agent}` "Login page"', json.dumps(reply, ensure_ascii=False).replace('\\"', '"'))
 
     def test_messages_arrive_whatever_happens_to_the_title(self) -> None:
         self.hook()

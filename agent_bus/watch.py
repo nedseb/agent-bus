@@ -24,7 +24,7 @@ from .client import AgentBusClient, AgentBusError
 from .clients import CLIENTS
 from .config import _proc_arguments, detect_ancestor_scope, has_ended, load_config, short_hostname
 from .format import approval_hint, message_lines, missed_line
-from .identity import identify_caller, resolve_agent_id, window_conversation
+from .identity import window_conversation
 
 
 def _watcher_pid_file(agent_id: str, config_dir: str | Path) -> Path:
@@ -141,8 +141,8 @@ def format_messages(agent_id: str, messages: list[dict[str, Any]]) -> str:
 
 
 def watch_once(
-    client_type: str = "antigravity",
-    agent_id: str | None = None,
+    client_type: str,
+    agent_id: str,
     poll_interval: float = 2.0,
     timeout_seconds: float | None = None,
     config_path: str | None = None,
@@ -163,8 +163,6 @@ def watch_once(
 
     Once `is_over` says yes, the conversation would not see the messages: stop without reading them.
     """
-    cfg = load_config(config_path)
-    resolved_id = agent_id or resolve_agent_id(client_type, cfg)
     hostname = short_hostname()
     bus = client or AgentBusClient(config_path=config_path)
     deadline = (time.monotonic() + timeout_seconds) if timeout_seconds else None
@@ -176,7 +174,7 @@ def watch_once(
             return []
         try:
             inbox = bus.watch_messages(
-                agent_id=resolved_id,
+                agent_id=agent_id,
                 limit=20,
                 client_type=client_type,
                 hostname=hostname,
@@ -205,9 +203,9 @@ def main() -> None:
     parser.add_argument(
         "--client",
         default=None,
-        help="Client type (inferred from --agent-id prefix before '@' if omitted, else antigravity)",
+        help="Client type (default: the part of --agent-id before '@')",
     )
-    parser.add_argument("--agent-id", default=None, help="Explicit agent_id to watch")
+    parser.add_argument("--agent-id", required=True, help="Address of your session, from bus_list_agents")
     parser.add_argument(
         "--interval",
         type=float,
@@ -223,9 +221,7 @@ def main() -> None:
     parser.add_argument("--config", default=None, help="Path to config.json")
     args = parser.parse_args()
 
-    inferred_client = args.client
-    if not inferred_client:
-        inferred_client = args.agent_id.split("@", 1)[0] if args.agent_id and "@" in args.agent_id else "antigravity"
+    inferred_client = args.client or args.agent_id.split("@", 1)[0]
 
     client = CLIENTS.get(inferred_client)
     if client and not client.watcher:
@@ -241,15 +237,7 @@ def main() -> None:
         sys.exit(2)
 
     cfg = load_config(args.config)
-    resolved_id = args.agent_id
-    if not resolved_id:
-        caller = identify_caller(inferred_client, cfg)
-        if not caller.identified:
-            sys.stderr.write(
-                "[agent-bus-watch] several sessions share this process: give the name of yours with --agent-id.\n"
-            )
-            sys.exit(2)
-        resolved_id = caller.agent_id
+    resolved_id: str = args.agent_id
     missed: dict[str, int] = {}
     scope = detect_ancestor_scope(inferred_client)
     conversation = window_conversation(inferred_client, cfg, scope)

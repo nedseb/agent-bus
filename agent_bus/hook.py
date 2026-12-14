@@ -12,15 +12,13 @@ import contextlib
 import json
 import os
 import sys
-import time
-from collections.abc import Callable
 from typing import Any
 
-from .client import AgentBusClient, AgentBusError, NameTakenError
+from .client import AgentBusClient, AgentBusError
 from .clients import CLIENTS
 from .config import folder_name, load_config, resolve_copilot_client, short_hostname
 from .format import approval_hint, format_time, message_lines, missed_line
-from .identity import forget_name, has_chosen_name, hook_session, resolve_agent_id
+from .identity import hook_session, record_conversation, session_address
 from .titles import read_title
 from .user_waits import seconds_since_user_wrote
 from .wake_text import queued_message_ids
@@ -142,16 +140,10 @@ def run_hook(
     session_id, from_subagent = hook_session(resolved_client, payload)
     event_name = str(payload.get("hook_event_name") or payload.get("hookEventName") or "")
 
-    def current_name() -> str:
-        return resolve_agent_id(
-            resolved_client,
-            cfg,
-            cwd=cwd or None,
-            session_id=session_id,
-            scope_key=scope_key,
-        )
-
-    agent_id = current_name()
+    agent_id = session_address(resolved_client, session_id)
+    if not agent_id:
+        return {}
+    record_conversation(resolved_client, cfg, session_id, scope_key)
     if event_name == "SessionStart":
         # Only to know at once which conversation the window shows: its first prompt will receive the messages
         return {}
@@ -160,27 +152,13 @@ def run_hook(
         config_path=config_path,
         timeout=min(float(cfg.get("timeout", 3.0)), 1.5),
     )
-
-    name_notes: list[dict[str, Any]] = []
-
-    def contact(method: Callable[..., dict[str, Any]], **arguments: Any) -> dict[str, Any]:
-        """Contact the bus under the name of this session, or its automatic one if another session took it."""
-        nonlocal agent_id
-        if not has_chosen_name(resolved_client, cfg, session_id):
-            return method(agent_id=agent_id, **arguments)
-        try:
-            return method(agent_id=agent_id, chosen=True, **arguments)
-        except NameTakenError as exc:
-            forget_name(resolved_client, cfg, session_id)
-            agent_id = current_name()
-            name_notes.append({"created_at": time.time(), "summary": f"{exc} This session is now `{agent_id}`."})
-            return method(agent_id=agent_id, **arguments)
+    bus.session_id = session_id
 
     if from_subagent:
         # Only a contact: the main conversation receives the messages, and says when its turn ends
         with contextlib.suppress(AgentBusError):
-            contact(
-                bus.give_sign_of_life,
+            bus.give_sign_of_life(
+                agent_id,
                 client_type=resolved_client,
                 hostname=hostname,
                 repo=repo,
@@ -201,13 +179,11 @@ def run_hook(
         resolved_client in ("copilot-cli", "copilot-vscode") and event_name == "userPromptSubmitted"
     ):
         try:
-            meta: dict[str, Any] = {}
-            if session_id:
-                meta["session_id"] = session_id
+            meta: dict[str, Any] = {"session_id": session_id}
             if cwd:
                 meta["cwd"] = cwd
-            contact(
-                bus.set_status,
+            bus.set_status(
+                agent_id,
                 status="idle" if event_name in ("Stop", "agentStop") else "busy",
                 client_type=resolved_client,
                 hostname=hostname,
@@ -231,8 +207,9 @@ def run_hook(
         queued: list[int] = []
         if resolved_client == "codex" and event_name == "UserPromptSubmit":
             queued = queued_message_ids(str(payload.get("prompt") or ""))
-        inbox = contact(
-            bus.offer_messages if is_copilot_budgeted else bus.take_messages,
+        read = bus.offer_messages if is_copilot_budgeted else bus.take_messages
+        inbox = read(
+            agent_id,
             limit=20,
             client_type=resolved_client,
             hostname=hostname,
@@ -245,15 +222,15 @@ def run_hook(
             user_wrote=user_wrote,
         )
         if queued:
-            # After the contact: the bus then knows that this name is one of the session. The other messages
-            # are already marked as read, so a failure here must not hide them
+            # After the contact: the bus then knows this session. The other messages are already
+            # marked as read, so a failure here must not hide them
             with contextlib.suppress(AgentBusError):
                 bus.ack_messages(agent_id, queued, reserved_only=True)
     except AgentBusError:
         return {}
 
     messages, missed = inbox.get("messages", []), inbox.get("missed")
-    wake_notes = [*name_notes, *inbox.get("wake_notes", [])]
+    wake_notes = inbox.get("wake_notes", [])
     if not messages and not wake_notes and not missed:
         return {}
 

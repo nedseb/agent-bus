@@ -46,7 +46,6 @@ def load_config(config_path: str | Path | None = None) -> dict[str, Any]:
 
     ca_cert = os.environ.get("AGENT_BUS_CA_CERT") or cfg.get("ca_cert") or ""
     timeout = float(os.environ.get("AGENT_BUS_TIMEOUT") or cfg.get("timeout") or 3.0)
-    agent_id = os.environ.get("AGENT_BUS_AGENT_ID") or cfg.get("agent_id") or ""
 
     return {
         "url": url.rstrip("/"),
@@ -55,7 +54,6 @@ def load_config(config_path: str | Path | None = None) -> dict[str, Any]:
         "db_path": str(db_path),
         "ca_cert": ca_cert,
         "timeout": timeout,
-        "agent_id": agent_id,
         "wake_rules": cfg.get("wake_rules") or {},
         "share_titles": cfg.get("share_titles", True) is not False,
         "config_dir": str(path.parent),
@@ -138,7 +136,7 @@ def detect_ancestor_scope(client_type: str) -> str:
     """Find the common host-agent ancestor process (e.g. `claude`) so MCP and hooks share one scope.
 
     Two Claude Code sessions in the same cwd have different parent `claude` PIDs,
-    so keying local identity state by ancestor PID+starttime isolates them completely.
+    so keying local state by ancestor PID+starttime isolates them completely.
     """
     if os.environ.get("AGENT_BUS_SCOPE"):
         return os.environ["AGENT_BUS_SCOPE"].strip()

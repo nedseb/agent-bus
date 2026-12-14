@@ -52,7 +52,22 @@ class ClientConfigTest(unittest.TestCase):
     def test_claude_reports_a_new_conversation_at_once(self) -> None:
         CLIENTS["claude"](self.dir, BIN)
         hooks = json.loads((self.dir / ".claude/settings.json").read_text())["hooks"]
-        self.assertEqual(sorted(hooks), ["PostToolUse", "SessionStart", "Stop", "UserPromptSubmit"])
+        self.assertEqual(sorted(hooks), ["PostToolUse", "PreToolUse", "SessionStart", "Stop", "UserPromptSubmit"])
+
+    def test_claude_says_which_conversation_calls(self) -> None:
+        CLIENTS["claude"](self.dir, BIN)
+        (entry,) = json.loads((self.dir / ".claude/settings.json").read_text())["hooks"]["PreToolUse"]
+        self.assertIn("agent-bus-call-hook", entry["hooks"][0]["command"])
+        self.assertRegex("mcp__agent-bus__bus_send_message", entry["matcher"])
+        self.assertNotRegex("mcp__other__bus_send_message", entry["matcher"])
+
+    def test_claude_keeps_the_other_hooks(self) -> None:
+        path = self.dir / ".claude/settings.json"
+        path.parent.mkdir()
+        mine = {"matcher": "Bash", "hooks": [{"type": "command", "command": "mine"}]}
+        path.write_text(json.dumps({"hooks": {"PreToolUse": [mine]}}))
+        CLIENTS["claude"](self.dir, BIN)
+        self.assertEqual(json.loads(path.read_text())["hooks"]["PreToolUse"][0], mine)
 
     def codex(self, text: str) -> dict[str, object]:
         path = self.dir / "config.toml"

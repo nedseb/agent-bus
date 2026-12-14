@@ -38,7 +38,7 @@ edit_config() {
 mkdir -p "$BIN_DIR" "$CFG_DIR"
 chmod 700 "$CFG_DIR"
 
-for cmd in agent-bus-server agent-bus-mcp agent-bus-hook agent-bus-watch agent-bus-wake agent-bus-status agent-bus-open agent-bus-vscode-wake; do
+for cmd in agent-bus-server agent-bus-mcp agent-bus-hook agent-bus-call-hook agent-bus-watch agent-bus-wake agent-bus-status agent-bus-open agent-bus-vscode-wake; do
   chmod +x "$REPO_DIR/bin/$cmd"
   ln -sfn "$REPO_DIR/bin/$cmd" "$BIN_DIR/$cmd"
 done

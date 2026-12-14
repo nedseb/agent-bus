@@ -173,7 +173,7 @@ class VSCodeWakeTest(unittest.TestCase):
     def test_leaves_out_what_must_not_wake(self) -> None:
         self.message(wake=False)
         self.message(to="all", wake=False)
-        self.session("claude@host:9", "x")
+        self.session("claude@host:9", "9")
         self.message(to="claude@host:9")
         helper, events = self.helper()
         helper.poll()
@@ -199,7 +199,9 @@ class VSCodeWakeTest(unittest.TestCase):
 
     def test_tells_why_a_conversation_cannot_be_woken(self) -> None:
         self.message()
-        self.session(sdk="unknown-session")
+        with sqlite3.connect(self.vscode_db) as conn:
+            conn.execute("DELETE FROM chats_v2")
+        conn.close()
         helper, events = self.helper()
         helper.poll()
         self.assertEqual(events[-1]["wakes"][0]["problem"], "unknown")

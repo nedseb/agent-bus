@@ -17,11 +17,12 @@ class Client:
     # Where it names the conversation in the `_meta` of a tool call. The main conversation comes first:
     # a subagent works under its name.
     call_markers: tuple[str, ...] = ()
+    # Our hook writes the conversation in this argument of each call, because the client says it nowhere else
+    call_argument: str = ""
     # It starts one tool server for each conversation, and names it in this environment variable. The
     # programs that it starts inherit the variable: it says nothing about another client.
     session_variable: str = ""
-    # One process has one conversation at a time: the last hook knows it better than the environment,
-    # which does not follow /clear
+    # One process has one conversation at a time
     one_at_a_time: bool = False
     # Its identifiers start with their creation time: two conversations started within a minute, or a
     # conversation and its subagents, share their first characters. The last ones are random.
@@ -45,7 +46,7 @@ CLIENTS = {
     "claude": Client(
         label="Claude Code",
         processes=("claude",),
-        session_variable="CLAUDE_CODE_SESSION_ID",
+        call_argument="conversation",  # its environment variable does not follow /clear
         one_at_a_time=True,
         watcher=True,
         wake="service",

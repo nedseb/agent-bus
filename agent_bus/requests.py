@@ -23,36 +23,6 @@ _REACHES_ASKER = """(
 )"""
 
 
-def record_author(conn: sqlite3.Connection, message_id: int) -> None:
-    """Give a new reply to the session that really wrote it, when it was sent under the plain name of its client.
-
-    The MCP server of a session whose hooks do not run only knows this name. When it replies to a direct message,
-    from the machine and folder of its recipient, the recipient is the author. This is done once, when the reply is
-    sent: folders and names change later. A reply that misses the asker answers nothing, and keeps its sender.
-    """
-    request = conn.execute(
-        """
-        SELECT m.from_agent, m.from_key, m.to_key FROM messages r
-        JOIN messages m ON m.id = r.reply_to
-        JOIN agents a ON a.agent_id = m.to_agent AND a.session_key = m.to_key
-        JOIN agents s ON s.client_type = a.client_type AND s.hostname = a.hostname AND s.repo = a.repo
-        WHERE r.id = ? AND r.from_key = r.from_agent AND m.to_key != m.to_agent AND s.repo != ''
-          AND s.agent_id = r.from_agent AND s.agent_id = s.client_type || '@' || s.hostname
-        """,
-        (message_id,),
-    ).fetchone()
-    if request is not None:
-        conn.execute(
-            f"UPDATE messages AS r SET from_key = :author WHERE r.id = :id AND {_REACHES_ASKER}",
-            {
-                "id": message_id,
-                "author": request["to_key"],
-                "asker": request["from_agent"],
-                "asker_key": request["from_key"],
-            },
-        )
-
-
 def _recipient_status(
     conn: sqlite3.Connection, message: sqlite3.Row, session_key: str, agent_id: str, direct: bool
 ) -> dict[str, Any]:

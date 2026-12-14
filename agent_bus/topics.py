@@ -1,7 +1,7 @@
 """Topics: names, and which sessions follow them. Every function takes an open connection.
 
-Membership belongs to a session (`session_key`), not to a name: a session keeps its topics, and the
-user's corrections, when it changes its name with `bus_register`.
+Membership belongs to a session (`session_key`), not to its address: a session known under two names, before and after
+the update that gave it an address, has the same topics.
 """
 
 from __future__ import annotations
@@ -10,7 +10,6 @@ import re
 import sqlite3
 import time
 import unicodedata
-import uuid
 from typing import Any
 
 from .session_state import REACHABLE_SECONDS, SessionState
@@ -135,69 +134,25 @@ def set_by_user(conn: sqlite3.Connection, session_key: str, name: str, member: b
         _leave_folder(conn, session_key, topic, now)
 
 
-def _has_history(conn: sqlite3.Connection, session_key: str) -> bool:
-    return (
-        conn.execute("SELECT 1 FROM topic_members WHERE session_key = ? LIMIT 1", (session_key,)).fetchone() is not None
-    )
+def identify(conn: sqlite3.Connection, agent_id: str, old: str, new: str) -> None:
+    """Give a session its identifier, once the bus learns it: until then, its name was its key.
 
-
-def is_known(conn: sqlite3.Connection, session_key: str) -> bool:
-    """Tell whether this session already contacted the bus, under any name."""
-    named = conn.execute("SELECT 1 FROM agents WHERE session_key = ? LIMIT 1", (session_key,)).fetchone()
-    return named is not None or _has_history(conn, session_key)
-
-
-def change_key(conn: sqlite3.Connection, agent_id: str, old: str, new: str, known_session: bool) -> None:
-    """Give `agent_id` a new session key, and carry over what its session had under the old one.
-
-    `known_session` says that `old` is a real session id, and not a name used while waiting for one.
+    What was read, sent and received under this name follows the session.
     """
-    if old == new:
-        return
-    handed_over = not known_session and old != agent_id
-    if handed_over or (known_session and _has_history(conn, new)):
-        # Another session is now using this name: a generic name left by a renamed session, or a session
-        # that comes back with what it had. A session that only got a new id has no history yet.
-        conn.execute("UPDATE agents SET session_key = ? WHERE agent_id = ?", (new, agent_id))
-        if (
-            known_session
-            and conn.execute("SELECT 1 FROM agents WHERE session_key = ? LIMIT 1", (old,)).fetchone() is None
-        ):
-            # One name for all the conversations of a client: what waits for this name is for the current one
-            conn.execute("UPDATE messages SET to_key = ? WHERE to_key = ? AND to_agent = ?", (new, old, agent_id))
-        return
     _copy_members(conn, old, new)
-    if known_session:
-        conn.execute("UPDATE agents SET session_key = ? WHERE agent_id = ?", (new, agent_id))
-    else:
-        conn.execute("UPDATE agents SET session_key = ? WHERE session_key = ?", (new, old))
-    # What was read, sent and received under this name (or under all of them) follows the session
-    params = {"old": old, "new": new, "agent": agent_id, "all": not known_session}
-    for table, key, name in (
-        ("message_reads", "session_key", "agent_id"),
-        ("messages", "from_key", "from_agent"),
-        ("messages", "to_key", "to_agent"),
+    params = {"old": old, "new": new, "agent": agent_id}
+    conn.execute("UPDATE agents SET session_key = :new WHERE agent_id = :agent", params)
+    if conn.execute("SELECT 1 FROM agents WHERE session_key = :old", params).fetchone():
+        return
+    for table, key in (
+        ("message_reads", "session_key"),
+        ("messages", "from_key"),
+        ("messages", "to_key"),
+        ("message_recipients", "session_key"),
+        ("session_titles", "session_key"),
+        ("user_waits", "session_key"),
     ):
-        conn.execute(f"UPDATE {table} SET {key} = :new WHERE {key} = :old AND (:all OR {name} = :agent)", params)
-    # Its replies to what follows the session do too, even when sent under the plain name of the client
-    conn.execute(
-        """
-        UPDATE messages SET from_key = :new
-        WHERE from_key = :old AND reply_to IN (SELECT id FROM messages WHERE to_agent = :agent AND to_key = :new)
-        """,
-        params,
-    )
-    # Group messages that another name of the old session has read stay with it
-    conn.execute(
-        """
-        UPDATE OR IGNORE message_recipients SET session_key = :new
-        WHERE session_key = :old AND NOT EXISTS (
-            SELECT 1 FROM message_reads r
-            WHERE r.message_id = message_recipients.message_id AND r.session_key = :old
-        )
-        """,
-        params,
-    )
+        conn.execute(f"UPDATE OR IGNORE {table} SET {key} = :new WHERE {key} = :old", params)
     conn.execute(
         """
         INSERT INTO missed_notices (session_key, topic, missed)
@@ -206,31 +161,8 @@ def change_key(conn: sqlite3.Connection, agent_id: str, old: str, new: str, know
         """,
         params,
     )
-    conn.execute("DELETE FROM missed_notices WHERE session_key = ?", (old,))
-    if conn.execute("SELECT 1 FROM agents WHERE session_key = ? LIMIT 1", (old,)).fetchone() is None:
-        # In doubt, each keeps its own: a question that stays costs a click, a lost one hides a blocked session
-        conn.execute("UPDATE OR IGNORE user_waits SET session_key = ? WHERE session_key = ?", (new, old))
-        conn.execute("DELETE FROM topic_members WHERE session_key = ?", (old,))
-
-
-def retire_key(conn: sqlite3.Connection, name: str) -> None:
-    """Set apart what belongs to a session without identifier, before another session takes its name.
-
-    The name was its key. Nothing can tell this session from another one if it comes back.
-    """
-    params = (f"{name}#{uuid.uuid4().hex}", name)
-    for table, key in (
-        ("agents", "session_key"),
-        ("messages", "from_key"),
-        ("messages", "to_key"),
-        ("message_reads", "session_key"),
-        ("message_recipients", "session_key"),
-        ("topic_members", "session_key"),
-        ("missed_notices", "session_key"),
-        ("session_titles", "session_key"),
-        ("user_waits", "session_key"),
-    ):
-        conn.execute(f"UPDATE {table} SET {key} = ? WHERE {key} = ?", params)
+    conn.execute("DELETE FROM missed_notices WHERE session_key = :old", params)
+    conn.execute("DELETE FROM topic_members WHERE session_key = :old", params)
 
 
 def _copy_members(conn: sqlite3.Connection, old: str, new: str) -> None:
