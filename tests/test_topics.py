@@ -852,7 +852,8 @@ class MessageTextTest(TopicServerTestCase):
         self.assertIn("Reply only if this concerns you", hooked)
         self.assertIn("awaiting_user=true", hooked)
         self.db.send_message("codex@h:b", "#wiki", "y", expects_reply="one")
-        watched = format_messages(self.me, watch_once(agent_id=self.me, client=self.bus, timeout_seconds=1))
+        received = watch_once(agent_id=self.me, client=self.bus, timeout_seconds=1, missed={})
+        watched = format_messages(self.me, received)
         self.assertIn("Reply only if this concerns you", watched)
 
     def test_hook_does_not_mention_approval_for_information(self) -> None:
