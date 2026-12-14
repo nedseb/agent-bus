@@ -68,8 +68,10 @@ the message again, with "Reminder" in its text; the row is removed on delivery. 
 the page does not go backwards. Deleting the receipt would have been simpler, but would show "Not read yet" for a
 message that was read.
 
-The server refuses a reminder of the same question within a minute, against double clicks. It also refuses one in an
-archived conversation, whose messages are no longer delivered: there, the page already offers to send the question again.
+The server refuses a reminder of the same question within a minute, against double clicks. It also refuses one
+for a question that is no longer delivered: there, the page offers to send the question again, as it
+already does when nobody read it. This is decided for
+each message, not for the conversation, because a late reply opens the conversation again without its old messages.
 
 ### 6. What agents read
 
@@ -97,7 +99,8 @@ As in the first change. The wake-up scenarios use an isolated bus with fake `cla
   the names are shown first, and a settled question is no longer delivered.
 - [An agent takes a message of the user for an approval] → Line on every channel. It remains an instruction, not a
   barrier, as the README already says of bus messages.
-- [The user forgets to settle their questions] → Their conversations are archived after 24 hours without a message.
+- [The user forgets to settle their questions] → Their conversations are archived after 24 hours without a message,
+  unless something there waits for the user.
 - [A hook of version 1.2 does not show the new notices] → The choice still applies; only the notice is missing.
 
 ## Migration Plan

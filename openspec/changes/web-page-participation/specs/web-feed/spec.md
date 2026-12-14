@@ -11,8 +11,14 @@ the user settles it, or until its conversation is archived. Requests between age
 - **THEN** the question shows "1 reply" and stays in progress
 
 #### Scenario: Question forgotten for a day
-- **WHEN** nobody wrote in the conversation of a question for 24 hours, and the user has not settled it
+- **WHEN** nobody wrote in the conversation of a question for 24 hours, the user has not settled it, and nothing in this
+  conversation waits for the user
 - **THEN** its conversation is archived, and the question is no longer in progress
+
+#### Scenario: Late reply to an archived question
+- **WHEN** a recipient replies to a question whose conversation is archived
+- **THEN** the conversation is active again and the question is in progress until the user settles it, but the bus no longer
+  delivers the question to those that have not read it
 
 #### Scenario: Settled before being read
 - **WHEN** the user settles a question that two recipients have not read

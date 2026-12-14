@@ -17,11 +17,11 @@ for the session.
 - **THEN** it is shown offline at most 2 minutes later
 
 #### Scenario: New conversation in the same window
-- **WHEN** the user of Claude Code runs `/clear`, then writes nothing
+- **WHEN** the user of Claude Code runs `/clear`, then writes nothing, in a window that already gave a sign of life
 - **THEN** the old conversation is offline at once, and the new one is not listed before its first contact
 
 #### Scenario: Conversation resumed where nothing gives a sign of life
-- **WHEN** a conversation closed for an hour is resumed in a client that sends no sign of life
+- **WHEN** a conversation closed for an hour is resumed in a client that sends no sign of life, and makes a contact
 - **THEN** it is not shown offline, and the rule of 15 minutes applies
 
 #### Scenario: Wake-up beside an open window
@@ -86,7 +86,7 @@ session never reported whether it is at work. `bus_list_agents` MUST also say th
 
 #### Scenario: Antigravity ends its turn
 - **WHEN** an Antigravity session ends its turn and its watcher runs
-- **THEN** it is shown as watching, not at work
+- **THEN** the page shows it as listening, `bus_list_agents` says `at rest, watching`, and neither says that it is at work
 
 #### Scenario: Client that sends no sign of life
 - **WHEN** a session whose tool server has the previous version made its last contact 16 minutes ago

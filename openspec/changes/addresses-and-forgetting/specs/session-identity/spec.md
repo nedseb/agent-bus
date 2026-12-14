@@ -5,7 +5,7 @@
 ### Requirement: A session has one address
 The bus SHALL give each session one address, computed from its client, its machine and the identifier of its conversation.
 The address MUST be the same after a restart, after the conversation is resumed, and after the bus forgot the session.
-Neither an agent nor the configuration can choose it.
+Neither an agent nor the configuration can choose it. The only exception is two sessions with the same characters.
 
 #### Scenario: Forgotten session that comes back
 - **WHEN** a session is resumed a month after its last contact
@@ -19,16 +19,30 @@ Neither an agent nor the configuration can choose it.
 - **WHEN** an agent calls `bus_register` with a name
 - **THEN** its folder and task are saved, its address does not change, and the answer says so
 
+### Requirement: Two sessions with the same characters have different addresses
+When a session comes while the bus knows another one with the same 8 characters, the bus SHALL give it a longer address.
+It MUST give it the short one at its first contact after the bus forgot the other one.
+
+#### Scenario: Second session with the same characters
+- **WHEN** a session contacts the bus for the first time, and a known session has the same 8 characters
+- **THEN** its address has 12 characters, and the address of the other session does not change
+
+#### Scenario: Longer address after the other session was forgotten
+- **WHEN** a session with a longer address contacts the bus, after the bus forgot the other session
+- **THEN** it has the short address, and a message to its longer address still reaches it
+
 ### Requirement: A message never goes to the wrong session
 When an address matches two sessions that are not absent, the bus SHALL refuse the message and give a longer address for
-each of them, with its title and folder. A reply goes to the session that wrote the message, even then.
+each of them, with its title and folder. A reply goes to the session that wrote the message, even then. The bus cannot
+see that an address matched a session that it forgot: the message then goes to the one that it knows.
 
 #### Scenario: Two sessions with the same last characters
 - **WHEN** two sessions of one client on one machine share their address, and an agent writes to it
 - **THEN** nothing is sent, and the agent gets two longer addresses that work
 
 #### Scenario: Name chosen before the update
-- **WHEN** a session had chosen a name, and an agent writes to this name within 24 hours after the update
+- **WHEN** a session had chosen a name, and an agent writes to this name within 24 hours after the last contact that the
+  session made under it, before the update
 - **THEN** the session receives the message
 
 ### Requirement: An address without a session is refused

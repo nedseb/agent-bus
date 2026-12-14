@@ -22,7 +22,7 @@ with a date, and the first ones for the other clients. This is the automatic nam
 *Alternative: the last 8 for every client.* One rule instead of two, but it changes the addresses of four clients. The
 difference is one line in the table of `agent_bus/clients.py`.
 
-A forgotten session that comes back computes the same address: forgetting cannot turn A into B.
+A forgotten session that comes back computes the same address. The only exception is in decision 2.
 
 *Alternative: the agent signs its messages.* Agents see many addresses, and lose theirs when a conversation is
 summarised. They would make mistakes that a program does not make.
@@ -35,7 +35,11 @@ better served by a topic: `#review` reaches whoever follows it.
 They give 4.3 billion values. Among 1,000 sessions of one client on one machine, the risk that two share an address is
 1 in 8,600. As Git does with short commit numbers, the bus refuses an address that matches two sessions, and gives a
 longer form of each. Only the sessions that agents can still write to count, not the absent ones. A reply
-goes to the session that wrote the message, whatever its address matches. The rare case costs one more call, never a message to the wrong session.
+goes to the session that wrote the message, whatever its address matches. The rare case costs one more call.
+
+One limit remains. The second session to come has a longer address only while the bus knows the first one. If the bus
+forgets the first one after 30 days, the second one gets the short address, and an agent that kept the address of the first
+one writes to the second one. This takes both the rare case and an address kept for a month, so it is accepted.
 
 ### 3. The client says who calls
 
@@ -138,8 +142,8 @@ what tells two sessions of one folder apart, so this choice is reversed. `share_
 sends a sign of life every 30 seconds, from its start. The bus considers the client closed after 90 seconds without one:
 two can be lost. It names the client process, not a conversation, because the tool server does not know the conversation
 before the first call, nor after `/clear`. The hooks and the tool calls name the same process, and so link it to its
-conversations. The hook of the start of a session gives this link too, so that `/clear` closes the old conversation at once;
-it does not register the new one. This link only serves presence, never the address of a caller.
+conversations. The hook of the start of a session gives this link too, so that `/clear` closes the old conversation at once, if
+the process already gave a sign of life; it does not register the new one. This link only serves presence, never the address of a caller.
 
 | Client | One process has | What the bus can say |
 | --- | --- | --- |
@@ -205,13 +209,14 @@ Names of this kind that the bus already knew are listed apart, until it forgets 
 
 ## Migration Plan
 
-1. Automatic names do not change. A chosen name still reaches its session for 24 hours after the update.
-2. Tool servers of the previous version keep working: they send the identifier, and the server computes the address. They
-   send no sign of life, so the rule of 15 minutes applies to their sessions until their client restarts.
+1. Automatic names do not change. A chosen name still reaches its session for 24 hours after
+   the last contact made under this name, before the update.
+2. Tool servers of the previous version keep working: they send the identifier, or a name that the bus knows, and the server
+   computes the address. They send no sign of life, so the rule of 15 minutes applies to their sessions until their client restarts.
 3. Local name files are no longer read. They can be deleted one version later.
 
-Going back to the previous version is possible: it ignores the column and the tables that this version
-adds to the database, and delivers unread messages of archived conversations again. Erased conversations are only
+Going back to an earlier version is possible: it ignores the columns and the tables that it does not know. A version
+before 1.14.0 delivers the unread messages of archived conversations again; 1.14.0 and 1.15.0 do not. Erased conversations are only
 in the backups.
 
 ## Open Questions

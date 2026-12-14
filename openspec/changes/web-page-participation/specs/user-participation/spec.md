@@ -20,8 +20,8 @@ and its machine's wake daemon contacted the bus in the last minute.
 - **THEN** the page lists the sessions of this machine among those it cannot wake
 
 ### Requirement: The user can remind silent recipients
-The page SHALL offer to remind the recipients of an open question of the user, while its conversation is active: those that have not read it and, when
-everyone must answer, those that read it without replying. It names them beforehand as for a wake-up. A reminder
+The page SHALL offer to remind the recipients of an open question of the user, while the bus still delivers it: those that
+have not read it and, when everyone must answer, those that read it without replying. It names them beforehand as for a wake-up. A reminder
 presents the same question again and MUST NOT add a message to the conversation.
 
 #### Scenario: One reply is enough
@@ -31,6 +31,10 @@ presents the same question again and MUST NOT add a message to the conversation.
 #### Scenario: Everyone must answer
 - **WHEN** the user reminds a question that everyone must answer and one session has read it without replying
 - **THEN** this session receives the question again, marked as a reminder
+
+#### Scenario: Question older than the reply that opened its conversation again
+- **WHEN** a late reply opened an archived conversation again, and the user looks at the question sent before
+- **THEN** the page offers to send it again, not to remind it
 
 #### Scenario: Session that cannot be woken
 - **WHEN** a reminded session cannot be woken
