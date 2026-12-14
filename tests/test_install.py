@@ -143,6 +143,15 @@ class InstallTest(unittest.TestCase):
         for handlers in hooks["agent-bus-inbox"].values():
             self.assertIn("agent-bus-hook --client antigravity", handlers[0]["command"])
 
+    def test_uses_its_own_code_whatever_the_current_directory_is(self) -> None:
+        self.assertEqual(self.install("--port", "1").returncode, 0)
+        other = self.home / "other-clone"
+        (other / "agent_bus").mkdir(parents=True)
+        (other / "agent_bus/__init__.py").write_text("raise SystemExit('wrong code')\n")
+        script = self.clone / "scripts/install-client.sh"
+        result = subprocess.run([script, "--only", "claude"], env=self.env, cwd=other, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_refuses_to_touch_a_development_clone(self) -> None:
         self.assertEqual(self.install("--port", "1").returncode, 0)
         subprocess.run([*GIT, "switch", "-q", "-c", "feat/x"], cwd=self.clone, check=True)
