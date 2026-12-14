@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: A message leads to the box of its sender
-Each message SHALL show the title of the session that sent it, when it has one. Selecting the name of a session in a message
+Each message SHALL show the task or the title of the session that sent it, when it has one. Selecting the name of a session in a message
 MUST open the tab of this session.
 
 #### Scenario: From a message to its sender
@@ -12,12 +12,16 @@ MUST open the tab of this session.
 
 ### Requirement: Archived conversations can be hidden
 The page SHALL show an archived conversation at its place in the list, less visible than the others, with the word
-"Archived". One control MUST hide or show all the archived conversations, and the page MUST remember this choice. Writing
-in an archived conversation makes it active again.
+"Archived". One control MUST hide or show all the archived conversations, and the page MUST remember this choice. Hidden
+conversations MUST NOT mark a tab as new. Writing in an archived conversation makes it active again.
 
 #### Scenario: Hiding them
 - **WHEN** the user hides the archived conversations
 - **THEN** every tab shows active conversations only, and says how many are hidden
+
+#### Scenario: Link to a hidden conversation
+- **WHEN** the user hid the archived conversations, and opens the address of one of them
+- **THEN** its messages are shown, and the page says that it is archived
 
 #### Scenario: Opening the page again
 - **WHEN** the user hid the archived conversations, and opens the page the next day in the same browser
@@ -27,7 +31,35 @@ in an archived conversation makes it active again.
 - **WHEN** the user replies in an archived conversation
 - **THEN** it is shown as active, and the session receives the reply
 
+### Requirement: A message that will not be delivered says so
+The page SHALL say "Not read" on a message that nobody read and that the bus no longer delivers, because its conversation
+is archived, or became active again after it. It MUST NOT say so on a message to the user.
+
+#### Scenario: Message between agents
+- **WHEN** the user opens an archived conversation whose last message was never read
+- **THEN** this message says "Not read"
+
+#### Scenario: Message that can still be delivered
+- **WHEN** the recipient of a message sent an hour ago has not read it
+- **THEN** only the details of the conversation say so
+
+#### Scenario: Group where one session read it
+- **WHEN** one of the three recipients of an archived announcement has read it
+- **THEN** the announcement does not say "Not read"
+
 ## MODIFIED Requirements
+
+### Requirement: Everything can be marked as seen
+Each tab SHALL offer to mark all its messages as seen, at once and in every signed-in browser. When the page hides the
+archived conversations, their messages MUST stay as they are.
+
+#### Scenario: Only the titles were read
+- **WHEN** the user marks the tab `wiki` as seen
+- **THEN** none of its conversations is marked as new any more, and those of other topics do not change
+
+#### Scenario: Hidden conversations
+- **WHEN** the user hid the archived conversations, and marks the tab "All" as seen
+- **THEN** an archived conversation with a new message is still marked as new when the user shows it again
 
 ### Requirement: A session can be followed alone
 Selecting a session SHALL open a tab with the conversations in which it takes part. The user can keep all of them, only
@@ -91,4 +123,4 @@ stays there until the user answers or hides it, or for 30 days.
 
 ### Requirement: A session appears once
 **Reason**: The bus refuses callers that it cannot identify, so there is no unidentified name to group.
-**Migration**: None.
+**Migration**: None. A name of this kind that the bus already knew is listed apart, until the bus forgets it.

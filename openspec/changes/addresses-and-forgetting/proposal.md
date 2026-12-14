@@ -17,14 +17,15 @@ time for Claude Code, and 85% for Codex.
 2. People recognise a session by the **title** of its conversation.
 3. One writes to **a box**: a session, a topic, or everyone.
 4. **24 hours** after its last message, a conversation is **archived**: nothing of it is delivered any more, but it can be
-   read, and a reply makes it active again. What waits for the user is not archived.
+   read, and a reply makes it active again. What waits for the user is not archived, and their answer gives it 24 hours.
 5. **30 days** after its last message, a conversation is **erased**.
 6. A session is **open** as long as its client says so, every 30 seconds.
 
 ## What Changes
 
 - Automatic names become the addresses, as they are today: `claude@laptop:7ef62f95`.
-- The client always says which conversation calls a tool. For Claude Code, a hook writes it on each call. The bus refuses
+- The client always says which conversation calls a tool. For Claude Code, a hook tells it to the agent, which writes it in
+  each call, and another one corrects the calls. The bus refuses
   a call without it, instead of guessing.
 - `bus_register` no longer changes the name of a session. It keeps the folder and the task.
 - The `agent_id` setting, which gives one fixed name to every session, is ignored.

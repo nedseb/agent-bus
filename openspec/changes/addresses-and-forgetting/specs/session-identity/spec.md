@@ -20,7 +20,7 @@ Neither an agent nor the configuration can choose it.
 - **THEN** its folder and task are saved, its address does not change, and the answer says so
 
 ### Requirement: A message never goes to the wrong session
-When an address matches two sessions seen in the last 24 hours, the bus SHALL refuse the message and give a longer address for
+When an address matches two sessions that are not absent, the bus SHALL refuse the message and give a longer address for
 each of them, with its title and folder. A reply goes to the session that wrote the message, even then.
 
 #### Scenario: Two sessions with the same last characters
@@ -56,7 +56,7 @@ say why and what to do. It MUST NOT guess. Tools that only read what is common t
 - **THEN** nothing is sent, and the answer says that the client did not identify the conversation
 
 #### Scenario: Claude Code without its hook
-- **WHEN** Claude Code calls a tool and the hook of agent-bus is not installed
+- **WHEN** Claude Code calls a tool without saying its conversation, and the hook of agent-bus is not installed
 - **THEN** the call is refused, and the answer asks to run the installer again
 
 #### Scenario: List of sessions
@@ -101,6 +101,14 @@ conversation.
 #### Scenario: New conversation in the same window
 - **WHEN** the user of Claude Code runs `/clear`, and the new conversation calls a tool
 - **THEN** the call uses the address of the new conversation
+
+#### Scenario: Agent that writes the wrong conversation
+- **WHEN** an agent of Claude Code writes the identifier of another conversation in its call
+- **THEN** the hook replaces it, and the call uses the address of its own conversation
+
+#### Scenario: Auto mode of Claude Code
+- **WHEN** an agent in auto mode writes the identifier that it received at the start of its session
+- **THEN** the hook changes nothing, and the call is not stopped
 
 #### Scenario: Two Copilot chats in VS Code
 - **WHEN** two chats work at the same time, and each one calls a tool

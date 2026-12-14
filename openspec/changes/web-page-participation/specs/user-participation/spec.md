@@ -20,7 +20,7 @@ and its machine's wake daemon contacted the bus in the last minute.
 - **THEN** the page lists the sessions of this machine among those it cannot wake
 
 ### Requirement: The user can remind silent recipients
-The page SHALL offer to remind the recipients of an open question of the user: those that have not read it and, when
+The page SHALL offer to remind the recipients of an open question of the user, while its conversation is active: those that have not read it and, when
 everyone must answer, those that read it without replying. It names them beforehand as for a wake-up. A reminder
 presents the same question again and MUST NOT add a message to the conversation.
 

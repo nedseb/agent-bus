@@ -20,6 +20,10 @@ for the session.
 - **WHEN** the user of Claude Code runs `/clear`, then writes nothing
 - **THEN** the old conversation is offline at once, and the new one is not listed before its first contact
 
+#### Scenario: Conversation resumed where nothing gives a sign of life
+- **WHEN** a conversation closed for an hour is resumed in a client that sends no sign of life
+- **THEN** it is not shown offline, and the rule of 15 minutes applies
+
 #### Scenario: Wake-up beside an open window
 - **WHEN** a Claude Code session is at rest in an open window, and a wake-up of this session in the background ends
 - **THEN** it is still at rest, and not offline

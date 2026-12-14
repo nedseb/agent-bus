@@ -50,6 +50,10 @@ Tried with Claude Code 2.1.337 and 2.1.346 in a terminal, with a test server. Th
 conversation after `/clear`. The written argument does not appear in the calls recorded in the conversation, and a tool
 that the user did not allow stays refused.
 
+In its auto mode, Claude Code reviews a call before the hook changes it, then stops a call that changed. Since version
+1.13.1 (#100), the hook of the start of a session therefore tells the agent what to write in its calls. The hook of each
+call only corrects a call without the identifier, or with another one; auto mode can then ask the agent to send it again.
+
 The end of a conversation by `/clear` does not stop its background commands. Its watcher went on, took a message for the
 old conversation and woke the new one with it. This is corrected since version 1.12.1 (#96): the watcher stops when the
 hook of the new conversation runs. That correction finds the conversation of the window in a local file, so this
@@ -74,24 +78,30 @@ which agents already give. The process of the client, the last hook and the loca
 
 | State | When | What happens |
 | --- | --- | --- |
-| Active | less than 24 hours after the last message, or while it waits for the user | messages are delivered |
+| Active | less than 24 hours after the last message or the answer of the user, or while it waits for them | messages are delivered |
 | Archived | from 24 hours to 30 days | nothing is delivered; it can be read on request; a reply makes it active |
-| Erased | 30 days after the last message, waiting or not | it is gone; a reply is refused |
+| Erased | 30 days after the last message or the answer of the user, waiting or not | it is gone; a reply is refused |
 
-There is one clock, the last message of the conversation, and not one for each message. 24 hours is already the delay after
+There is one clock for a conversation, and not one for each message. 24 hours is already the delay after
 which a session no longer receives group messages. After a weekend, an agent starts again from the state of the repository,
 not from an instruction of Friday.
 
 What waits for the user is the exception: an approval requested on Friday still matters on Monday. The cost is that a
 wait forgotten by its agent stays at the top of the page until the user hides it, or for 30 days.
 
+The answer of the user restarts the clock. Otherwise the answer to a question of Friday would archive on Monday what the
+agent needs to go on: its hook says that the user wrote before it reads the messages. Hiding the question is not an answer.
+
+A wait reported without any request belongs to no conversation. It keeps active those of its session that were active when
+the session began to wait: what was already archived has nothing to do with the question.
+
 Messages sent before a reply made the conversation active again are not delivered. Otherwise a reply to an old
 announcement would send it again to everyone who had not read it.
 
 Today a message only knows the one that it answers, and finding its conversation means following the chain. Each message
 therefore gets the number of its conversation, filled for the existing ones at the first start. A new table keeps, for each
-conversation, the date of its last message, the date when it became active again, and who was already told that a message
-was not read. The state is computed from these dates at each reading, without a task that changes it.
+conversation, the date of its last message, the one of the last answer of the user, and the message that made it active
+again. Each message says whether its sender was already told that nobody read it. The state is computed from these dates at each reading, without a task that changes it.
 
 ### 5. Absent is not forgotten
 
@@ -103,9 +113,10 @@ one. It is delivered if the session comes back within 24 hours. The wake service
 
 ### 6. Erasing whole conversations
 
-All the replies go with the conversation, so that no half of it remains. The server does it at start and once a day.
-What the bus keeps of a forgotten session goes too: its title, topics,
-waits and notices. `history_days` changes the duration, and `0` keeps everything. Backups made by the user are not touched: they keep the
+All the replies go with the conversation, so that no half of it remains. The server does it at start, then every hour: a
+laptop that sleeps would rarely reach the end of a day. What the bus keeps of a forgotten session goes too: its title,
+topics, waits and notices. A session is not forgotten while it is open, nor while one of its conversations remains: the
+conversation still names it, and a reply can be for it. `history_days` changes the duration, and `0` keeps everything. Backups made by the user are not touched: they keep the
 erased messages until the user deletes them.
 
 A decision worth keeping belongs in an issue, a pull request or the instructions of the project.
@@ -166,6 +177,17 @@ In the other direction, a closed session stayed online about 15 minutes.
 
 *Alternative: a shorter delay without a sign of life.* Most wrong answers come from sessions at rest, so it would add some.
 
+### 10. Archived conversations in the page
+
+They stay at their place in the list, instead of a group at the end: their date already says where to look for them. When
+the user hides them, they do not mark a tab as new, and "Mark all as seen" leaves them alone: the user has not seen them.
+
+"Send again" puts the message back in the box to reply instead of sending it at once. The box already says when the
+message will be read, offers to wake the session, and shows a refusal.
+
+A session no longer appears under the bare name of its client, since the bus refuses callers that it cannot identify.
+Names of this kind that the bus already knew are listed apart, until it forgets them.
+
 ## Risks / Trade-offs
 
 - [The hook of Claude Code costs a short program at each call to the bus] → Only for the tools of agent-bus.
@@ -173,6 +195,8 @@ In the other direction, a closed session stayed online about 15 minutes.
 - [A client stops giving its identifier] → Its calls are refused with a clear reason, instead of using a wrong address.
 - [The user expects an old message to be delivered] → The page says that it was not read, and offers to send it again.
 - [Archived conversations fill the list] → One control hides them. Whether they are hidden at first is to try with the user.
+- [A conversation is opened again less than 90 seconds after its window closed, in a client that gives no sign of life] →
+  It is shown offline until its first contact after these 90 seconds.
 - [The computer sleeps, or the network is lost] → The sessions are shown offline, then open again within 30 seconds.
 - [A tool server is hung but alive, or its client was not recognised] → The first one is shown open, wrongly. Without a
   recognised process, the rule of 15 minutes stays.

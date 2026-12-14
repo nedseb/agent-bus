@@ -45,8 +45,8 @@ its name: the details compare the absence of a read receipt with `closed_at`.
 
 ### 3. Sessions that did not receive the question
 
-When the question is sent, the sessions of the target seen between 24 hours and 30 days ago are stored in
-`message_absent`. Computing them later would be wrong: a session that comes back would disappear from the list. Their
+When the question is sent, the absent sessions of the target that the bus still knows are stored in `message_absent`. They
+are erased with the question. Computing them later would be wrong: a session that comes back would disappear from the list. Their
 folder, task and last activity are read when displayed. They never receive the question.
 
 ### 4. Waking exactly what was announced
@@ -68,7 +68,8 @@ the message again, with "Reminder" in its text; the row is removed on delivery. 
 the page does not go backwards. Deleting the receipt would have been simpler, but would show "Not read yet" for a
 message that was read.
 
-The server refuses a reminder of the same question within a minute, against double clicks.
+The server refuses a reminder of the same question within a minute, against double clicks. It also refuses one in an
+archived conversation, whose messages are no longer delivered: there, the page already offers to send the question again.
 
 ### 6. What agents read
 
@@ -83,7 +84,7 @@ senders, it refers to the sender of each message. The reminder that no bus messa
 ### 7. Telling a session that it was placed or removed
 
 Table `topic_notices`, one row per session and topic, replaced by each change and removed once told, like
-`missed_notices`. The hook and the inbox tool show it; the watcher ignores it, since it would wake the session. Giving
+`missed_notices`, or when the bus forgets the session. The hook and the inbox tool show it; the watcher ignores it, since it would wake the session. Giving
 the choice back to the agent creates no notice.
 
 ### 8. Tests
@@ -96,7 +97,7 @@ As in the first change. The wake-up scenarios use an isolated bus with fake `cla
   the names are shown first, and a settled question is no longer delivered.
 - [An agent takes a message of the user for an approval] → Line on every channel. It remains an instruction, not a
   barrier, as the README already says of bus messages.
-- [The user forgets to settle their questions] → They move to "Older" after 24 hours without activity.
+- [The user forgets to settle their questions] → Their conversations are archived after 24 hours without a message.
 - [A hook of version 1.2 does not show the new notices] → The choice still applies; only the notice is missing.
 
 ## Migration Plan
