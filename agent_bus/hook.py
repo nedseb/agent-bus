@@ -145,8 +145,12 @@ def run_hook(
         return {}
     record_conversation(resolved_client, cfg, session_id, scope_key)
     if event_name == "SessionStart":
-        # Only to know at once which conversation the window shows: its first prompt will receive the messages
-        return {}
+        # The first prompt will receive the messages. Until then, the bus knows which conversation the window shows
+        argument = CLIENTS[resolved_client].call_argument if resolved_client in CLIENTS else ""
+        if not argument or from_subagent:
+            return {}
+        text = f'[agent-bus] In each call to an agent-bus tool, give {argument}="{session_id}": it says who calls.'
+        return {"hookSpecificOutput": {"hookEventName": event_name, "additionalContext": text}}
 
     bus = client or AgentBusClient(
         config_path=config_path,

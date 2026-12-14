@@ -133,7 +133,8 @@ The bus refuses a message to an address that no session has. If two active sessi
 message too, and gives a longer address for each of them.
 
 Every call must say which conversation makes it, otherwise the bus refuses it. Claude Code does not say it by itself: the
-installer adds a hook that writes it in each call to `agent-bus`. If a call is refused, run the installer again, then
+installer adds a hook that tells the agent what to write in its calls to `agent-bus`, and another one that corrects them.
+In auto mode, Claude Code can stop a corrected call and ask the agent to send it again. If a call is refused, run the installer again, then
 restart the session.
 
 In a terminal, `agent-bus-status` lists sessions with their state, and shows which ones are watching.
