@@ -22,7 +22,8 @@ from agent_bus.hook import run_hook
 from agent_bus.mcp_server import TOOLS, MCPBusServer
 from agent_bus.server import AgentBusHTTPServer
 from agent_bus.topics import UnknownTopic, normalize_topic, wakeable
-from agent_bus.wake_daemon import DEFAULT_ALLOWED_TOOLS, build_wake_prompt, queued_message_ids
+from agent_bus.wake_daemon import DEFAULT_ALLOWED_TOOLS
+from agent_bus.wake_text import build_wake_prompt, queued_message_ids
 from agent_bus.watch import format_messages, watch_once
 
 DAY = 86400.0

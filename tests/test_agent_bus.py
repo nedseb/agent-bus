@@ -27,7 +27,8 @@ from agent_bus.hook import run_hook
 from agent_bus.identity import resolve_agent_id, session_agent_id
 from agent_bus.mcp_server import MCPBusServer
 from agent_bus.server import AgentBusHTTPServer
-from agent_bus.wake_daemon import WakeDaemon, build_wake_prompt, queued_message_ids
+from agent_bus.wake_daemon import WakeDaemon
+from agent_bus.wake_text import build_wake_prompt, queued_message_ids
 from agent_bus.watch import (
     _claim_watcher_slot,
     _is_agent_bus_watch_process,
