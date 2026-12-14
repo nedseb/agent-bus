@@ -50,9 +50,10 @@ Tried with Claude Code 2.1.337 and 2.1.346 in a terminal, with a test server. Th
 conversation after `/clear`. The written argument does not appear in the calls recorded in the conversation, and a tool
 that the user did not allow stays refused.
 
-The end of a conversation by `/clear` does not stop its background commands. Its watcher then went on, took a message for
-the old conversation and woke the new one with it: the old one could no longer receive it. The hook of the end of a session
-says `clear`, so it can stop the watcher.
+The end of a conversation by `/clear` does not stop its background commands. Its watcher went on, took a message for the
+old conversation and woke the new one with it. This is corrected since version 1.12.1 (#96): the watcher stops when the
+hook of the new conversation runs. That correction finds the conversation of the window in a local file, so this
+information must outlive the files used for identity.
 
 Tried with Copilot CLI 1.0.125: `/clear` starts a new tool server, whose variable gives the new conversation.
 
@@ -113,6 +114,46 @@ groups: `#claude@…` would suggest that several sessions read it, or that one c
 `session-titles` keeps titles out of the list given to agents, to keep them out of the way. Without names, the title is
 what tells two sessions of one folder apart, so this choice is reversed. `share_titles` still keeps them private.
 
+### 9. A sign of life from the tool server
+
+`agent-bus-mcp` ends with its client: within 2 seconds in all the trials, even when the client is killed. It therefore
+sends a sign of life every 30 seconds, from its start. The bus considers the client closed after 90 seconds without one:
+two can be lost. It names the client process, not a conversation, because the tool server does not know the conversation
+before the first call, nor after `/clear`. The hooks and the tool calls name the same process, and so link it to its
+conversations. This link only serves presence, never the address of a caller.
+
+| Client | One process has | What the bus can say |
+| --- | --- | --- |
+| Claude Code, Copilot CLI | one conversation at a time: the last one that contacted the bus | the session is open |
+| Codex, Antigravity, OpenCode, Copilot in VS Code | several conversations | the client is open |
+
+In the second case, a watcher proves more: it listens for one conversation.
+
+A sign of life is not a contact. It changes neither the last contact nor what the session reported, and delivers nothing.
+Otherwise a session interrupted during its work would never be woken.
+
+An open session is not absent, however long it rests. An open client is not enough: agents would write to conversations
+closed for days. A contact more recent than the last sign of life counts as today, for 15 minutes: hooks can work while the
+tool server does not.
+
+The signs are kept in a new table, one row for each client process, so that a restart of the server does not show
+everyone offline. Rows without a sign for a day are deleted.
+
+*Measured*, over 24 hours on one machine, with few sessions, while comparing the bus with the files that clients keep:
+
+| | Open, but shown offline | With a watcher |
+| --- | --- | --- |
+| Claude Code (4 sessions) | 36% of the time, up to 9 h 38 min at once | 42% of the time |
+| Codex (1 session) | 85%, up to 6 h 29 min at once | never |
+| Antigravity (1 session) | 0% | 99% |
+
+In the other direction, a closed session stayed online about 15 minutes.
+
+*Alternative: read the files of the clients.* They name the open conversations, but they are internal and not documented. For
+8 hours, the one of Antigravity said that a conversation was closed while its watcher still ran: we do not know which was right.
+
+*Alternative: a shorter delay without a sign of life.* Most wrong answers come from sessions at rest, so it would add some.
+
 ## Risks / Trade-offs
 
 - [The hook of Claude Code costs a short program at each call to the bus] → Only for the tools of agent-bus.
@@ -120,21 +161,25 @@ what tells two sessions of one folder apart, so this choice is reversed. `share_
 - [A client stops giving its identifier] → Its calls are refused with a clear reason, instead of using a wrong address.
 - [The user expects an old message to be delivered] → The page says that it was not read, and offers to send it again.
 - [Archived conversations fill the list] → One control hides them. Whether they are hidden at first is to try with the user.
+- [The computer sleeps, or the network is lost] → The sessions are shown offline, then open again within 30 seconds.
+- [A tool server is hung but alive, or its client was not recognised] → The first one is shown open, wrongly. Without a
+  recognised process, the rule of 15 minutes stays.
+- [More requests] → Two per minute for each client, where a watcher makes thirty.
 - [A client behaves differently from what was tried] → The first tasks try each one, before the old way is removed.
 
 ## Migration Plan
 
 1. Automatic names do not change. A chosen name still reaches its session for 24 hours after the update.
-2. Tool servers of the previous version keep working: they send the identifier, and the server computes the address.
+2. Tool servers of the previous version keep working: they send the identifier, and the server computes the address. They
+   send no sign of life, so the rule of 15 minutes applies to their sessions until their client restarts.
 3. Local name files are no longer read. They can be deleted one version later.
 
-Going back to the previous version is possible: it ignores the column and the table that this version
+Going back to the previous version is possible: it ignores the column and the tables that this version
 adds to the database, and delivers unread messages of archived conversations again. Erased conversations are only
 in the backups.
 
 ## Open Questions
 
-- **Presence.** A session is absent 24 hours after its last contact. The watcher of Claude Code and Antigravity contacts the
-  bus every 2 seconds, so an open session with a watcher is never absent, while an open Codex session is absent after a
-  weekend. It loses nothing, but agents cannot start a conversation with it. A heartbeat would avoid it, and would show at
-  once which sessions are open. To decide with the measurements of issue #36.
+- **Codex after a weekend.** Its client is open, but its conversation is absent after 24 hours without contact: agents cannot
+  start a conversation with it. It loses nothing else. Saying which conversation is open would need an internal file of
+  Codex.

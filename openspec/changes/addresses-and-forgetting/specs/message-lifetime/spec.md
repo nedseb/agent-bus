@@ -76,13 +76,17 @@ and offer to send it again.
 - **THEN** the page says so in this conversation, with a button to send it again as a reply in the same conversation
 
 ### Requirement: An absent session keeps its topics
-A session is absent 24 hours after its last contact. `bus_list_agents` SHALL leave it out, and messages to a group are not
+A session is absent 24 hours after its last contact, unless it is open. `bus_list_agents` SHALL leave it out, and messages to a group are not
 for it. When it comes back, it MUST have the same address and the same topics. The bus forgets it 30 days after its last
 contact.
 
 #### Scenario: Back after a weekend
 - **WHEN** a session that had joined `#review` is resumed after three days
 - **THEN** it still follows `#review`, and one line says how many messages of this topic it missed
+
+#### Scenario: Open session at rest since Friday
+- **WHEN** a Claude Code session stayed open all the weekend without any contact
+- **THEN** on Monday, `bus_list_agents` lists it as open, and an agent can write to it
 
 #### Scenario: Absent session that waits for the user
 - **WHEN** a session has waited for the user since Friday, without any contact

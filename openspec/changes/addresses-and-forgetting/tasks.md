@@ -5,7 +5,7 @@ Each behavior starts with a test that fails without it. Each group is one pull r
 ## 1. Before coding
 
 - [ ] 1.1 Try the hook of Claude Code in VS Code: new conversation, `/clear`, resumed conversation, subagent
-- [x] 1.2 Try what becomes of the watcher after `/clear`, in a terminal: it goes on, so it must be stopped
+- [x] 1.2 Try what becomes of the watcher after `/clear`, in a terminal: it goes on, so it must be stopped (done in 1.12.1)
 - [x] 1.3 Try Copilot CLI after `/clear`: its environment variable gives the new conversation
 - [ ] 1.4 Try Antigravity in its editor: a call from a subagent, and from a resumed conversation
 - [x] 1.5 Measure the time that the hook adds to a call: 35 ms
@@ -14,9 +14,10 @@ Each behavior starts with a test that fails without it. Each group is one pull r
 
 - [ ] 2.1 Automatic names become the only addresses; a chosen name still reaches its session for 24 hours
 - [ ] 2.2 The hook of Claude Code writes the conversation on each call, in a small separate program; install it, and verify
-  `/clear`. The end of a conversation stops its watcher
+  `/clear`, and that its watcher still stops
 - [ ] 2.3 Refuse a call without a conversation, and an address shared by two sessions
-- [ ] 2.4 Remove chosen names, the fixed name, the search by process and the local files; `agent-bus-watch` asks for `--agent-id`
+- [ ] 2.4 Remove chosen names, the fixed name, and the use of the process and of local files for identity;
+  `agent-bus-watch` asks for `--agent-id`
 - [ ] 2.5 Titles in `bus_list_agents`; verify `share_titles`
 
 ## 3. Archiving and erasing
@@ -27,16 +28,26 @@ Each behavior starts with a test that fails without it. Each group is one pull r
 - [ ] 3.4 Absent sessions: refuse a new conversation, accept a reply, keep the topics; verify a return after three days
 - [ ] 3.5 Erase conversations and forget sessions after 30 days; verify `history_days`, and a long conversation still active
 
-## 4. The page
+## 4. Presence
 
-- [ ] 4.1 The title beside the client in a message, and a link to the box of the session; verify in a browser
-- [ ] 4.2 Sent and received in the tab of a session; verify in a browser, at 360 pixels too
-- [ ] 4.3 Archived conversations: less visible, hidden with one control; try it with the user, who then chooses the default
-- [ ] 4.4 "Not read" and "Send again"; what waits for the user stays first after a day; verify in a browser
+- [ ] 4.1 The tool server sends a sign of life every 30 seconds, named after the client process; it never delays a tool call, nor
+  fails when the bus is stopped
+- [ ] 4.2 Link a process to its conversations through hooks and calls; verify `/clear`, and two windows on one conversation
+- [ ] 4.3 One state for the page, `bus_list_agents` and `agent-bus-status`: open, client open, offline; verify that the wake
+  service still wakes a session interrupted during its work
+- [ ] 4.4 An open session is not absent after 24 hours
+- [ ] 4.5 Measure again for a day with the recorder of issue #36; correct `GLOSSARY.md`, which avoids "open" and "presence"
 
-## 5. End
+## 5. The page
 
-- [ ] 5.1 Correct `web-page-participation` and `GLOSSARY.md`
-- [ ] 5.2 README, `make ci`, and release notes that start with the end of chosen names and the erasing. No `!` in the commits: the
+- [ ] 5.1 The title beside the client in a message, and a link to the box of the session; verify in a browser
+- [ ] 5.2 Sent and received in the tab of a session; verify in a browser, at 360 pixels too
+- [ ] 5.3 Archived conversations: less visible, hidden with one control; try it with the user, who then chooses the default
+- [ ] 5.4 "Not read" and "Send again"; what waits for the user stays first after a day; verify in a browser
+
+## 6. End
+
+- [ ] 6.1 Correct `web-page-participation` and `GLOSSARY.md`
+- [ ] 6.2 README, `make ci`, and release notes that start with the end of chosen names and the erasing. No `!` in the commits: the
   version stays 1.x
-- [ ] 5.3 Review by two other agents, then archive
+- [ ] 6.3 Review by two other agents, then archive
