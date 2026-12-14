@@ -1476,6 +1476,18 @@ class TestAgentBus(unittest.TestCase):
                 out, _ = watcher.communicate(timeout=10)
                 self.assertIn("still here", out)
 
+    def test_the_watcher_goes_on_when_the_conversation_of_the_window_is_not_known(self) -> None:
+        mine = "0f0f0f0f-1111-4222-8333-444444444444"
+        self.window_hook("claude", mine, "UserPromptSubmit")
+        name = session_agent_id("claude", mine)
+        watcher = self.watch_window("claude", name)
+        for path in self.cfg_path.parent.glob("*.sessions"):
+            path.unlink()
+        time.sleep(0.6)
+        self.db.send_message("codex@h:x", name, "still here")
+        out, _ = watcher.communicate(timeout=10)
+        self.assertIn("still here", out)
+
     def test_a_conversation_that_starts_does_not_take_its_messages(self) -> None:
         session = "0e0e0e0e-1111-4222-8333-444444444444"
         name = session_agent_id("claude", session)

@@ -256,7 +256,8 @@ def main() -> None:
 
     def has_left() -> bool:
         """Tell whether the window shows another conversation, after `/clear` for example."""
-        return bool(conversation) and window_conversation(inferred_client, cfg, scope) != conversation
+        shown = window_conversation(inferred_client, cfg, scope)
+        return bool(conversation and shown) and shown != conversation
 
     stop_event = threading.Event()
     previous_sigterm = signal.getsignal(signal.SIGTERM)
