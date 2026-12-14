@@ -40,11 +40,11 @@ function shortTitle(title) {
  * Return { client, name, text } for every known identifier. The name is the task of the session, or the title of its
  * conversation, or its folder and when the bus first saw it, which `when` writes.
  */
-export function sessionNames(agents, { when, unidentified }) {
+export function sessionNames(agents, { when }) {
   const names = new Map();
   for (const [id, agent] of Object.entries(agents)) {
     const place = `${agent.folder || agent.machine}, ${when(agent.since)}`;
-    names.set(id, agent.task || shortTitle(agent.title) || (agent.identified ? place : unidentified));
+    names.set(id, agent.task || shortTitle(agent.title) || place);
   }
   // Names that several sessions of a client share
   const shared = () => {
@@ -92,6 +92,12 @@ export function peopleNames(ids, names, agents) {
       return [id, { client, detail: clients.get(client).size > 1 ? name : "" }];
     }),
   );
+}
+
+/** Say which session wrote a message, beside its client: its name when it has a real one, or when the client is not enough. */
+export function besideClient(id, people, names, agents) {
+  const { task, title } = agents[id] ?? {};
+  return task || title ? names.get(id).name : (people.get(id)?.detail ?? "");
 }
 
 /** Join names in a sentence, as "2 Claude and Codex". */
@@ -285,6 +291,15 @@ export function replyTarget({ messages, questions }, to, { agents }) {
   const question = questions.filter(({ agent }) => wrote(agent)).at(-1);
   const last = messages.filter(({ from }) => wrote(from)).at(-1) ?? messages.at(-1);
   return { message: question?.message ?? last.id, answers: question !== undefined };
+}
+
+/** Return to whom the user can send again a message of theirs that nobody read, or "". */
+export function resendTo({ id, from, to, undelivered }, messages, data) {
+  if (from !== USER || !undelivered) return "";
+  const current = (target) => (isGroup(target) ? target : currentId(target, data));
+  const recipient = current(to);
+  const again = messages.some((other) => other.id > id && other.from === USER && current(other.to) === recipient);
+  return again ? "" : (recipient ?? "");
 }
 
 /**

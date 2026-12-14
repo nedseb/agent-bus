@@ -71,7 +71,8 @@ class LifetimeTest(unittest.TestCase):
             return feed.state(conn, ("all", ""), number, 50)
 
     def group(self, number: int) -> str:
-        return str(self.state(number)["open"]["group"])
+        found = self.state(number)["open"]
+        return "archived" if found["archived"] else str(found["group"])
 
 
 class ArchiveTest(LifetimeTest):
@@ -151,7 +152,7 @@ class WaitForUserTest(LifetimeTest):
         self.later(63)
         with self.db.transaction() as conn:
             user_waits.hide(conn, None, reply)
-        self.assertEqual(self.group(request), "older")
+        self.assertEqual(self.group(request), "archived")
         self.assertEqual(self.inbox(A), [])
 
     def test_answer_of_the_user_gives_a_day(self) -> None:
@@ -350,7 +351,7 @@ class UnreadTest(LifetimeTest):
         self.later(25)
         (message,) = self.db.take_unread(A)
         self.assertIn("1 of 2", unread_lines([message]))
-        self.assertEqual(self.group(request), "older")
+        self.assertEqual(self.group(request), "archived")
         self.assertEqual(self.state(request)["open"]["pending"], [])
 
     def test_answered_or_closed_request(self) -> None:

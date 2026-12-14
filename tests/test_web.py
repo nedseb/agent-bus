@@ -415,7 +415,6 @@ class FeedTest(WebTestCase):
                 "task": "docs",
                 "title": "",
                 "since": first,
-                "identified": True,
             },
         )
         self.assertIn("claude@h:old", state["agents"])  # old messages still need its name

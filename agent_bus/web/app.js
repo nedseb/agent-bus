@@ -5,6 +5,7 @@ import { format, inline, plainText } from "./format.js";
 import {
   address,
   approvalEntries,
+  besideClient,
   decisionsAwaited,
   delivery,
   firstLines,
@@ -19,6 +20,7 @@ import {
   recipientOf,
   replyChoices,
   replyTarget,
+  resendTo,
   sessionNames,
   sessionsAwaiting,
   stops,
@@ -47,6 +49,9 @@ const wide = matchMedia("(min-width: 801px)"); // the list and a conversation si
 
 let place = readAddress(location.hash); // the selected tab, and what is open: "message/12", "wait/3", "new" or null
 let followed = null; // session that has its own tab
+let part = "session"; // what the tab of a session shows: everything, or only what it "sent" or "received"
+let archived = localStorage.getItem("archived") !== "hidden"; // whether the list shows archived conversations
+let chosen = false; // the user just changed what the list shows: what appears is not new
 let data = null; // last state received
 let shown = null; // tab and open message that `data` answers to
 let names = new Map();
@@ -115,6 +120,8 @@ const agentFacts = (id) => {
   ];
 };
 
+/** Return the address of the tab of a session, or null for the user and for a session that the bus forgot. */
+const tabOf = (id) => data.agents[id] && address({ kind: "session", value: data.agents[id].session }, wide.matches ? place.open : null);
 const textOf = (id) => names.get(id)?.text ?? id;
 const clientOf = (id) => names.get(id)?.client ?? id;
 const about = (ids) => ids.map((id) => [id, names.get(id), data.agents[id]?.session]); // to build again when a name changes
@@ -254,18 +261,18 @@ function heroElement(entry, large) {
 const allLabel = ({ to }) => to === "all" && [h("span", { class: "all" }, t("toAll")), " "];
 
 function rowElement(conversation) {
-  const { id, to, title, last_subject: subject, topic, group, unseen, at } = conversation;
+  const { id, to, title, last_subject: subject, topic, group, archived: old, unseen, at } = conversation;
   const key = `message/${id}`;
   const running = group === "running";
   const text = (running && progress(conversation, names, data.agents, t, language)) || who(conversation, names, data.agents, t, language);
   const { answered, missing } = stops(conversation, names, data.agents, t);
-  const content = [title, subject, topic, to, group, unseen > 0, at, text, answered, missing.length, isOpen(key), keyOf(place.tab), when(at)];
+  const content = [title, subject, topic, to, group, old, unseen > 0, at, text, answered, missing.length, isOpen(key), keyOf(place.tab), when(at)];
   return keep(`row ${key}`, content, () => {
     const track = [...Array(Math.min(answered, 6)).fill(false), ...missing.map(() => true)];
     return h(
       "a",
       {
-        class: `${running ? "run" : "row"} ${lineColor(topic)}${unseen ? " new" : ""}${to === "all" ? " wide" : ""}`,
+        class: `${running ? "run" : "row"} ${lineColor(topic)}${unseen ? " new" : ""}${to === "all" ? " wide" : ""}${old ? " archived" : ""}`,
         href: address(place.tab, key),
         "data-key": key,
         "aria-current": isOpen(key),
@@ -276,7 +283,7 @@ function rowElement(conversation) {
       running &&
         missing.length > 0 &&
         h("span", { class: "track", "aria-hidden": "true" }, track.map((miss, i) => [i > 0 && h("b", { class: miss ? "gap" : "" }), h("i", { class: miss ? "miss" : "" })])),
-      h("span", { class: "who" }, allLabel(conversation), text),
+      h("span", { class: "who" }, old && `${t("archived")} · `, allLabel(conversation), text),
     );
   });
 }
@@ -295,12 +302,47 @@ function sessionHeader() {
   );
 }
 
+/** Choose between what the session of this tab sent, what it received, and both. */
+function partChoice() {
+  const choose = (value) => () => {
+    part = value;
+    limit = FINISHED;
+    list.scrollTop = 0;
+    ask();
+  };
+  const parts = [["session", t("partAll")], ["sent", t("partSent")], ["received", t("partReceived")]];
+  return keep("parts", part, () =>
+    h(
+      "div",
+      { class: "parts", role: "group", "aria-label": t("partLabel") },
+      parts.map(([value, label]) => h("button", { type: "button", "aria-pressed": String(value === part), onclick: choose(value) }, label)),
+    ),
+  );
+}
+
+/** Title the recent conversations, with the control that hides or shows the archived ones. */
+function recentHeading() {
+  const toggle = () => {
+    archived = !archived;
+    localStorage.setItem("archived", archived ? "shown" : "hidden");
+    ask();
+  };
+  return keep("heading recent", [archived, data.archived], () =>
+    h(
+      "div",
+      { class: "heading" },
+      h("h2", {}, t("recent")),
+      data.archived > 0 && h("button", { type: "button", class: "quiet", onclick: toggle }, t(archived ? "hideArchived" : "showArchived", { n: data.archived })),
+    ),
+  );
+}
+
 function renderList() {
   const awaited = approvalEntries(data, place.tab);
-  const groups = { running: [], recent: [], older: [] };
+  const groups = { running: [], recent: [] };
   for (const conversation of data.conversations) groups[conversation.group]?.push(conversation);
   const content = [];
-  if (place.tab.kind === "session") content.push(sessionHeader());
+  if (place.tab.kind === "session") content.push(sessionHeader(), partChoice());
   if (awaited.length > 1) {
     content.push(heading("approvals", t(awaited.some((entry) => entry.question) ? "awaitedCount" : "approvalCount", { n: awaited.length })));
   }
@@ -310,19 +352,13 @@ function renderList() {
     content.push(keep("mark seen", null, () => h("button", { type: "button", class: "quiet", onclick: markTabSeen }, t("markSeen"))));
   }
   if (groups.running.length) content.push(heading("running", t("running")), groups.running.map(rowElement));
-  if (groups.recent.length) {
+  if (groups.recent.length || data.archived) {
     const recent = keep("recent", null, () => h("div", { class: "rows" }));
     sync(recent, groups.recent.map(rowElement));
-    content.push(heading("recent", t("recent")), recent);
+    content.push(recentHeading(), recent);
   }
   if (data.more) content.push(keep("more", null, () => h("button", { type: "button", class: "quiet", onclick: showOlder }, t("showOlder"))));
-  if (groups.older.length) {
-    const group = keep("older", null, () => h("details", { class: "older" }, h("summary"), h("div")));
-    group.firstChild.textContent = t("older", { n: groups.older.length });
-    sync(group.lastChild, groups.older.map(rowElement));
-    content.push(group);
-  }
-  if (!data.conversations.length && !awaited.length) {
+  if (!data.conversations.length && !awaited.length && !data.archived) {
     const text = t(place.tab.kind === "all" ? "emptyAll" : "emptyTab");
     content.push(keep("empty", text, () => h("p", { class: "about" }, text)));
   }
@@ -368,8 +404,9 @@ function recipient(message, people, crowd) {
   return crowd && t("toPerson", { name: detail ? `${client} (${detail})` : client });
 }
 
-function messageElement(message, { subject, people, crowd, next }) {
-  const { client, detail } = people.get(message.from);
+function messageElement(message, { subject, people, crowd, next, beside, links, resend }) {
+  const { client } = people.get(message.from);
+  const target = recipient(message, people, crowd);
   const short = firstLines(message.body);
   const whole = short === null || expanded.has(message.id);
   const toggle = () => {
@@ -386,14 +423,15 @@ function messageElement(message, { subject, people, crowd, next }) {
       h(
         "div",
         { class: "by" },
-        h("strong", { title: message.from }, client),
-        detail && h("span", {}, detail),
-        h("span", {}, recipient(message, people, crowd)),
+        // The name of a session leads to its tab
+        h(links.from ? "a" : "span", { class: "author", href: links.from, title: message.from }, h("strong", {}, client), beside && h("span", {}, beside)),
+        target && h(links.to ? "a" : "span", { href: links.to }, target),
         timeElement(message.created_at, true),
       ),
       subject && h("h3", {}, elements(inline(message.subject))),
       h("div", { class: "text" }, blocks(format(whole ? message.body : short))),
       short !== null && h("button", { type: "button", "aria-expanded": String(whole), onclick: toggle }, t(whole ? "showLess" : "showMore")),
+      message.undelivered && h("p", { class: "unread" }, t("notRead"), resend && h("button", { type: "button", onclick: resend }, t("sendAgain"))),
     ),
   );
 }
@@ -436,12 +474,13 @@ const backLink = () =>
 const titleElement = (text) => keep("title", text, () => h("h2", { id: "subject", tabindex: "-1" }, elements(inline(text))));
 
 function conversationContent(conversation) {
-  const { to, title, topic, messages } = conversation;
+  const { to, title, topic, messages, archived: old } = conversation;
   const state = [topic, progress(conversation, names, data.agents, t, language)].filter(Boolean).join(" · ");
   const content = [backLink(), titleElement(title)];
   if (state || to === "all") {
     content.push(keep("state", [state, topic, to], () => h("p", { class: `state ${lineColor(topic)}` }, allLabel(conversation), state)));
   }
+  if (old) content.push(keep("archived", null, () => h("p", { class: "about" }, h("strong", {}, t("archived")), ` · ${t("archivedHelp")}`)));
   if (!messages) return [...content, keep("loading", null, () => h("p", { class: "about" }, t("loading")))];
 
   content.push(...conversation.approvals.map((approval) => approvalBox(approval.agent, { reply: approval.reply })));
@@ -465,8 +504,12 @@ function conversationContent(conversation) {
       if (message.subject) subject = message.subject;
       const next = index < messages.length - 1 ? "" : ends.length ? "before" : "last";
       const { seen, status, ...written } = message;
-      const context = [changes, next, crowd, people.get(message.from), people.get(message.to), expanded.has(message.id), when(message.created_at, true)];
-      return keep(`message ${message.id}`, [written, context], () => messageElement(message, { subject: changes, people, crowd, next }));
+      const beside = besideClient(message.from, people, names, data.agents);
+      const links = { from: tabOf(message.from), to: tabOf(message.to) };
+      const again = resendTo(message, messages, data);
+      const context = [changes, next, crowd, people.get(message.from), people.get(message.to), beside, links, again, expanded.has(message.id), when(message.created_at, true)];
+      const resend = again && (() => sendAgain(conversation.id, message, again));
+      return keep(`message ${message.id}`, [written, context], () => messageElement(message, { subject: changes, people, crowd, next, beside, links, resend }));
     }),
     ends.map(({ key, text, client, kind }, index) => missingElement(key, text, client, index === ends.length - 1, kind)),
   );
@@ -591,6 +634,18 @@ function writeForm(key, { label, choices, proposed, options, follows, warns }) {
   return form;
 }
 
+/** Put a message that nobody read in the box to reply: the user sees when it will be read before they send it. */
+function sendAgain(conversation, message, to) {
+  const key = `message/${conversation}`;
+  const draft = drafts.get(key);
+  const text = [draft.text.trim(), message.body].filter(Boolean).join("\n\n");
+  Object.assign(draft, { text, to, expects: message.expects_reply, wake: false });
+  render();
+  const area = talk.querySelector(".write textarea");
+  area.scrollIntoView({ block: "center" });
+  area.focus({ preventScroll: true });
+}
+
 async function send(key, draft, message) {
   if (draft.sending) return;
   Object.assign(draft, { sending: true, error: "" });
@@ -664,7 +719,7 @@ function renderTalk(working) {
 function render() {
   if (!data) return;
   day = new Date().toDateString();
-  names = sessionNames(data.agents, { when: (time) => t("firstSeen", { time: when(time, true) }), unidentified: t("unidentified") });
+  names = sessionNames(data.agents, { when: (time) => t("firstSeen", { time: when(time, true) }) });
   names.set(USER, { client: t("you"), name: "", text: t("you") });
   const top = list.getBoundingClientRect().top;
   // At the top, what is new pushes the rest down; lower, the entries being read stay where they are
@@ -739,7 +794,7 @@ async function reportSeen() {
 }
 
 async function markTabSeen() {
-  if (await attempt(() => call("/web/seen", { view: viewName(), last: data.last }))) poll();
+  if (await attempt(() => call("/web/seen", { view: viewName(), last: data.last, archived }))) poll();
 }
 
 // Talking to the bus
@@ -779,7 +834,7 @@ async function attempt(action) {
   }
 }
 
-const viewName = () => (place.tab.kind === "all" ? "all" : `${place.tab.kind}:${place.tab.value}`);
+const viewName = () => (place.tab.kind === "all" ? "all" : `${place.tab.kind === "session" ? part : place.tab.kind}:${place.tab.value}`);
 
 function schedule(delay) {
   clearTimeout(timer);
@@ -794,7 +849,7 @@ async function poll() {
   const timeout = setTimeout(() => current.abort(), 10000);
   try {
     const open = openNumber();
-    const query = `view=${encodeURIComponent(viewName())}&limit=${limit}${open === null ? "" : `&open=${open}`}`;
+    const query = `view=${encodeURIComponent(viewName())}&limit=${limit}&archived=${Number(archived)}${open === null ? "" : `&open=${open}`}`;
     const response = await call(`/web/state?${query}`, null, { signal: current.signal, headers: etag ? { "If-None-Match": etag } : {} });
     if (current !== request) return;
     setLost(false);
@@ -842,15 +897,23 @@ function receive(next, asked) {
     showTab();
   }
   if (opened) startReading(false);
-  if (before && !moved) announce(before);
+  if (before && !moved && !chosen) announce(before);
+  chosen = false;
   reportSeen();
   notifyApprovals();
 }
 
+/** Ask for another list at once, after the user chose what it shows. */
+function ask() {
+  chosen = true;
+  etag = "";
+  render();
+  poll();
+}
+
 function showOlder() {
   limit += FINISHED;
-  etag = "";
-  poll();
+  ask();
 }
 
 function setLost(lost) {
@@ -970,7 +1033,7 @@ function go() {
   if (place.tab.kind === "session") followed = place.tab.value;
   if (!data) return;
   for (const id of ["sessions", "settings"]) $(id).hidePopover();
-  if (!sameTab(before.tab, place.tab)) limit = FINISHED;
+  if (!sameTab(before.tab, place.tab)) [limit, part] = [FINISHED, "session"];
   etag = "";
   render();
   if (before.open !== place.open) {

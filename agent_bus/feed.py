@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import sqlite3
 import time
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable
 from typing import Any
 
 from . import conversations, presence, topics, user_waits
@@ -18,11 +18,10 @@ from .user import USER
 
 FINISHED = 50  # conversations where nothing is expected, until the user asks for more
 LISTED_SECONDS = 30 * 86400.0  # sessions never sign off: those not seen for longer are not listed
-_SAME_DAY = 86400.0
 _BASELINE = 0  # row of `user_seen` that says that the first sign-in was handled
 
 Row = sqlite3.Row
-View = tuple[str, str]  # 'all', 'topic', 'session' or 'conversation', and which one
+View = tuple[str, str]  # as `conversations.in_view` reads it
 
 
 def mark_existing_seen(conn: sqlite3.Connection, now: float) -> None:
@@ -34,13 +33,14 @@ def mark_existing_seen(conn: sqlite3.Connection, now: float) -> None:
         )
 
 
-def mark_seen(conn: sqlite3.Connection, view: View, last: int, now: float) -> None:
+def mark_seen(conn: sqlite3.Connection, view: View, last: int, now: float, archived: bool = True) -> None:
     """Count every message of a view as seen, up to the last one that the page received.
 
-    An agent that wrote to the user then knows that they read it.
+    Without `archived`, the page hides the archived conversations: the user has not seen them. An agent that wrote to the user then knows that they read it.
     """
-    _, _, aliases = _sessions(conn, now)
-    shown = conversations.in_view(conn, conversations.every(conn, now), *view, aliases)
+    shown = [
+        c for c in conversations.in_view(conn, conversations.every(conn, now), *view) if archived or not c.archived
+    ]
     new = [m for c in shown for m in c.messages if not m["seen"] and m["id"] <= last]
     conn.executemany(
         "INSERT OR IGNORE INTO user_seen (message_id, seen_at) VALUES (?, ?)", [(m["id"], now) for m in new]
@@ -52,9 +52,12 @@ def mark_seen(conn: sqlite3.Connection, view: View, last: int, now: float) -> No
 
 
 def _messages(conn: sqlite3.Connection, conversation: Conversation) -> list[dict[str, Any]]:
+    reopened_by = conn.execute("SELECT reopened_by FROM conversations WHERE id = ?", (conversation.id,)).fetchone()
     found = []
     for known in conversation.messages:
         row = conn.execute("SELECT * FROM messages WHERE id = ?", (known["id"],)).fetchone()
+        status = message_status(conn, row)
+        too_late = conversation.archived or (reopened_by is not None and row["id"] < reopened_by["reopened_by"])
         found.append(
             {
                 "id": row["id"],
@@ -66,45 +69,21 @@ def _messages(conn: sqlite3.Connection, conversation: Conversation) -> list[dict
                 "expects_reply": row["expects_reply"],
                 "awaiting_user": row["awaiting_user"] == user_waits.WAITS,
                 "seen": bool(known["seen"]),
-                "status": message_status(conn, row),
+                "status": status,
+                # Nobody read it, and the bus no longer delivers it. The user reads theirs here
+                "undelivered": too_late and status["read"] == 0 and row["to_agent"] != USER,
             }
         )
     return found
 
 
-def _twins(rows: Iterable[Row]) -> dict[str, str]:
-    """Return the sessions that also appear under the plain name of their client, because their hooks do not run.
-
-    Only one session of this client may be known in this folder, and seen at most a day apart: otherwise nothing says
-    which one it is.
-    """
-    places: dict[tuple[str, str, str], set[str]] = {}
-    plain = {}
-    seen: dict[str, float] = {}
-    for row in rows:
-        place = (row["client_type"], row["hostname"], row["repo"])
-        seen[row["session_key"]] = max(float(row["last_seen"]), seen.get(row["session_key"], 0.0))
-        if row["session_key"] != row["agent_id"]:
-            places.setdefault(place, set()).add(row["session_key"])
-        elif _is_plain(row) and row["repo"]:
-            plain[str(row["session_key"])] = place
-    twins = {key: next(iter(places[place])) for key, place in plain.items() if len(places.get(place, ())) == 1}
-    return {key: twin for key, twin in twins.items() if abs(seen[key] - seen[twin]) < _SAME_DAY}
-
-
-def _is_plain(row: Row) -> bool:
-    return bool(row["agent_id"] == f"{row['client_type']}@{row['hostname']}")
-
-
-def _sessions(conn: sqlite3.Connection, now: float) -> tuple[dict[str, Any], dict[str, list[Row]], dict[str, str]]:
-    """Return every known name, the names of each recent session (the last used at the end), and the sessions that
-    appear twice."""
+def _sessions(conn: sqlite3.Connection, now: float) -> tuple[dict[str, Any], dict[str, list[Row]]]:
+    """Return every known name, and the names of each recent session (the last used at the end)."""
     rows = conn.execute("SELECT * FROM agents ORDER BY last_seen, registered_at").fetchall()
     still_open = presence.read(conn, now).open_sessions
     recent = [
         row for row in rows if float(row["last_seen"]) >= now - LISTED_SECONDS or row["session_key"] in still_open
     ]
-    aliases = _twins(recent)
     titles = {row["session_key"]: row["title"] for row in conn.execute("SELECT * FROM session_titles")}
     since: dict[str, float] = {}  # when the bus first saw each session
     for row in rows:
@@ -119,17 +98,13 @@ def _sessions(conn: sqlite3.Connection, now: float) -> tuple[dict[str, Any], dic
             "task": row["task"],
             "title": titles.get(row["session_key"], ""),
             "since": since[row["session_key"]],
-            "identified": not (_is_plain(row) and row["session_key"] == row["agent_id"]),
         }
         for row in rows
     }
     sessions: dict[str, list[Row]] = {}
     for row in recent:
         sessions.setdefault(row["session_key"], []).append(row)
-    for other, key in aliases.items():
-        names[other] = names[sessions[key][-1]["agent_id"]]
-        sessions[key][:0] = sessions.pop(other)
-    return dict(sorted(names.items())), sessions, aliases
+    return dict(sorted(names.items())), sessions
 
 
 def _session(
@@ -149,14 +124,12 @@ def _session(
     }
 
 
-def _last_messages(
-    conn: sqlite3.Connection, found: Iterable[Conversation], aliases: Mapping[str, str]
-) -> dict[str, dict[str, Any]]:
+def _last_messages(conn: sqlite3.Connection, found: Iterable[Conversation]) -> dict[str, dict[str, Any]]:
     """Return the last message that each session wrote."""
     last: dict[str, tuple[Row, int]] = {}
     for conversation in found:
         for message in conversation.messages:
-            key = aliases.get(message["from_key"], message["from_key"])
+            key = message["from_key"]
             if key not in last or last[key][0]["id"] < message["id"]:
                 last[key] = (message, conversation.id)
     return {
@@ -165,13 +138,10 @@ def _last_messages(
     }
 
 
-def _context(
-    conn: sqlite3.Connection, found: list[Conversation], session: str, aliases: Mapping[str, str]
-) -> dict[str, Any]:
+def _context(conn: sqlite3.Connection, found: list[Conversation], session: str) -> dict[str, Any]:
     """Return what helps the user to understand the question of a session: its topics and its last conversations."""
-    latest = sorted(
-        conversations.in_view(conn, found, "session", session, aliases), key=lambda c: (c.at, c.id), reverse=True
-    )
+    its_own = conversations.of_session(conn, found, session, announcements=False)
+    latest = sorted(its_own, key=lambda c: (c.at, c.id), reverse=True)
     return {
         "topics": topics.member_topics(conn, session),
         "conversations": [
@@ -200,36 +170,39 @@ def _messages_to_user(found: Iterable[Conversation]) -> list[dict[str, Any]]:
     return messages
 
 
-def state(conn: sqlite3.Connection, view: View, opened: int | None, limit: int) -> dict[str, Any]:
+def state(
+    conn: sqlite3.Connection, view: View, opened: int | None, limit: int, archived: bool = True
+) -> dict[str, Any]:
     """Return everything the page shows: the conversations of a view, and the messages of the `opened` one.
 
     Finished conversations are limited in number; those where something is expected are all there.
+    Without `archived`, the archived conversations are only counted.
     """
     now = time.time()
-    agents, sessions, aliases = _sessions(conn, now)
+    agents, sessions = _sessions(conn, now)
     found = conversations.every(conn, now)
     signs = presence.read(conn, now)
-    waits = [wait | _context(conn, found, wait["session"], aliases) for wait in user_waits.shown(conn)]
+    waits = [wait | _context(conn, found, wait["session"]) for wait in user_waits.shown(conn)]
     waiting = [c for c in found if c.awaited_since() is not None]
 
     def marks(topic: str | None) -> dict[str, Any]:
         """Return the marks of the tab of a topic, or of the one that shows everything."""
         return {
-            "unseen": sum(c.unseen for c in found if topic in (None, c.topic)),
+            "unseen": sum(c.unseen for c in found if topic in (None, c.topic) and (archived or not c.archived)),
             "waiting": any(topic in (None, c.topic) for c in waiting)
             or any(topic is None or topic in wait["topics"] for wait in waits),
         }
 
-    groups: dict[str, list[Conversation]] = {"approval": [], "running": [], "recent": [], "older": []}
-    for conversation in sorted(
-        conversations.in_view(conn, found, *view, aliases), key=lambda c: (c.at, c.id), reverse=True
-    ):
-        groups[conversation.group()].append(conversation)
+    groups: dict[str, list[Conversation]] = {"approval": [], "running": [], "recent": []}
+    shown = conversations.in_view(conn, found, *view)
+    for conversation in sorted(shown, key=lambda c: (c.at, c.id), reverse=True):
+        if archived or not conversation.archived:
+            groups[conversation.group()].append(conversation)
     groups["approval"].sort(key=lambda c: c.awaited_since() or 0.0)
     more = len(groups["recent"]) > limit
     groups["recent"] = groups["recent"][:limit]
-    selected = conversations.in_view(conn, found, "conversation", str(opened), aliases) if opened is not None else []
-    last = _last_messages(conn, found, aliases)
+    selected = conversations.in_view(conn, found, "conversation", str(opened)) if opened is not None else []
+    last = _last_messages(conn, found)
     return {
         "agents": agents,
         "sessions": sorted(
@@ -245,6 +218,7 @@ def state(conn: sqlite3.Connection, view: View, opened: int | None, limit: int) 
         },
         "conversations": [conversations.summary(conn, c) for group in groups.values() for c in group],
         "more": more,
+        "archived": sum(c.archived for c in shown),
         "open": conversations.summary(conn, selected[0]) | {"messages": _messages(conn, selected[0])}
         if selected
         else None,
