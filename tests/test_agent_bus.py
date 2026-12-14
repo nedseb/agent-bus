@@ -633,6 +633,7 @@ class TestAgentBus(unittest.TestCase):
             poll_interval=0.1,
             timeout_seconds=2.0,
             config_path=str(self.cfg_path),
+            missed={},
         )
         self.assertEqual(len(msgs), 1)
         self.assertEqual(msgs[0]["body"], "Build finished!")
@@ -1457,6 +1458,7 @@ class TestAgentBus(unittest.TestCase):
             config_path=str(self.cfg_path),
             client=_InFlightClient(),  # type: ignore[arg-type]
             stop_event=stop_event,
+            missed={},
         )
         self.assertEqual(msgs, expected)
 

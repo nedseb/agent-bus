@@ -260,8 +260,9 @@ class AgentBusClient:
     def offer_messages(
         self, agent_id: str, limit: int = 50, wake_notes: bool = False, **session: Unpack[Session]
     ) -> dict[str, Any]:
-        """Return the same as `take_messages` when some messages may not fit: show what is not a message.
+        """Return the same as `take_messages`, when some messages may not fit.
 
+        Show `missed` and `wake_notes`: the server tells them only once.
         The messages stay unread until `ack_messages`, for those that were shown.
         """
         return self._inbox(
@@ -273,7 +274,7 @@ class AgentBusClient:
         return self._inbox(agent_id, limit, session, mark_read=False, missed=True)
 
     def give_sign_of_life(self, agent_id: str, **session: Unpack[Session]) -> dict[str, Any]:
-        """Say that a session is alive, without any change to its status or its messages."""
+        """Say that a session is alive, and leave its messages. Its status changes only if `status` is given."""
         return self._inbox(agent_id, 1, session, mark_read=False)
 
     def _inbox(

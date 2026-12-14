@@ -147,9 +147,10 @@ def watch_once(
     timeout_seconds: float | None = None,
     config_path: str | None = None,
     client: AgentBusClient | None = None,
-    missed: dict[str, int] | None = None,
     stop_event: threading.Event | None = None,
     scope: str = "",
+    *,
+    missed: dict[str, int],
 ) -> list[dict[str, Any]]:
     """Wait for messages and return them.
 
@@ -163,7 +164,6 @@ def watch_once(
     `scope` is the process of the client. Once it is gone, nobody would see the messages: stop without
     reading them.
     """
-    counts = missed if missed is not None else {}
     cfg = load_config(config_path)
     resolved_id = agent_id or resolve_agent_id(client_type, cfg)
     hostname = short_hostname()
@@ -183,8 +183,8 @@ def watch_once(
                 hostname=hostname,
             )
             messages: list[dict[str, Any]] = inbox.get("messages", [])
-            counts.update(inbox.get("missed", {}))
-            if messages or counts:
+            missed.update(inbox.get("missed", {}))
+            if messages or missed:
                 return messages
         except AgentBusError as exc:
             sys.stderr.write(f"[agent-bus-watch] transient error: {exc}\n")
