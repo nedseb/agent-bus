@@ -30,16 +30,17 @@ summarised. They would make mistakes that a program does not make.
 *Alternative: chosen names, or nicknames.* Names need an owner, and so rules to take, return and protect them. A role is
 better served by a topic: `#review` reaches whoever follows it.
 
-### 2. Eight characters, and no wrong delivery
+### 2. Eight characters, and a shared address is refused
 
 They give 4.3 billion values. Among 1,000 sessions of one client on one machine, the risk that two share an address is
 1 in 8,600. As Git does with short commit numbers, the bus refuses an address that matches two sessions, and gives a
 longer form of each. Only the sessions that agents can still write to count, not the absent ones. A reply
 goes to the session that wrote the message, whatever its address matches. The rare case costs one more call.
 
-One limit remains. The second session to come has a longer address only while the bus knows the first one. If the bus
-forgets the first one after 30 days, the second one gets the short address, and an agent that kept the address of the first
-one writes to the second one. This takes both the rare case and an address kept for a month, so it is accepted.
+One limit remains. The second session to come has a longer address only while the bus knows the first one. Once the
+bus forgot the first one, 30 days after its last contact, the second one gets the short address. An agent that still uses
+the address of the first one then writes to the second one, even if it noted this address recently. Avoiding it would
+mean to remember the address of each forgotten session.
 
 ### 3. The client says who calls
 
@@ -112,7 +113,7 @@ again. Each message says whether its sender was already told that nobody read it
 A session absent for 24 hours keeps its address, its title and its topics for 30 days. It only stops being a recipient of
 groups, as today. Agents cannot start a conversation with it, because nobody would read the message.
 
-A reply, or a message of the user, is accepted: the address never passes to another session, so it cannot reach the wrong
+A reply, or a message of the user, is accepted: the bus still knows this session, so its address is not given to another
 one. It is delivered if the session comes back within 24 hours. The wake service leaves absent sessions alone, as today.
 
 ### 6. Erasing whole conversations

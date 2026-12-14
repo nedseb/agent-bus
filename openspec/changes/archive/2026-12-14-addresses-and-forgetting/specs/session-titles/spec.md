@@ -28,5 +28,5 @@ The bus MUST show the latest title of a session with its address, and MUST NOT s
 **Migration**: Set `share_titles` to `false` to keep them private.
 
 ### Requirement: A title belongs to one session
-**Reason**: Replaced by "A title belongs to one address": an address never passes to another session.
+**Reason**: Replaced by "A title belongs to one address": an address is computed from the conversation.
 **Migration**: None.

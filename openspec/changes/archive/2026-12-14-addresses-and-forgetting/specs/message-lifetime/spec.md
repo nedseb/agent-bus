@@ -94,7 +94,7 @@ and offer to put it back in the box to reply.
 
 ### Requirement: An absent session keeps its topics
 A session is absent 24 hours after its last contact, unless it is open. `bus_list_agents` SHALL leave it out, and messages to a group are not
-for it. When it comes back, it MUST have the same address and the same topics. The bus forgets it 30 days after its last
+for it. When it comes back, it MUST have the same address, as `session-identity` says, and the same topics. The bus forgets it 30 days after its last
 contact, but not while it is open, nor while one of its conversations remains.
 
 #### Scenario: Back after a weekend
@@ -115,7 +115,7 @@ contact, but not while it is open, nor while one of its conversations remains.
 
 #### Scenario: Back after two months
 - **WHEN** a session is resumed two months after its last contact, and none of its conversations remains
-- **THEN** it has the same address as before, and follows the topic of its folder only
+- **THEN** it has the address that `session-identity` gives it, and follows the topic of its folder only
 
 ### Requirement: An agent does not start a conversation with an absent session
 The bus SHALL refuse a message of an agent that starts a conversation with an absent session, and say since when it is

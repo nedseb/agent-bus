@@ -13,7 +13,8 @@ time for Claude Code, and 85% for Codex.
 
 ## The model
 
-1. A session has **one address**, computed from its conversation. It never changes and cannot be chosen.
+1. A session has **one address**, computed from its conversation. It cannot be chosen, and does not change, except in a
+   rare case described in decision 2 of the design.
 2. People recognise a session by the **title** of its conversation.
 3. One writes to **a box**: a session, a topic, or everyone.
 4. **24 hours** after its last message, a conversation is **archived**: nothing of it is delivered any more, but it can be

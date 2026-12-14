@@ -4,11 +4,11 @@
 
 ### Requirement: A session has one address
 The bus SHALL give each session one address, computed from its client, its machine and the identifier of its conversation.
-The address MUST be the same after a restart, after the conversation is resumed, and after the bus forgot the session.
-Neither an agent nor the configuration can choose it. The only exception is two sessions with the same characters.
+The address MUST be the same after a restart, after the conversation is resumed, and after the bus forgot the session,
+unless another session has the same characters. Neither an agent nor the configuration can choose it.
 
 #### Scenario: Forgotten session that comes back
-- **WHEN** a session is resumed a month after its last contact
+- **WHEN** a session is resumed a month after its last contact, and no known session has the same 8 characters
 - **THEN** it has the same address as before
 
 #### Scenario: Update of the bus
@@ -25,13 +25,13 @@ It MUST give it the short one at its first contact after the bus forgot the othe
 
 #### Scenario: Second session with the same characters
 - **WHEN** a session contacts the bus for the first time, and a known session has the same 8 characters
-- **THEN** its address has 12 characters, and the address of the other session does not change
+- **THEN** its address has 12 characters, or more if these 12 are shared too, and the address of the other session does not change
 
 #### Scenario: Longer address after the other session was forgotten
 - **WHEN** a session with a longer address contacts the bus, after the bus forgot the other session
 - **THEN** it has the short address, and a message to its longer address still reaches it
 
-### Requirement: A message never goes to the wrong session
+### Requirement: A shared address is refused
 When an address matches two sessions that are not absent, the bus SHALL refuse the message and give a longer address for
 each of them, with its title and folder. A reply goes to the session that wrote the message, even then. The bus cannot
 see that an address matched a session that it forgot: the message then goes to the one that it knows.
@@ -46,7 +46,7 @@ see that an address matched a session that it forgot: the message then goes to t
 - **THEN** the session receives the message
 
 ### Requirement: An address without a session is refused
-The bus SHALL refuse a message to an address that no session has, or that the bus forgot, and say how to list the sessions.
+The bus SHALL refuse a message to an address that matches no session that it knows, and say how to list the sessions.
 It MUST NOT keep the message for a session that could come later.
 
 #### Scenario: Mistake in an address
@@ -135,7 +135,7 @@ conversation.
 **Migration**: Write to the address given by `bus_list_agents`, or to a topic for a role.
 
 ### Requirement: A direct message belongs to the session that had the name
-**Reason**: An address never passes to another session.
+**Reason**: An address is computed from the conversation, and no longer taken from another session.
 **Migration**: None. A message to an address that no session has is refused.
 
 ### Requirement: The new owner of a name inherits nothing
