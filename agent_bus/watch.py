@@ -15,7 +15,7 @@ import signal
 import sys
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -24,7 +24,7 @@ from .client import AgentBusClient, AgentBusError
 from .clients import CLIENTS
 from .config import _proc_arguments, detect_ancestor_scope, has_ended, load_config, short_hostname
 from .format import approval_hint, message_lines, missed_line
-from .identity import identify_caller, resolve_agent_id
+from .identity import identify_caller, resolve_agent_id, window_conversation
 
 
 def _watcher_pid_file(agent_id: str, config_dir: str | Path) -> Path:
@@ -148,7 +148,7 @@ def watch_once(
     config_path: str | None = None,
     client: AgentBusClient | None = None,
     stop_event: threading.Event | None = None,
-    scope: str = "",
+    is_over: Callable[[], bool] = lambda: False,
     *,
     missed: dict[str, int],
 ) -> list[dict[str, Any]]:
@@ -161,8 +161,7 @@ def watch_once(
     poll finishes so read messages are never dropped, and the loop exits cleanly before the next
     poll or immediately from the inter-poll wait.
 
-    `scope` is the process of the client. Once it is gone, nobody would see the messages: stop without
-    reading them.
+    Once `is_over` says yes, the conversation would not see the messages: stop without reading them.
     """
     cfg = load_config(config_path)
     resolved_id = agent_id or resolve_agent_id(client_type, cfg)
@@ -173,7 +172,7 @@ def watch_once(
     while True:
         if stop_event is not None and stop_event.is_set():
             return []
-        if has_ended(scope):
+        if is_over():
             return []
         try:
             inbox = bus.watch_messages(
@@ -252,6 +251,13 @@ def main() -> None:
             sys.exit(2)
         resolved_id = caller.agent_id
     missed: dict[str, int] = {}
+    scope = detect_ancestor_scope(inferred_client)
+    conversation = window_conversation(inferred_client, cfg, scope)
+
+    def has_left() -> bool:
+        """Tell whether the window shows another conversation, after `/clear` for example."""
+        return bool(conversation) and window_conversation(inferred_client, cfg, scope) != conversation
+
     stop_event = threading.Event()
     previous_sigterm = signal.getsignal(signal.SIGTERM)
 
@@ -269,7 +275,7 @@ def main() -> None:
                 config_path=args.config,
                 missed=missed,
                 stop_event=stop_event,
-                scope=detect_ancestor_scope(inferred_client),
+                is_over=lambda: has_ended(scope) or has_left(),
             )
     finally:
         signal.signal(signal.SIGTERM, previous_sigterm)
@@ -282,6 +288,11 @@ def main() -> None:
             print("[agent-bus-watch] Replaced by a newer watcher of this session: do not start another one.")
         else:
             print("[agent-bus-watch] Stopped: start it again to stay reachable.")
+    elif has_left():
+        print(
+            "[agent-bus-watch] Stopped: this window shows another conversation now. "
+            f"Messages for `{resolved_id}` wait for the previous one. To be reachable, start a watcher with your own agent_id, from bus_list_agents."
+        )
     elif not missed:
         print(f"[agent-bus-watch] no message for `{resolved_id}` before the timeout.")
 

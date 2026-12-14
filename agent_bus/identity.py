@@ -145,6 +145,13 @@ def forget_name(client_type: str, cfg: dict[str, Any], session_id: str) -> None:
         _name_file(client_type, cfg, session_id).unlink()
 
 
+def window_conversation(client_type: str, cfg: dict[str, Any], scope: str) -> str:
+    """Return the conversation that the process `scope` shows now, or nothing when it can have several, or is not known."""
+    if not scope or not client_facts(client_type).one_at_a_time:
+        return ""
+    return (_Process(client_type, cfg, None, scope).sessions() or [""])[-1]
+
+
 def _caller_session(client_type: str, process: _Process, call_meta: object) -> tuple[str, bool]:
     client = client_facts(client_type)
     if isinstance(call_meta, dict):

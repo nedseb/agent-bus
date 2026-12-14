@@ -140,6 +140,7 @@ def run_hook(
     repo = folder_name(cwd) if cwd else ""
     hostname = short_hostname()
     session_id, from_subagent = hook_session(resolved_client, payload)
+    event_name = str(payload.get("hook_event_name") or payload.get("hookEventName") or "")
 
     def current_name() -> str:
         return resolve_agent_id(
@@ -151,6 +152,9 @@ def run_hook(
         )
 
     agent_id = current_name()
+    if event_name == "SessionStart":
+        # Only to know at once which conversation the window shows: its first prompt will receive the messages
+        return {}
 
     bus = client or AgentBusClient(
         config_path=config_path,
@@ -185,7 +189,6 @@ def run_hook(
             )
         return {}
 
-    event_name = str(payload.get("hook_event_name") or payload.get("hookEventName") or "")
     # None when there is no title to tell: the bus keeps the one it knows. An empty one makes it forget.
     title = (read_title(resolved_client, session_id, payload) or None) if cfg["share_titles"] else ""
     user_wrote = seconds_since_user_wrote(resolved_client, event_name, payload)

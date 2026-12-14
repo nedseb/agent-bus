@@ -49,6 +49,11 @@ class ClientConfigTest(unittest.TestCase):
                         CLIENTS[client](self.dir, BIN)
                     self.assertEqual((self.dir / name).read_text(), text)
 
+    def test_claude_reports_a_new_conversation_at_once(self) -> None:
+        CLIENTS["claude"](self.dir, BIN)
+        hooks = json.loads((self.dir / ".claude/settings.json").read_text())["hooks"]
+        self.assertEqual(sorted(hooks), ["PostToolUse", "SessionStart", "Stop", "UserPromptSubmit"])
+
     def codex(self, text: str) -> dict[str, object]:
         path = self.dir / "config.toml"
         path.write_text(text)
