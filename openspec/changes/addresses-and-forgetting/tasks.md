@@ -54,5 +54,5 @@ Each behavior starts with a test that fails without it. Each group is one pull r
 - [x] 6.1 Correct `web-page-participation` and `GLOSSARY.md`
 - [x] 6.2 README, `make ci`, and release notes that start with the end of chosen names. No `!` in the commits: the version
   stays 1.x
-- [ ] 6.4 Say at the start of the release notes of 1.14.0 that conversations are erased after 30 days, and how to keep them
+- [x] 6.4 Say at the start of the release notes of 1.14.0 that conversations are erased after 30 days, and how to keep them
 - [ ] 6.3 Review by two other agents, then archive
