@@ -176,9 +176,7 @@ def run_hook(
         # Only a contact: the main conversation receives the messages, and says when its turn ends
         with contextlib.suppress(AgentBusError):
             contact(
-                bus.fetch_inbox_full,
-                mark_read=False,
-                limit=1,
+                bus.give_sign_of_life,
                 client_type=resolved_client,
                 hostname=hostname,
                 repo=repo,
@@ -231,8 +229,7 @@ def run_hook(
         if resolved_client == "codex" and event_name == "UserPromptSubmit":
             queued = queued_message_ids(str(payload.get("prompt") or ""))
         inbox = contact(
-            bus.fetch_inbox_full,
-            mark_read=not is_copilot_budgeted,
+            bus.offer_messages if is_copilot_budgeted else bus.take_messages,
             limit=20,
             client_type=resolved_client,
             hostname=hostname,
@@ -240,9 +237,7 @@ def run_hook(
             session_id=session_id,
             cwd=cwd,
             status=status,
-            include_wake_notes=not in_wake,
-            include_missed=True,
-            consume_meta=True if is_copilot_budgeted else None,
+            wake_notes=not in_wake,
             title=title,
             user_wrote=user_wrote,
         )

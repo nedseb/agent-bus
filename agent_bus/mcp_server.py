@@ -505,17 +505,7 @@ class MCPBusServer:
             if name == "bus_check_inbox":
                 mark_read = bool(args.get("mark_read", True))
                 limit = _integer(args, "limit", 50)
-                inbox = self.client.fetch_inbox_full(
-                    agent_id=self.agent_id,
-                    mark_read=mark_read,
-                    limit=limit,
-                    client_type=self.client_type,
-                    hostname=self.hostname,
-                    repo=self.repo,
-                    session_id=self.caller.session_id,
-                    chosen=self.caller.chosen,
-                    include_missed=True,
-                )
+                inbox = self._read_messages(mark_read, limit)
                 msgs = inbox.get("messages", [])
                 text = self._format_messages(msgs) if msgs else f"No unread messages for `{self.agent_id}`."
                 return self._text(self._with_missed(text, inbox.get("missed", {})))
@@ -527,19 +517,10 @@ class MCPBusServer:
                 missed: dict[str, int] = {}
                 while True:
                     # When waiting for one agent, only look: what is marked as read must have been shown
-                    inbox = self.client.fetch_inbox_full(
-                        agent_id=self.agent_id,
-                        mark_read=not expected_from,
-                        limit=200 if expected_from else 50,
-                        client_type=self.client_type,
-                        hostname=self.hostname,
-                        repo=self.repo,
-                        session_id=self.caller.session_id,
-                        chosen=self.caller.chosen,
-                        include_missed=not expected_from,
-                    )
+                    inbox = self._read_messages(not expected_from, 200 if expected_from else 50)
                     msgs = inbox.get("messages", [])
-                    missed.update(inbox.get("missed", {}))
+                    if not expected_from:
+                        missed.update(inbox.get("missed", {}))
                     if any(not expected_from or m["from_agent"] == expected_from for m in msgs):
                         if expected_from:
                             self.client.ack_messages(self.agent_id, [m["id"] for m in msgs])
@@ -580,6 +561,19 @@ class MCPBusServer:
         except Exception as exc:  # an error that stops this process takes the bus away from the whole session
             traceback.print_exc()
             return self._text(f"agent-bus error: {type(exc).__name__}: {exc}", is_error=True)
+
+    def _read_messages(self, take: bool, limit: int) -> dict[str, Any]:
+        """Take the messages of the caller, or only look at them."""
+        read = self.client.take_messages if take else self.client.look_at_messages
+        return read(
+            self.agent_id,
+            limit=limit,
+            client_type=self.client_type,
+            hostname=self.hostname,
+            repo=self.repo,
+            session_id=self.caller.session_id,
+            chosen=self.caller.chosen,
+        )
 
     @staticmethod
     def _with_missed(text: str, missed: dict[str, int]) -> str:

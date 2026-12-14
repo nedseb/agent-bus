@@ -101,7 +101,7 @@ class VSCodeWakeTest(unittest.TestCase):
         return helper, events
 
     def unread(self) -> list[int]:
-        return [m["id"] for m in self.client.fetch_inbox(AGENT, mark_read=False)]
+        return [m["id"] for m in self.client.look_at_messages(AGENT)["messages"]]
 
     # --- The database of VS Code ---
 
@@ -191,7 +191,7 @@ class VSCodeWakeTest(unittest.TestCase):
         self.message()
         helper, events = self.helper()
         helper.poll()
-        self.client.fetch_inbox(AGENT, mark_read=True)
+        self.client.take_messages(AGENT)
         helper.poll()
         self.assertEqual(events[-1], {"type": "pending", "wakes": []})
         helper.handle({"type": "claim", "agent": AGENT})
@@ -242,7 +242,7 @@ class VSCodeWakeTest(unittest.TestCase):
 
     def test_check_refuses_when_the_wake_up_is_no_longer_needed(self) -> None:
         def read() -> None:
-            self.client.fetch_inbox(AGENT, mark_read=True)
+            self.client.take_messages(AGENT)
 
         def works() -> None:
             self.session(status="busy")
@@ -311,7 +311,7 @@ class VSCodeWakeTest(unittest.TestCase):
                 helper.poll()
                 self.assertEqual({"type": "unconfirmed", "agent": AGENT} in events, not hook_runs)
                 self.session()
-                self.client.fetch_inbox(AGENT, mark_read=True)
+                self.client.take_messages(AGENT)
 
     # --- The process ---
 

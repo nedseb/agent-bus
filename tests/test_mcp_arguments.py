@@ -23,7 +23,7 @@ class FakeBus:
     def __init__(self) -> None:
         self.calls: list[tuple[str, dict[str, Any]]] = []
 
-    def fetch_inbox_full(self, **kwargs: Any) -> dict[str, Any]:
+    def take_messages(self, _agent_id: str, **kwargs: Any) -> dict[str, Any]:
         self.calls.append(("inbox", kwargs))
         return {"messages": []}
 

@@ -7,7 +7,7 @@ import ssl
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any
+from typing import Any, TypedDict, Unpack
 
 from .config import load_config
 from .session_state import ONLINE_SECONDS
@@ -52,6 +52,20 @@ def _session_headers(title: str | None, user_wrote: float | None) -> dict[str, s
     if user_wrote is not None:
         headers[USER_WROTE_HEADER] = f"{user_wrote:.3f}"
     return headers
+
+
+class Session(TypedDict, total=False):
+    """What a session says of itself each time it contacts the bus."""
+
+    client_type: str
+    hostname: str
+    repo: str
+    session_id: str
+    cwd: str
+    status: str
+    title: str | None  # an empty one makes the server forget the title of the conversation
+    user_wrote: float | None  # seconds since the user wrote to it
+    chosen: bool  # the conversation chose its name: NameTakenError is raised if another session has it now
 
 
 class AgentBusClient:
@@ -230,113 +244,70 @@ class AgentBusClient:
             msg["warning"] = res["warning"]
         return msg
 
-    def fetch_inbox_full(
+    def take_messages(
+        self, agent_id: str, limit: int = 50, wake_notes: bool = False, **session: Unpack[Session]
+    ) -> dict[str, Any]:
+        """Return `messages`, `missed` after a long absence, and the `wake_notes` if asked. Show them all.
+
+        The messages are then read, and the server tells the rest only once.
+        """
+        return self._inbox(agent_id, limit, session, mark_read=True, missed=True, wake_notes=wake_notes)
+
+    def watch_messages(self, agent_id: str, limit: int = 50, **session: Unpack[Session]) -> dict[str, Any]:
+        """Take the messages, like `take_messages`, and say that a watcher will wake the session for the next ones."""
+        return self._inbox(agent_id, limit, session, mark_read=True, missed=True, watching=True)
+
+    def offer_messages(
+        self, agent_id: str, limit: int = 50, wake_notes: bool = False, **session: Unpack[Session]
+    ) -> dict[str, Any]:
+        """Return the same as `take_messages` when some messages may not fit: show what is not a message.
+
+        The messages stay unread until `ack_messages`, for those that were shown.
+        """
+        return self._inbox(
+            agent_id, limit, session, mark_read=False, missed=True, wake_notes=wake_notes, consume_meta=True
+        )
+
+    def look_at_messages(self, agent_id: str, limit: int = 50, **session: Unpack[Session]) -> dict[str, Any]:
+        """Return `messages` and `missed`, and change nothing: the next reading returns them again."""
+        return self._inbox(agent_id, limit, session, mark_read=False, missed=True)
+
+    def give_sign_of_life(self, agent_id: str, **session: Unpack[Session]) -> dict[str, Any]:
+        """Say that a session is alive, without any change to its status or its messages."""
+        return self._inbox(agent_id, 1, session, mark_read=False)
+
+    def _inbox(
         self,
         agent_id: str,
-        mark_read: bool = True,
-        limit: int = 50,
-        client_type: str = "unknown",
-        hostname: str = "",
-        repo: str = "",
-        session_id: str = "",
-        cwd: str = "",
-        touch: bool = True,
-        status: str = "",
-        include_wake_notes: bool = False,
+        limit: int,
+        session: Session,
+        *,
+        mark_read: bool,
+        missed: bool = False,
+        wake_notes: bool = False,
         watching: bool = False,
-        include_missed: bool = False,
-        consume_meta: bool | None = None,
-        title: str | None = None,
-        user_wrote: float | None = None,
-        chosen: bool = False,
+        consume_meta: bool = False,
     ) -> dict[str, Any]:
-        """Return the whole response: `messages`, `wake_notes`, and `missed` after a long absence.
-
-        The server reports `missed` only once: set `include_missed` only if you show it.
-        An empty `title` makes the server forget the title of the conversation. Set `chosen` when the conversation
-        `session_id` chose its name: NameTakenError is raised if another session has it now.
-        """
         params: dict[str, Any] = {
             "agent_id": agent_id,
             "mark_read": "1" if mark_read else "0",
             "limit": str(limit),
-            "client_type": client_type,
-            "hostname": hostname,
-            "repo": repo,
-            "session_id": session_id,
-            "cwd": cwd,
-            "touch": "1" if touch else "0",
-            "status": status,
-            "include_wake_notes": "1" if include_wake_notes else "0",
+            "client_type": session.get("client_type", "unknown"),
+            "hostname": session.get("hostname", ""),
+            "repo": session.get("repo", ""),
+            "session_id": session.get("session_id", ""),
+            "cwd": session.get("cwd", ""),
+            "status": session.get("status", ""),
+            "include_wake_notes": "1" if wake_notes else "0",
             "watching": "1" if watching else "0",
-            "include_missed": "1" if include_missed else "0",
+            "include_missed": "1" if missed else "0",
         }
-        if chosen:
+        if session.get("chosen"):
             params["chosen"] = "1"
-        if consume_meta is not None:
-            params["consume_meta"] = "1" if consume_meta else "0"
-        return self._request("GET", "/api/inbox", params=params, headers=_session_headers(title, user_wrote))
-
-    def fetch_inbox_with_notes(
-        self,
-        agent_id: str,
-        mark_read: bool = True,
-        limit: int = 50,
-        client_type: str = "unknown",
-        hostname: str = "",
-        repo: str = "",
-        session_id: str = "",
-        cwd: str = "",
-        touch: bool = True,
-        status: str = "",
-        include_wake_notes: bool = False,
-        watching: bool = False,
-    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-        res = self.fetch_inbox_full(
-            agent_id=agent_id,
-            mark_read=mark_read,
-            limit=limit,
-            client_type=client_type,
-            hostname=hostname,
-            repo=repo,
-            session_id=session_id,
-            cwd=cwd,
-            touch=touch,
-            status=status,
-            include_wake_notes=include_wake_notes,
-            watching=watching,
-        )
-        return res.get("messages", []), res.get("wake_notes", [])
-
-    def fetch_inbox(
-        self,
-        agent_id: str,
-        mark_read: bool = True,
-        limit: int = 50,
-        client_type: str = "unknown",
-        hostname: str = "",
-        repo: str = "",
-        session_id: str = "",
-        cwd: str = "",
-        touch: bool = True,
-        status: str = "",
-        watching: bool = False,
-    ) -> list[dict[str, Any]]:
-        msgs, _ = self.fetch_inbox_with_notes(
-            agent_id=agent_id,
-            mark_read=mark_read,
-            limit=limit,
-            client_type=client_type,
-            hostname=hostname,
-            repo=repo,
-            session_id=session_id,
-            cwd=cwd,
-            touch=touch,
-            status=status,
-            include_wake_notes=False,
-            watching=watching,
-        )
-        return msgs
+        if consume_meta:  # the server otherwise does as for the messages
+            params["consume_meta"] = "1"
+        headers = _session_headers(session.get("title"), session.get("user_wrote"))
+        return self._request("GET", "/api/inbox", params=params, headers=headers)
 
     def set_status(
         self,

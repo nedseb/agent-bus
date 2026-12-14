@@ -163,6 +163,7 @@ def watch_once(
     `scope` is the process of the client. Once it is gone, nobody would see the messages: stop without
     reading them.
     """
+    counts = missed if missed is not None else {}
     cfg = load_config(config_path)
     resolved_id = agent_id or resolve_agent_id(client_type, cfg)
     hostname = short_hostname()
@@ -175,20 +176,15 @@ def watch_once(
         if has_ended(scope):
             return []
         try:
-            inbox = bus.fetch_inbox_full(
+            inbox = bus.watch_messages(
                 agent_id=resolved_id,
-                mark_read=True,
                 limit=20,
                 client_type=client_type,
                 hostname=hostname,
-                touch=True,
-                watching=True,
-                include_missed=missed is not None,
             )
             messages: list[dict[str, Any]] = inbox.get("messages", [])
-            if missed is not None:
-                missed.update(inbox.get("missed", {}))
-            if messages or missed:
+            counts.update(inbox.get("missed", {}))
+            if messages or counts:
                 return messages
         except AgentBusError as exc:
             sys.stderr.write(f"[agent-bus-watch] transient error: {exc}\n")
