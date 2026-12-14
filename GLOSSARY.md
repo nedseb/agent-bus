@@ -35,7 +35,7 @@ Said of a session whose client runs, when nothing says whether this conversation
 _Avoid_: Open
 
 **Online**:
-Said of a session that is open or, when the bus has no sign of life, whose last contact is less than 15 minutes old.
+Said of a session that is open or, unless its client is closed, whose last contact is less than 15 minutes old.
 _Avoid_: Active, connected
 
 **Reachable**:
