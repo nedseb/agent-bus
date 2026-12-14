@@ -32,7 +32,8 @@ Each behavior starts with a test that fails without it. Each group is one pull r
 
 - [ ] 4.1 The tool server sends a sign of life every 30 seconds, named after the client process; it never delays a tool call, nor
   fails when the bus is stopped
-- [ ] 4.2 Link a process to its conversations through hooks and calls; verify `/clear`, and two windows on one conversation
+- [ ] 4.2 Link a process to its conversations through hooks and calls; verify `/clear` followed by
+  nothing, two windows on one conversation, and a wake-up in the background beside an open window
 - [ ] 4.3 One state for the page, `bus_list_agents` and `agent-bus-status`: open, client open, offline; verify that the wake
   service still wakes a session interrupted during its work
 - [ ] 4.4 An open session is not absent after 24 hours

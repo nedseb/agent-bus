@@ -120,7 +120,8 @@ what tells two sessions of one folder apart, so this choice is reversed. `share_
 sends a sign of life every 30 seconds, from its start. The bus considers the client closed after 90 seconds without one:
 two can be lost. It names the client process, not a conversation, because the tool server does not know the conversation
 before the first call, nor after `/clear`. The hooks and the tool calls name the same process, and so link it to its
-conversations. This link only serves presence, never the address of a caller.
+conversations. The hook of the start of a session gives this link too, so that `/clear` closes the old conversation at once;
+it does not register the new one. This link only serves presence, never the address of a caller.
 
 | Client | One process has | What the bus can say |
 | --- | --- | --- |
@@ -130,14 +131,18 @@ conversations. This link only serves presence, never the address of a caller.
 In the second case, a watcher proves more: it listens for one conversation.
 
 A sign of life is not a contact. It changes neither the last contact nor what the session reported, and delivers nothing.
-Otherwise a session interrupted during its work would never be woken.
+Otherwise a session interrupted during its work would never be woken. The wake service and the page go on testing what the
+session reported and its last contact, not the state shown: "unknown" also covers sessions without hooks.
 
 An open session is not absent, however long it rests. An open client is not enough: agents would write to conversations
 closed for days. A contact more recent than the last sign of life counts as today, for 15 minutes: hooks can work while the
 tool server does not.
 
 The signs are kept in a new table, one row for each client process, so that a restart of the server does not show
-everyone offline. Rows without a sign for a day are deleted.
+everyone offline. A process is named by its machine, its client, its number and its start time: numbers are used again. The
+link is in this table and not in the session, because one conversation can have two processes: two windows, or a window and
+a wake-up in the background. The session is open while one of them is. Rows are kept for 30 days without a sign, so that
+a computer that slept for a weekend finds its links again.
 
 *Measured*, over 24 hours on one machine, with few sessions, while comparing the bus with the files that clients keep:
 

@@ -17,16 +17,20 @@ for the session.
 - **THEN** it is shown offline at most 2 minutes later
 
 #### Scenario: New conversation in the same window
-- **WHEN** the user of Claude Code runs `/clear`, and the new conversation contacts the bus
-- **THEN** the new conversation is shown as open, and the old one offline
+- **WHEN** the user of Claude Code runs `/clear`, then writes nothing
+- **THEN** the old conversation is offline at once, and the new one is not listed before its first contact
+
+#### Scenario: Wake-up beside an open window
+- **WHEN** a Claude Code session is at rest in an open window, and a wake-up of this session in the background ends
+- **THEN** it is still at rest, and not offline
 
 #### Scenario: Two Codex conversations
 - **WHEN** two Codex conversations share one program, and both have been silent for an hour
 - **THEN** both say that their client is open, and neither says that the conversation is
 
 #### Scenario: Computer that slept
-- **WHEN** the computer wakes up after a night, with a Claude Code session still open
-- **THEN** the session is shown as open again within a minute
+- **WHEN** the computer wakes up after a night, with a Claude Code session at rest in an open window
+- **THEN** within a minute, the session is at rest and no longer offline
 
 #### Scenario: Bus restarted
 - **WHEN** the server restarts in less than a minute

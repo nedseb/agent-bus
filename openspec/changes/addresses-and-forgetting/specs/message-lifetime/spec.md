@@ -86,10 +86,10 @@ contact.
 
 #### Scenario: Open session at rest since Friday
 - **WHEN** a Claude Code session stayed open all the weekend without any contact
-- **THEN** on Monday, `bus_list_agents` lists it as open, and an agent can write to it
+- **THEN** on Monday, `bus_list_agents` lists it at rest, and an agent can write to it
 
 #### Scenario: Absent session that waits for the user
-- **WHEN** a session has waited for the user since Friday, without any contact
+- **WHEN** a session has waited for the user since Friday, and its client was closed the same evening
 - **THEN** on Monday, the page still shows its wait, and `bus_list_agents` leaves the session out
 
 #### Scenario: Back after two months
