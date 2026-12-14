@@ -770,7 +770,7 @@ class AgentBusDB:
                 WHERE NOT {_TAKEN}
                   AND (
                       {_FOR_SESSION}
-                      OR (m.to_agent = 'all' AND m.from_agent != :agent AND m.created_at >= :registered_at)
+                      OR (m.to_agent = 'all' AND m.from_agent != :agent AND m.from_key != :key AND m.created_at >= :registered_at)
                       OR m.id IN (SELECT message_id FROM message_recipients WHERE session_key = :key)
                   )
                 ORDER BY m.id ASC

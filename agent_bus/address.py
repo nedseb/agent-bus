@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import re
 import sqlite3
-import time
 
 from .clients import client_facts
 from .session_state import REACHABLE_SECONDS
@@ -22,7 +21,7 @@ class UnknownAddress(ValueError):
 
 
 class SharedAddress(ValueError):
-    """Two active sessions share these characters."""
+    """Several sessions share these characters."""
 
 
 def build_address(client_type: str, hostname: str, session_id: str, length: int = CODE_LENGTH) -> str:
@@ -81,7 +80,7 @@ def find_recipient(conn: sqlite3.Connection, name: str, now: float, reply_to: in
             if author:
                 return own_address(conn, author["agent_id"], "", "", "")
     active = {key: row for key, row in found.items() if float(row["last_seen"]) >= now - REACHABLE_SECONDS}
-    if len(found) > 1 and len(active) == 1:
+    if active:
         found = active
     if not found:
         raise UnknownAddress(name)
@@ -114,7 +113,7 @@ def _choices(conn: sqlite3.Connection, name: str, rows: list[sqlite3.Row]) -> st
     longest = max(len(row["session_key"]) for row in rows)
     while len({longer(row, length) for row in rows}) < len(rows) and length < longest:
         length += _LONGER_BY
-    lines = [f"Several active sessions match `{name}`: nothing was sent. Use one of these addresses:"]
+    lines = [f"Several sessions match `{name}`: nothing was sent. Use one of these addresses:"]
     for row in rows:
         title = conn.execute("SELECT title FROM session_titles WHERE session_key = ?", (row["session_key"],)).fetchone()
         details = [f'"{title["title"]}"' if title else "", f"[{row['repo']}]" if row["repo"] else ""]
@@ -128,14 +127,19 @@ def give_addresses(conn: sqlite3.Connection) -> None:
     The other name stays: agents can use it for a day.
     """
     names: dict[str, sqlite3.Row] = {}
+    since: dict[str, float] = {}
     for row in conn.execute("SELECT * FROM agents ORDER BY last_seen, registered_at").fetchall():
-        names[row["session_key"]] = row
-    for row in names.values():
+        key = row["session_key"]
+        names[key] = row
+        since[key] = min(row["registered_at"], since.get(key, row["registered_at"]))
+    for key, row in names.items():
         name, address = row["agent_id"], own_address(conn, row["agent_id"], "", "", "")
-        if address == name or conn.execute("SELECT 1 FROM agents WHERE agent_id = ?", (address,)).fetchone():
+        if address == name:
             continue
-        # The latest of two names with the same last contact is the one in use
-        values = {**dict(row), "agent_id": address, "registered_at": time.time()}
+        # The session keeps its age: messages to all sent before its first contact are not for it. Its latest name is
+        # the one in use, so the address must come just after the other one.
+        values = {**dict(row), "agent_id": address, "registered_at": since[key], "last_seen": row["last_seen"] + 0.001}
         marks = ", ".join("?" * len(values))
-        conn.execute(f"INSERT INTO agents ({', '.join(values)}) VALUES ({marks})", list(values.values()))
+        # It can have had its address as a name before it chose the other one
+        conn.execute(f"INSERT OR REPLACE INTO agents ({', '.join(values)}) VALUES ({marks})", list(values.values()))
         conn.execute("UPDATE wake_notes SET agent_id = ? WHERE agent_id = ? AND delivered = 0", (address, name))

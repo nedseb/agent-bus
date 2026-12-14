@@ -284,6 +284,14 @@ class SharedAddressTest(IdentityTestCase):
                 self.assertNotIn("the answer", json.dumps(self.hook("claude", other)))
                 self.assertIn("the answer", json.dumps(self.hook("claude", session)))
 
+    def test_only_active_sessions_are_proposed(self) -> None:
+        self.age(2 * 86400)
+        for session in (f"{self.ONE}-b", f"{self.TWO}-c"):
+            self.hook("claude", session)
+        with self.assertRaises(SharedAddress) as refused:
+            self.send(self.shared)
+        self.assertEqual(len(str(refused.exception).splitlines()), 3)
+
     def test_an_absent_session_does_not_count(self) -> None:
         self.age(2 * 86400)
         self.hook("claude", self.ONE)
@@ -333,12 +341,33 @@ class UpdateTest(IdentityTestCase):
         self.old_name("reviewer", "codex", self.FIRST)
         self.db.join_topic("reviewer", "shared", create=True)
         self.send("reviewer", "before the update")
+        self.send("all", "for everyone")
         self.update()
         self.send("#shared", "announcement")
         received = json.dumps(self.hook("codex", self.FIRST))
         self.assertIn("before the update", received)
+        self.assertIn("for everyone", received)
         self.assertIn("announcement", received)
         self.assertEqual(self.agents()[session_address("codex", self.FIRST)]["topics"], ["shared"])
+
+    def test_a_session_that_had_its_automatic_name_first(self) -> None:
+        address = session_address("codex", self.FIRST)
+        self.hook("codex", self.FIRST)
+        self.age(100)
+        self.old_name("reviewer", "codex", self.FIRST)
+        self.execute("UPDATE agents SET task = 'Links', status = 'idle' WHERE agent_id = 'reviewer'")
+        sent = {"id": 1, "from_agent": "a", "body": "x"}
+        self.db.record_wake_note("reviewer", [sent], time.time() - 1)
+        self.update()
+        (agent,) = self.db.list_agents()
+        self.assertEqual((agent["agent_id"], agent["task"], agent["status"]), (address, "Links", "idle"))
+        self.assertIn("Background activity", json.dumps(self.hook("codex", self.FIRST)))
+
+    def test_a_session_does_not_receive_its_own_announcement(self) -> None:
+        self.old_name("reviewer", "codex", self.FIRST)
+        self.db.send_message("reviewer", "all", "I release the board")
+        self.update()
+        self.assertEqual(self.hook("codex", self.FIRST), {})
 
     def test_a_session_learns_what_it_did_in_the_background_before_the_update(self) -> None:
         self.old_name("reviewer", "codex", self.FIRST)
