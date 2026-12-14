@@ -147,9 +147,10 @@ def watch_once(
     timeout_seconds: float | None = None,
     config_path: str | None = None,
     client: AgentBusClient | None = None,
-    missed: dict[str, int] | None = None,
     stop_event: threading.Event | None = None,
     scope: str = "",
+    *,
+    missed: dict[str, int],
 ) -> list[dict[str, Any]]:
     """Wait for messages and return them.
 
@@ -175,19 +176,14 @@ def watch_once(
         if has_ended(scope):
             return []
         try:
-            inbox = bus.fetch_inbox_full(
+            inbox = bus.watch_messages(
                 agent_id=resolved_id,
-                mark_read=True,
                 limit=20,
                 client_type=client_type,
                 hostname=hostname,
-                touch=True,
-                watching=True,
-                include_missed=missed is not None,
             )
             messages: list[dict[str, Any]] = inbox.get("messages", [])
-            if missed is not None:
-                missed.update(inbox.get("missed", {}))
+            missed.update(inbox.get("missed", {}))
             if messages or missed:
                 return messages
         except AgentBusError as exc:

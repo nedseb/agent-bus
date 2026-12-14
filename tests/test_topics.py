@@ -690,7 +690,7 @@ class TopicHttpTest(TopicServerTestCase):
     def setUp(self) -> None:
         super().setUp()
         for agent_id in ("claude@h:a", "codex@h:b"):
-            self.bus.fetch_inbox(agent_id, client_type=agent_id.split("@")[0], hostname="h", status="idle")
+            self.bus.take_messages(agent_id, client_type=agent_id.split("@")[0], hostname="h", status="idle")
             self.bus.join_topic(agent_id, "wiki", create=True)
 
     def test_join_send_and_status_over_http(self) -> None:
@@ -702,7 +702,7 @@ class TopicHttpTest(TopicServerTestCase):
         self.assertEqual(self.bus.list_topics()[0]["members"], ["claude@h:a", "codex@h:b"])
 
         question = self.bus.send_message("claude@h:a", "#wiki", "Who owns PR #123?", expects_reply="one")
-        received = self.bus.fetch_inbox("codex@h:b")[0]
+        received = self.bus.take_messages("codex@h:b")["messages"][0]
         self.assertEqual((received["topic"], received["expects_reply"]), ("wiki", "one"))
         self.bus.send_message("codex@h:b", "claude@h:a", "wait", reply_to=question["id"], awaiting_user=True)
         self.assertEqual(self.bus.list_messages(topic="wiki")[0]["status"]["state"], "needs_user")
@@ -729,8 +729,8 @@ class TopicHttpTest(TopicServerTestCase):
         self.bus.send_message("claude@h:a", "#wiki", "one")
         warned = self.bus.send_message("claude@h:a", "#wiki", "two")
         self.assertIn("Nobody is active in #wiki", warned["warning"])
-        self.assertEqual(self.bus.fetch_inbox_full("codex@h:b", include_missed=True)["missed"], {"wiki": 2})
-        self.assertNotIn("missed", self.bus.fetch_inbox_full("codex@h:b", include_missed=True))
+        self.assertEqual(self.bus.take_messages("codex@h:b")["missed"], {"wiki": 2})
+        self.assertNotIn("missed", self.bus.take_messages("codex@h:b"))
 
     def test_agents_cannot_wake_a_group(self) -> None:
         with self.assertRaises(AgentBusError):
@@ -852,7 +852,8 @@ class MessageTextTest(TopicServerTestCase):
         self.assertIn("Reply only if this concerns you", hooked)
         self.assertIn("awaiting_user=true", hooked)
         self.db.send_message("codex@h:b", "#wiki", "y", expects_reply="one")
-        watched = format_messages(self.me, watch_once(agent_id=self.me, client=self.bus, timeout_seconds=1))
+        received = watch_once(agent_id=self.me, client=self.bus, timeout_seconds=1, missed={})
+        watched = format_messages(self.me, received)
         self.assertIn("Reply only if this concerns you", watched)
 
     def test_hook_does_not_mention_approval_for_information(self) -> None:
@@ -1105,17 +1106,47 @@ class ReviewFindingsTest(TopicServerTestCase):
         self.away("b")
         self.send("a", "#wiki")
         self.bus.set_status("b", "idle")
-        self.bus.fetch_inbox("b")  # ignores the notice, like a 1.1.3 client
+        self.bus._request("GET", "/api/inbox", params={"agent_id": "b"})  # ignores the notice, like a 1.1.3 client
         self.db.register_agent("b2", previous_id="b")
-        self.assertEqual(self.bus.fetch_inbox_full("b2", include_missed=True, mark_read=False)["missed"], {"wiki": 1})
-        self.assertEqual(self.bus.fetch_inbox_full("b2", include_missed=True)["missed"], {"wiki": 1})
-        self.assertNotIn("missed", self.bus.fetch_inbox_full("b2", include_missed=True))
+        self.assertEqual(self.bus.look_at_messages("b2")["missed"], {"wiki": 1})
+        self.assertEqual(self.bus.take_messages("b2")["missed"], {"wiki": 1})
+        self.assertNotIn("missed", self.bus.take_messages("b2"))
+
+    def unread(self, agent_id: str) -> list[int]:
+        return [m["id"] for m in self.db.fetch_inbox(agent_id, mark_read=False)]
+
+    def away_with_everything_to_read(self) -> int:
+        """Leave `b` with a missed notice, a message and a note of a background turn."""
+        self.away("b")
+        self.send("a", "#wiki")
+        self.bus.set_status("b", "idle")
+        direct = self.send("a", "b")
+        self.bus.record_wake_note("b", [{"id": 1, "from_agent": "a", "subject": "s", "body": "x"}], time.time())
+        return direct
+
+    def test_offered_messages_stay_unread_but_notices_are_given_once(self) -> None:
+        direct = self.away_with_everything_to_read()
+        offered = self.bus.offer_messages("b", wake_notes=True)
+        self.assertEqual(([m["id"] for m in offered["messages"]], offered["missed"]), ([direct], {"wiki": 1}))
+        self.assertEqual(len(offered["wake_notes"]), 1)
+        again = self.bus.offer_messages("b", wake_notes=True)
+        self.assertEqual(([m["id"] for m in again["messages"]], again["wake_notes"]), ([direct], []))
+        self.assertNotIn("missed", again)
+
+    def test_a_sign_of_life_or_a_look_takes_nothing(self) -> None:
+        direct = self.away_with_everything_to_read()
+        self.bus.give_sign_of_life("b")
+        self.bus.look_at_messages("b")
+        self.assertEqual(self.unread("b"), [direct])
+        taken = self.bus.take_messages("b", wake_notes=True)
+        self.assertEqual((taken["missed"], len(taken["wake_notes"])), ({"wiki": 1}, 1))
+        self.assertEqual(self.unread("b"), [])
 
     def test_missed_notice_goes_to_one_of_two_simultaneous_readers(self) -> None:
         self.away("b")
         self.send("a", "#wiki")
         with ThreadPoolExecutor(8) as pool:
-            inboxes = list(pool.map(lambda _: self.bus.fetch_inbox_full("b", include_missed=True), range(8)))
+            inboxes = list(pool.map(lambda _: self.bus.take_messages("b"), range(8)))
         self.assertEqual([i["missed"] for i in inboxes if "missed" in i], [{"wiki": 1}])
 
 

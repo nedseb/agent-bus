@@ -633,6 +633,7 @@ class TestAgentBus(unittest.TestCase):
             poll_interval=0.1,
             timeout_seconds=2.0,
             config_path=str(self.cfg_path),
+            missed={},
         )
         self.assertEqual(len(msgs), 1)
         self.assertEqual(msgs[0]["body"], "Build finished!")
@@ -652,7 +653,7 @@ class TestAgentBus(unittest.TestCase):
         self.assertFalse(agents_before[cid]["watching"])
 
         # Poll with watching=True (as agent-bus-watch does)
-        client.fetch_inbox(agent_id=cid, mark_read=True, client_type="claude", hostname=host, watching=True)
+        client.watch_messages(cid, client_type="claude", hostname=host)
         agents_after = {a["agent_id"]: a for a in client.list_agents()}
         self.assertTrue(agents_after[cid]["watching"])
 
@@ -1446,7 +1447,7 @@ class TestAgentBus(unittest.TestCase):
         expected = [{"id": 42, "from_agent": "claude@test", "body": "In-flight message"}]
 
         class _InFlightClient:
-            def fetch_inbox_full(self, **_kwargs: object) -> dict[str, object]:
+            def watch_messages(self, **_kwargs: object) -> dict[str, object]:
                 stop_event.set()  # simulate SIGTERM arriving during the HTTP call
                 return {"messages": expected, "missed": {}}
 
@@ -1457,6 +1458,7 @@ class TestAgentBus(unittest.TestCase):
             config_path=str(self.cfg_path),
             client=_InFlightClient(),  # type: ignore[arg-type]
             stop_event=stop_event,
+            missed={},
         )
         self.assertEqual(msgs, expected)
 
@@ -1493,7 +1495,7 @@ class TestAgentBus(unittest.TestCase):
         try:
             for _ in range(50):
                 client.list_agents()
-                client.fetch_inbox(agent_id="claude@leak-test")
+                client.take_messages("claude@leak-test")
                 client.fetch_wake_pending(hostname="leak-test")
             leaked = open_db_files()
         finally:

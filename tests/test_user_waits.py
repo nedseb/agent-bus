@@ -258,7 +258,7 @@ class HideTest(WaitTestCase):
         self.assertEqual(self.questions(), ["Which name?"])  # the one that replaced it was not seen
         self.assertEqual(self.hide(wait=self.waiting()["waits"][0]["id"]), 200)
         self.assertEqual(self.waiting(), {"approvals": [], "waits": [], "messages": []})
-        self.assertEqual(self.bus.fetch_inbox(self.agent), [])
+        self.assertEqual(self.bus.take_messages(self.agent)["messages"], [])
 
     def test_an_approval(self) -> None:
         request = self.bus.send_message("claude@h:b", self.agent, "Merge?", expects_reply="one")["id"]
