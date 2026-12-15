@@ -274,6 +274,19 @@ class ChannelTest(test_topics.TopicServerTestCase):
         assert reply is not None
         self.assertNotIn("left out", reply["result"]["content"][0]["text"])
 
+    def test_the_short_list_is_empty_but_sessions_are_left_out(self) -> None:
+        self.db.touch_agent("antigravity@h:bbbbbbbb", "antigravity", "h", "R105", {"session_id": "bbbbbbbb"})
+        with self.db.transaction() as conn:
+            conn.execute("UPDATE agents SET last_seen = last_seen - 20 * 60")
+        server = MCPBusServer("claude", config_path=str(self.config))
+        params = {"name": "bus_list_agents", "arguments": {"online_only": True}}
+        reply = server.handle_request({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params})
+        assert reply is not None
+        text = reply["result"]["content"][0]["text"]
+        self.assertNotIn("No session is open or contacted", text)
+        self.assertIn("No session is known to be open.", text)
+        self.assertIn("1 other session is left out", text)
+
     def test_agents_are_told_how_to_choose_a_recipient(self) -> None:
         reply = SessionServer("claude", "aaaaaaaa", self.config).handle_request(
             {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}

@@ -421,7 +421,11 @@ class MCPBusServer:
                 own = next((a["agent_id"] for a in agents if self._is_caller(a)), self.agent_id)
                 lines = [f"Your ID: `{own}`" if own else self._not_identified(), ""]
                 if not agents:
-                    lines.append("No session is open or contacted the bus in the last 24 hours.")
+                    lines.append(
+                        "No session is known to be open."
+                        if left_out
+                        else "No session is open or contacted the bus in the last 24 hours."
+                    )
                 for a in agents:
                     state = state_text(a) + (", waits for its user" if a.get("waits_for_user") else "")
                     task_part = f" — {a['task']}" if a.get("task") else ""
