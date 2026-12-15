@@ -24,7 +24,7 @@
 - [x] 3.1 Each message of the page has `settleable` and each recipient `reading`, and neither is in `status`; verify
   with tests that take the cases of `canSettle` and `readingKey` and fail without them, and that `bus_history` does
   not show them
-- [ ] 3.2 `web/logic.js` drops `canSettle` and `readingKey`, and `web/app.js` reads the facts; verify
+- [x] 3.2 `web/logic.js` drops `canSettle` and `readingKey`, and `web/app.js` reads the facts; verify
   `make test-page`, and the page in a browser, in French and English, at 1400 and 360 pixels
 
 ## 4. Checks

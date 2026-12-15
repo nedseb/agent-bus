@@ -7,14 +7,12 @@ import {
   address,
   approvalEntries,
   besideClient,
-  canSettle,
   decisionsAwaited,
   delivery,
   firstLines,
   lineColor,
   newDecisions,
   peopleNames,
-  readingKey,
   pickLanguage,
   progress,
   readAddress,
@@ -405,37 +403,17 @@ test("both languages have the same texts, with the same blanks", () => {
   assert.throws(() => translator("en")("nothing"));
 });
 
-test("the page has the texts that it uses, and every error of the server, and no other", () => {
+test("the page has the texts that it uses, those that the server tells, and every error of the server, and no other", () => {
   const source = (name) => readFileSync(new URL(`../../agent_bus/${name}`, import.meta.url), "utf8");
   const errors = [...source("web.py").matchAll(/Refused\(HTTPStatus\.\w+, "(\w+)"\)/g)].map((m) => `error_${m[1]}`);
   assert.ok(errors.length > 5);
-  const scripts = source("web/app.js") + source("web/logic.js");
-  const used = [...scripts.matchAll(/\bt\(\s*"(\w+)"/g)].map((m) => m[1]);
+  const told = [...source("lifetime.py").matchAll(/"((?:you|person)[A-Z]\w+)"/g)].map((m) => m[1]); // what the server tells
+  assert.ok(told.length >= 8);
+  const scripts = source("web/app.js") + source("web/logic.js") + told.map((key) => `"${key}"`).join();
+  const used = [...scripts.matchAll(/\bt\(\s*"(\w+)"/g)].map((m) => m[1]).concat(told);
   assert.ok(used.length > 20);
   const texts = new Set(Object.keys(TEXTS.en).map((key) => key.replace(/_(one|other)$/, "")));
   for (const key of [...used, ...errors]) assert.ok(texts.has(key), key);
   for (const key of texts) assert.ok(scripts.includes(`"${key}"`) || errors.includes(key) || key === "error_unreachable", `${key} is not used`);
 });
 
-test("only an open question of the user can be settled, in an active conversation", () => {
-  const question = (from, state, expects = "one") => ({ from, expects_reply: expects, status: { state } });
-  assert.equal(canSettle(question("user", "waiting"), false), true);
-  assert.equal(canSettle(question("user", "unread"), false), true);
-  assert.equal(canSettle(question("user", "closed"), false), false);
-  assert.equal(canSettle(question("user", "nobody"), false), false); // nobody received it
-  assert.equal(canSettle(question("user", "waiting"), true), false); // archived
-  assert.equal(canSettle(question("user", "unread", ""), false), false); // not a question
-  assert.equal(canSettle(question("claude@pc:a", "waiting"), false), false);
-});
-
-test("the details say who had not read a question when it was settled", () => {
-  const message = (from, state, expects = "one") => ({ from, expects_reply: expects, status: { state } });
-  const reader = (read, reply = "") => ({ agent_id: "codex@pc:c", read, reply });
-  assert.equal(readingKey(message("user", "closed"), reader(false)), "personSettledUnread");
-  assert.equal(readingKey(message("user", "waiting"), reader(false)), "personUnread");
-  assert.equal(readingKey(message("claude@pc:a", "closed"), reader(false)), "personUnread");
-  assert.equal(readingKey(message("user", "closed"), reader(true)), "personRead");
-  assert.equal(readingKey(message("user", "closed"), reader(true, "answered")), "personAnswered");
-  assert.equal(readingKey(message("user", "", ""), reader(true)), "personReadOnly");
-  assert.equal(readingKey(message("claude@pc:a", "waiting"), { agent_id: "user", read: true, reply: "" }), "youRead");
-});

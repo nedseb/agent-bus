@@ -6,7 +6,6 @@ import {
   address,
   approvalEntries,
   besideClient,
-  canSettle,
   decisionsAwaited,
   delivery,
   firstLines,
@@ -17,7 +16,6 @@ import {
   peopleNames,
   pickLanguage,
   progress,
-  readingKey,
   readAddress,
   recipientOf,
   replyChoices,
@@ -462,7 +460,7 @@ function detailsElement({ id, messages, people }) {
   const readers = [...new Set(messages.flatMap((m) => m.status.recipients.map((r) => r.agent_id)))];
   const readings = messages.map((m) => [m.id, m.expects_reply, m.status.state, m.status.recipients]);
   return keep(`details ${id}`, [readings, people, about([...people, ...readers]), people.map((other) => data.agents[other])], () => {
-    const reading = (message, r) => t(readingKey(message, r), { name: textOf(r.agent_id) });
+    const reading = (r) => t(r.reading, { name: textOf(r.agent_id) });
     return h(
       "details",
       { class: "more" },
@@ -470,7 +468,7 @@ function detailsElement({ id, messages, people }) {
       people.filter((other) => other !== USER).map((other) => [h("h3", {}, textOf(other)), facts(...agentFacts(other))]),
       messages.map((message) => [
         h("h3", {}, t("readingOf", { name: textOf(message.from), time: when(message.created_at, true) })),
-        h("ul", {}, message.status.recipients.length ? message.status.recipients.map((r) => h("li", {}, reading(message, r))) : h("li", {}, t("nobodyGot"))),
+        h("ul", {}, message.status.recipients.length ? message.status.recipients.map((r) => h("li", {}, reading(r))) : h("li", {}, t("nobodyGot"))),
       ]),
     );
   });
@@ -518,7 +516,7 @@ function conversationContent(conversation) {
       const again = resendTo(message, messages, data);
       const context = [changes, next, crowd, people.get(message.from), people.get(message.to), beside, links, again, expanded.has(message.id), when(message.created_at, true)];
       const resend = again && (() => sendAgain(conversation.id, message, again));
-      const open = canSettle(message, old);
+      const open = message.settleable;
       const settle = open && ((event) => settleQuestion(event, message.id));
       const absent = (message.absent ?? []).map(({ agent }) => [agent, textOf(agent)]);
       return keep(`message ${message.id}`, [written, context, open, absent], () =>
