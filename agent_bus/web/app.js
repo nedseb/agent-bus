@@ -647,7 +647,7 @@ function writeForm(key, { label, choices, proposed, options, follows, warns }) {
   return form;
 }
 
-/** Put a message that nobody read in the box to reply: the user sees when it will be read before they send it. */
+/** Mark a question of the user as settled: it stops waiting for replies. */
 async function settleQuestion(event, message) {
   event.target.disabled = true;
   await attempt(() => call("/web/settle", { message }));
@@ -655,6 +655,7 @@ async function settleQuestion(event, message) {
   if (data) poll();
 }
 
+/** Put a message that nobody read in the box to reply: the user sees when it will be read before they send it. */
 function sendAgain(conversation, message, to) {
   const key = `message/${conversation}`;
   const draft = drafts.get(key);
