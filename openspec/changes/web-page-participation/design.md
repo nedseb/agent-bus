@@ -66,7 +66,8 @@ which shows what the server answers. Its rule could differ from the server's, as
 
 The server remembers in memory when each machine last asked for work for each kind of client, from the `client_type`
 that `/api/wake/pending` receives. After a restart it knows again within seconds. The extension of Copilot in VS Code
-asks too, but only for itself: its contact says nothing of a wake daemon for Claude Code or Codex. A session is
+asks too, but only for itself: its contact says nothing of the wake daemon, which wakes Claude Code, Codex and Copilot
+CLI. A session is
 wakeable under the rule that exists (`SessionState.wake`: idle, or interrupted during its work, without a watcher,
 within 24 hours), if the bus knows the identifier that resumes its conversation, and, for the clients that the wake
 daemon wakes, if the daemon of its machine asked for its kind of client in the last minute. Copilot in VS Code is woken
@@ -86,15 +87,23 @@ limit of three simultaneous wake-ups does not change; claims and retries change 
 question was sent and from their replies now, never from the members of the topic today. It concerns those that have
 not read the question and, when everyone must answer, those that read it without replying.
 
-Each reminder is a delivery of its own: a row of `message_reminders` with its own number, the question and the session.
-The same message cannot be delivered twice: the bus leaves out what a session already read, a wake daemon cannot
-claim a message already read, and the extension of Copilot in VS Code wakes once for a message number. The queries of
-`lifetime.Reading` read the reminders that are due beside the messages: the inbox, the hook, the watcher and the
-wake-ups deliver one with "Reminder" in its text. A wake daemon claims a reminder by its number, with an expiry as for a
-message, releases it on failure and confirms it on success; a single conditional update takes it, so two daemons
-cannot both deliver it. Its attempts are counted per reminder: a reminder gives new attempts to a session whose daemon
-gave up waking it for the question. Delivering a reminder records a read receipt of the question if there was none,
-and removes the row.
+Each reminder is a delivery of its own: a row of `message_reminders` with its own number, the question, the session
+and whether the user asked to wake it. There is at most one per question and session: a new reminder replaces the one
+that waits. The same message cannot be delivered twice: the bus leaves out what a session already read, a wake daemon
+cannot claim a message already read, and the extension of Copilot in VS Code wakes once for a message number.
+
+The queries of `lifetime.Reading` read the reminders that are due beside the messages: the inbox, the hook, the
+watcher and the wake-ups deliver the question once, with `reminder` set, and `format.py` adds "Reminder" to its text.
+For a session that has not read the question, the reminder replaces its delivery: the question is not shown twice.
+`/api/wake/pending` gives a wake daemon only the reminders that the user asked to wake, in a field of their own. The
+daemon claims a reminder by its number, through routes of their own, with an expiry as for a message, and releases it
+on failure; a single conditional update takes it, so two daemons cannot both deliver it. Its attempts are counted per
+reminder number: a reminder gives new attempts to a session whose daemon gave up waking it for the question.
+
+A reminder travels under the number of its question, so every client acknowledges it as it acknowledges a message:
+the hook of Copilot, the inbox tool, and the hook that confirms at its next turn what a Codex wake-up reserved.
+Acknowledging the question for a session, plain or reserved, records its read receipt if there was none and removes the
+reminder of this session, and only of this session: a prompt copied into another conversation confirms nothing.
 
 `/api/wake/pending` lists reminders only to a wake daemon that says that it handles them; for the other daemons, and
 for Copilot in VS Code, whose extension would ignore a number it has already used, the session gets the reminder at
@@ -102,21 +111,25 @@ its next turn, and the page says so. The read receipt stays, so the state in the
 the receipt would have been simpler, but would show "Not read yet" for a message that was read.
 
 The server refuses a reminder of the same question within a minute, against double clicks. It also refuses one for a
-question that the user settled, for one that nobody received, which has no recipient to remind, for a recipient that
-already replied, and for a question that is no longer delivered (`Reading.delivered`, which does not look at
+question that the user settled, for one that nobody received, which has no recipient to remind, and for a question
+that is no longer delivered (`Reading.delivered`, which does not look at
 `closed_at`): there, the page offers to send the question again, as it already does when nobody read it. This is
 decided for each message, not for the conversation, because a late reply opens the conversation again without its old
-messages.
+messages. A recipient that already replied, even to say that it waits for its own user, is left out of the reminder;
+the others are reminded.
 
 The same checks are made again, in the same transaction, when a reminder is claimed or delivered: a reminder that is
 waiting is dropped when its recipient replies, when the user settles the question, or when the question is no longer
 delivered. The ordinary claim of a message gets the check of a question settled by the user, since today it still
 takes a question settled after the wake daemon selected it.
 
+The rows of `message_reminders` follow a session like the other rows of a session: `topics.identify` moves them to its
+new key, and `lifetime.erase` removes them when the bus forgets the session.
+
 ### 5. Telling a session that it was placed or removed
 
 Table `topic_notices`, one row per session and topic, replaced by each change and removed once told, like
-`missed_notices`, or when the bus forgets the session. The hook and the inbox tool show it; the watcher ignores it, since it would wake the session. Giving
+`missed_notices`, or when the bus forgets the session; `topics.identify` moves them like the other rows of a session. The hook and the inbox tool show it; the watcher ignores it, since it would wake the session. Giving
 the choice back to the agent creates no notice.
 
 ### 6. Tests
@@ -132,6 +145,8 @@ As in the first change. The wake-up scenarios use an isolated bus with fake `cla
 - [The user forgets to settle their questions] → Their conversations are archived after 24 hours without a message,
   unless something there waits for the user.
 - [A hook of version 1.2 does not show the new notices] → The choice still applies; only the notice is missing.
+- [A client of version 1.2 shows a reminder without the word "Reminder"] → It still presents the question once, and
+  acknowledges it as a message.
 
 ## Migration Plan
 

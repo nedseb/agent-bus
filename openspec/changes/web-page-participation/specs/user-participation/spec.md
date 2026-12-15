@@ -22,7 +22,7 @@ machine asked for this kind of client in the last minute.
 
 #### Scenario: Machine without a wake daemon
 - **WHEN** the wake daemon of a machine has not contacted the bus for a minute, while Copilot in VS Code still does
-- **THEN** the page lists the Claude Code and Codex sessions of this machine among those it cannot wake
+- **THEN** the page lists the sessions of this machine that the wake daemon wakes among those it cannot wake
 
 #### Scenario: Copilot in VS Code
 - **WHEN** a Copilot session in VS Code is the recipient of a direct question
@@ -48,6 +48,10 @@ presents the same question again and MUST NOT add a message to the conversation.
 #### Scenario: Session that cannot be woken
 - **WHEN** a reminded session cannot be woken
 - **THEN** the page says that it will get the reminder at its next turn
+
+#### Scenario: Session that has not read the question
+- **WHEN** the user reminds a session that has not read the question
+- **THEN** the session receives the question once, marked as a reminder
 
 #### Scenario: Wake-up given up earlier
 - **WHEN** the wake daemon gave up waking a session for a question, and the user reminds it
