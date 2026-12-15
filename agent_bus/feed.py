@@ -11,9 +11,8 @@ import time
 from collections.abc import Iterable
 from typing import Any
 
-from . import conversations, presence, topics, user_waits
+from . import conversations, lifetime, presence, topics, user_waits
 from .conversations import Conversation
-from .requests import message_status
 from .user import USER
 
 FINISHED = 50  # conversations where nothing is expected, until the user asks for more
@@ -51,13 +50,12 @@ def mark_seen(conn: sqlite3.Connection, view: View, last: int, now: float, archi
     )
 
 
-def _messages(conn: sqlite3.Connection, conversation: Conversation) -> list[dict[str, Any]]:
-    reopened_by = conn.execute("SELECT reopened_by FROM conversations WHERE id = ?", (conversation.id,)).fetchone()
+def _messages(reading: lifetime.Reading, conversation: Conversation) -> list[dict[str, Any]]:
+    conn = reading.conn
     found = []
     for known in conversation.messages:
         row = conn.execute("SELECT * FROM messages WHERE id = ?", (known["id"],)).fetchone()
-        status = message_status(conn, row)
-        too_late = conversation.archived or (reopened_by is not None and row["id"] < reopened_by["reopened_by"])
+        status = reading.status(row)
         request_to_group = row["expects_reply"] and (row["to_agent"] == "all" or row["to_agent"].startswith("#"))
         found.append(
             {
@@ -70,9 +68,11 @@ def _messages(conn: sqlite3.Connection, conversation: Conversation) -> list[dict
                 "expects_reply": row["expects_reply"],
                 "awaiting_user": row["awaiting_user"] == user_waits.WAITS,
                 "seen": bool(known["seen"]),
-                "status": status,
+                "status": status
+                | {"recipients": [r | {"reading": lifetime.reading_key(row, status, r)} for r in status["recipients"]]},
+                "settleable": lifetime.settleable(row, status, conversation.archived),
                 # Nobody read it, and the bus no longer delivers it. The user reads theirs here
-                "undelivered": too_late and status["read"] == 0 and row["to_agent"] != USER,
+                "undelivered": not reading.delivered(row) and status["read"] == 0 and row["to_agent"] != USER,
                 **({"absent": topics.absent_of(conn, row["id"])} if request_to_group else {}),
             }
         )
@@ -182,7 +182,8 @@ def state(
     """
     now = time.time()
     agents, sessions = _sessions(conn, now)
-    found = conversations.every(conn, now)
+    reading = lifetime.Reading(conn, now)
+    found = conversations.every(conn, now, reading)
     signs = presence.read(conn, now)
     waits = [wait | _context(conn, found, wait["session"]) for wait in user_waits.shown(conn)]
     waiting = [c for c in found if c.awaited_since() is not None]
@@ -221,7 +222,7 @@ def state(
         "conversations": [conversations.summary(conn, c) for group in groups.values() for c in group],
         "more": more,
         "archived": sum(c.archived for c in shown),
-        "open": conversations.summary(conn, selected[0]) | {"messages": _messages(conn, selected[0])}
+        "open": conversations.summary(conn, selected[0]) | {"messages": _messages(reading, selected[0])}
         if selected
         else None,
         "last": max((c.messages[-1]["id"] for c in found), default=0),

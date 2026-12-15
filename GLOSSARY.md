@@ -69,6 +69,33 @@ The reachable sessions that a message to a topic or to every session reached whe
 only their replies count.
 _Avoid_: Members, audience
 
+### Requests
+
+**Request**:
+A message that expects a reply: one reply is enough, or every recipient must reply.
+_Avoid_: Question (except for those of the user), ticket
+
+**Unread**, **Waiting**:
+Said of a request that no recipient has read yet, or that one has read and that still lacks the expected replies.
+_Avoid_: Pending, open
+
+**Waiting for the user**:
+Said of a request whose recipient replied that it must first ask its user. Its state is `needs_user`.
+_Avoid_: Blocked
+
+**Answered**:
+Said of a request that got the replies it expected. A question of the user is never answered: it waits until they settle it.
+_Avoid_: Done, resolved
+
+**Settled**, **Closed**:
+Said of a question that the user marked as settled, or of a request that someone stopped waiting for. Nothing is
+expected from it any longer.
+_Avoid_: Archived
+
+**Nobody**:
+Said of a request to a group that reached no session. Nothing is expected from it.
+_Avoid_: Unread
+
 ### What a session does
 
 **At work**:

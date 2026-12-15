@@ -292,20 +292,6 @@ export function replyTarget({ messages, questions }, to, { agents }) {
   return { message: question?.message ?? last.id, answers: question !== undefined };
 }
 
-/** Whether the user can mark this message as settled: an open question of theirs that a session received, in an
- * active conversation. */
-export function canSettle({ from, expects_reply, status }, archived) {
-  return from === USER && Boolean(expects_reply) && !["closed", "nobody"].includes(status.state) && !archived;
-}
-
-/** Return the key of the text that says what a recipient did with a message. */
-export function readingKey(message, { agent_id, read, reply }) {
-  if (agent_id === USER) return reply ? "youAnswered" : read ? "youRead" : "youUnread";
-  if (reply) return reply === "answered" ? "personAnswered" : "personNeedsUser";
-  if (!read) return message.from === USER && message.status.state === "closed" ? "personSettledUnread" : "personUnread";
-  return message.expects_reply ? "personRead" : "personReadOnly";
-}
-
 /** Return to whom the user can send again a message of theirs that nobody read, or "". */
 export function resendTo({ id, from, to, undelivered }, messages, data) {
   if (from !== USER || !undelivered) return "";

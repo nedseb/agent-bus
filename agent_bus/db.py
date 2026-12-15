@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from . import address, lifetime, presence, topics, user_waits
-from .requests import EXPECTS, is_waiting, message_status
+from .lifetime import EXPECTS
 from .session_state import ONLINE_SECONDS, SessionState, load_metadata
 from .titles import clean_title
 from .user import USER, is_user
@@ -21,26 +21,6 @@ from .user import USER, is_user
 
 def _session_id(raw_metadata: str | None) -> str:
     return str(load_metadata(raw_metadata).get("session_id") or "")
-
-
-# Already read, or reserved by a wake-up in progress, by the session `:key`.
-# A direct message has a single reader. A message to a group is tracked per session only, because a name may
-# have belonged to another session that received it too. A question that the user closed is no longer for anyone.
-_TAKEN = """(EXISTS (
-    SELECT 1 FROM message_reads o
-    WHERE o.message_id = m.id
-      AND (o.session_key = :key OR m.to_key != '')
-      AND (o.state = 'read' OR o.expires_at > :now)
-) OR (m.from_key = 'user' AND m.closed_at IS NOT NULL))"""
-
-
-# A direct message for the session `:key` using the name `:agent`. The name alone is enough only when nobody had it
-# when the message was sent: another session may have had it since.
-_FOR_SESSION = "(m.to_key = :key OR (m.to_agent = :agent AND m.to_key = :agent))"
-
-# The same, and the messages to a topic or to every session: they are for the sessions they reached when they were sent.
-_ADDRESSED = f"""({_FOR_SESSION}
-    OR m.id IN (SELECT message_id FROM message_recipients WHERE session_key = :key))"""
 
 
 def _normalize_target(to_agent: str) -> str:
@@ -431,7 +411,7 @@ class AgentBusDB:
             signs = presence.read(conn, now)
             rows = [row for row in names.values() if signs.state(row).reachable]
             titles = {r["session_key"]: r["title"] for r in conn.execute("SELECT * FROM session_titles")}
-            blocked = user_waits.reporting_sessions(conn) | {key for _, key in lifetime.approvals(conn)}
+            blocked = user_waits.reporting_sessions(conn) | {key for _, key in lifetime.Reading(conn, now).approvals()}
             agents = [
                 {
                     **self._row_to_agent(r, signs),
@@ -609,19 +589,12 @@ class AgentBusDB:
     def settle(self, message_id: int) -> bool:
         """Close a question of the user. Return False if there is no such question."""
         with self._lock, self._connect() as conn:
-            cur = conn.execute(
-                "UPDATE messages SET closed_at = COALESCE(closed_at, ?) WHERE id = ? AND from_key = ? AND expects_reply != ''",
-                (time.time(), message_id, USER),
-            )
-            return cur.rowcount > 0
+            return lifetime.settle(conn, message_id, time.time())
 
     def close_request(self, message_id: int) -> bool:
         """Stop waiting for replies to a request. Return False if there is no such request."""
         with self._lock, self._connect() as conn:
-            cur = conn.execute(
-                "UPDATE messages SET closed_at = ? WHERE id = ? AND expects_reply != ''", (time.time(), message_id)
-            )
-            return cur.rowcount > 0
+            return lifetime.close_request(conn, message_id, time.time())
 
     def fetch_wake_pending(
         self,
@@ -647,7 +620,7 @@ class AgentBusDB:
                 (hostname, client_type or "", client_type),
             ).fetchall()
             names = topics.current_names(conn, now)
-            active = lifetime.active_list(conn, now)
+            reading = lifetime.Reading(conn, now)
             signs = presence.read(conn, now)
             results: list[dict[str, Any]] = []
             for arow in agent_rows:
@@ -659,21 +632,7 @@ class AgentBusDB:
                 key = arow["session_key"]
                 if names.get(key, aid) != aid:
                     continue  # this session now uses another name
-                msg_rows = conn.execute(
-                    f"""
-                    SELECT m.* FROM messages m
-                    WHERE NOT {_TAKEN}
-                      AND {lifetime.DELIVERED}
-                      AND m.created_at <= :idle_cutoff
-                      AND (
-                          (m.wake = 1 AND {_FOR_SESSION})
-                          OR m.id IN (SELECT message_id FROM message_recipients WHERE session_key = :key AND wake = 1)
-                      )
-                    ORDER BY m.id ASC
-                    LIMIT 20
-                    """,
-                    {"agent": aid, "key": key, "now": now, "idle_cutoff": idle_cutoff, "active": active},
-                ).fetchall()
+                msg_rows = reading.wakes(aid, key, idle_cutoff)
                 if msg_rows:
                     results.append(
                         {
@@ -855,29 +814,10 @@ class AgentBusDB:
     ) -> list[dict[str, Any]]:
         now = time.time()
         with self._lock, self._connect() as conn:
-            params = self._reader(conn, agent_id, now)
-            rows = conn.execute(
-                f"""
-                SELECT m.* FROM messages m
-                WHERE NOT {_TAKEN} AND {_ADDRESSED} AND {lifetime.DELIVERED}
-                ORDER BY m.id ASC
-                LIMIT :limit
-                """,
-                params | {"limit": limit},
-            ).fetchall()
+            rows = lifetime.Reading(conn, now).inbox(agent_id, topics.agent_key(conn, agent_id), limit)
             if mark_read and rows:
                 self._write_reads(conn, agent_id, [r["id"] for r in rows], now)
             return [self._delivered(conn, r) for r in rows]
-
-    @staticmethod
-    def _reader(conn: sqlite3.Connection, agent_id: str, now: float) -> dict[str, Any]:
-        """Return the parameters of the conditions on the messages of a session."""
-        return {
-            "agent": agent_id,
-            "key": topics.agent_key(conn, agent_id),
-            "now": now,
-            "active": lifetime.active_list(conn, now),
-        }
 
     def _delivered(self, conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
         """Return a message for its recipient, who may have to read the ones before."""
@@ -890,18 +830,8 @@ class AgentBusDB:
         """
         now = time.time()
         with self._lock, self._connect() as conn:
-            params = self._reader(conn, agent_id, now)
-            rows = conn.execute(
-                f"""
-                SELECT m.id, m.to_agent FROM messages m
-                WHERE NOT {_TAKEN} AND {_ADDRESSED} AND NOT {lifetime.DELIVERED}
-                  AND NOT EXISTS (
-                      SELECT 1 FROM message_reads r
-                      WHERE r.message_id = m.id AND r.session_key = :key AND r.state = 'missed'
-                  )
-                """,
-                params,
-            ).fetchall()
+            key = topics.agent_key(conn, agent_id)
+            rows = lifetime.Reading(conn, now).missed(agent_id, key)
             if not keep:
                 conn.executemany(
                     """
@@ -909,9 +839,9 @@ class AgentBusDB:
                     VALUES (?, ?, ?, 'missed', ?)
                     ON CONFLICT(message_id, agent_id) DO UPDATE SET state = 'missed', session_key = excluded.session_key
                     """,
-                    [(row["id"], agent_id, now, params["key"]) for row in rows],
+                    [(row["id"], agent_id, now, key) for row in rows],
                 )
-            missed = Counter(topics.take_missed(conn, params["key"], keep))
+            missed = Counter(topics.take_missed(conn, key, keep))
             missed.update(row["to_agent"][1:] if row["to_agent"].startswith("#") else "" for row in rows)
             return dict(sorted(missed.items()))
 
@@ -919,23 +849,16 @@ class AgentBusDB:
         """Return the messages of this session that were archived without a reader or the expected replies, only once."""
         now = time.time()
         with self._lock, self._connect() as conn:
-            rows = conn.execute(
-                f"""
-                SELECT * FROM messages m
-                WHERE m.from_key = :key AND m.told = 0 AND m.to_agent != '{USER}'
-                  AND (m.to_key != '' OR m.expects_reply != '') AND NOT {lifetime.DELIVERED}
-                ORDER BY m.id
-                """,
-                self._reader(conn, agent_id, now),
-            ).fetchall()
+            reading = lifetime.Reading(conn, now)
+            rows = reading.archived_untold(agent_id, topics.agent_key(conn, agent_id))
             if not keep:
                 conn.executemany("UPDATE messages SET told = 1 WHERE id = ?", [(row["id"],) for row in rows])
-            found = [(row, message_status(conn, row)) for row in rows]
-        return [
-            self._row_to_message(row) | {"status": status}
-            for row, status in found
-            if (is_waiting(status) if row["expects_reply"] else not status["read"])
-        ]
+            found = [
+                self._row_to_message(row) | {"status": reading.status(row)}
+                for row in rows
+                if (reading.waits(row) if row["expects_reply"] else not reading.status(row)["read"])
+            ]
+        return found
 
     def erase(self, days: float) -> None:
         """Erase the conversations and the sessions without any activity for `days`; 0 keeps everything."""
@@ -952,16 +875,15 @@ class AgentBusDB:
             rows = conn.execute("SELECT * FROM messages WHERE conversation = ? ORDER BY id", (number,)).fetchall()
             if not any(not row["to_key"] or key in (row["from_key"], row["to_key"]) for row in rows):
                 raise ValueError(f"You are not part of the conversation of message #{message_id}.")
-            active = lifetime.active(conn, time.time())
+            reading = lifetime.Reading(conn, time.time())
             return {
                 "conversation": number,
-                "archived": number not in active,
-                "messages": [self._in_history(conn, row, agent_id, key, active) for row in rows],
+                "archived": not reading.active(number),
+                "messages": [self._in_history(reading, row, agent_id, key) for row in rows],
             }
 
-    def _in_history(
-        self, conn: sqlite3.Connection, row: sqlite3.Row, agent_id: str, key: str, active: set[int]
-    ) -> dict[str, Any]:
+    def _in_history(self, reading: lifetime.Reading, row: sqlite3.Row, agent_id: str, key: str) -> dict[str, Any]:
+        conn = reading.conn
         read = conn.execute(
             "SELECT 1 FROM message_reads WHERE message_id = ? AND state != 'missed' AND (agent_id = ? OR session_key = ?)",
             (row["id"], agent_id, key),
@@ -969,8 +891,8 @@ class AgentBusDB:
         return {
             **self._row_to_message(row),
             "read": read is not None,
-            "status": message_status(conn, row),
-            "archived": row["conversation"] not in active,
+            "status": reading.status(row),
+            "archived": not reading.active(int(row["conversation"])),
         }
 
     def list_messages(
@@ -999,7 +921,7 @@ class AgentBusDB:
                 )
                 # Before its registration, the name may have been the one of another session
                 sent = "m.from_key = :key OR (m.from_agent = :agent AND m.created_at >= :registered_at)"
-                where.append(f"({_FOR_SESSION} OR {sent} OR m.to_agent = 'all' OR {group})")
+                where.append(f"({topics.FOR_SESSION} OR {sent} OR m.to_agent = 'all' OR {group})")
                 row = conn.execute("SELECT registered_at FROM agents WHERE agent_id = ?", (agent_id,)).fetchone()
                 params["registered_at"] = row["registered_at"] if row else 0.0
             rows = conn.execute(
@@ -1011,8 +933,8 @@ class AgentBusDB:
                 """,
                 params,
             ).fetchall()
-            active = lifetime.active(conn, time.time())
-            return [self._in_history(conn, r, params["agent"], params["key"], active) for r in reversed(rows)]
+            reading = lifetime.Reading(conn, time.time())
+            return [self._in_history(reading, r, params["agent"], params["key"]) for r in reversed(rows)]
 
     @staticmethod
     def _row_to_agent(row: sqlite3.Row, signs: presence.Signs) -> dict[str, Any]:

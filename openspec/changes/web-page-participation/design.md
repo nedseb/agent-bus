@@ -11,7 +11,7 @@ See [proposal.md](proposal.md) for the motivation and the design of `web-page-re
 - A session is absent 24 hours after its last contact, unless its window is open (`message-lifetime`). Absent sessions are
   not recipients of groups.
 - The recipients of a message to a topic or to everyone are fixed when it is sent (`message_recipients`).
-- `agent_bus/requests.py` computes the state of a request: one reply is enough to answer it, unless everyone must reply.
+- `agent_bus/lifetime.py` computes the state of a request: one reply is enough to answer it, unless everyone must reply.
 - `agent_bus/format.py` writes the text of a message for every channel but the MCP inbox, which shares its hints.
 - `missed_notices` already tells a session something once, at its next turn.
 
@@ -32,7 +32,7 @@ See [proposal.md](proposal.md) for the motivation and the design of `web-page-re
 ### 1. Settling a question is closing it
 
 A question of the user keeps the state `waiting` whatever the replies, with their number; "settled" is the existing
-`closed_at`. Only `requests.py` knows this rule, so agents see the same state in `bus_history`. The alternative, a new
+`closed_at`. Only `lifetime.py` knows this rule, so agents see the same state in `bus_history`. The alternative, a new
 state, would be unknown to 1.2 clients.
 
 The page shows a "Settled" button on each open question of the user. It closes this question only. "Stop waiting" keeps

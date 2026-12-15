@@ -39,7 +39,11 @@ the active conversations once, and the state of each request once, when asked. C
 - `status(message)`: the state, the counts and the recipients, as `message_status` returns them today;
 - `waits(message)`: whether a request still waits for a reply;
 - `active(conversation)` and `delivered(message)`;
-- `settleable(message)` and `reading(message, recipient)`: the facts for the page.
+- what a session may still read: its inbox, what it missed, what must wake it, and what was archived without the
+  replies it expected.
+
+The facts for the page, `settleable` and `reading_key`, are plain functions of the module: they need a state, not a
+reading.
 
 Today the page computes the state of the questions to the user twice, once in `active` and once in
 `conversations.every`; sharing the reading removes that.
@@ -68,7 +72,7 @@ giving a day to what the user answered, and erasing are functions of the module.
 ### 5. Facts for the page
 
 `feed.py` adds `settleable` to each message and `reading` to each of its recipients: the key of the text that says
-what it did, as `readingKey` returns it today. The reading computes them, but only `feed.py` puts them in what it
+what it did, as `readingKey` returns it today. The module computes them, but only `feed.py` puts them in what it
 sends: `status` stays as it is, so the keys of the page never reach agents (`bus_history`, the messages archived
 without the expected replies). `canSettle` and `readingKey` leave `web/logic.js`, and `web/app.js` reads the facts;
 their cases become tests of the module.
