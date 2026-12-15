@@ -470,7 +470,7 @@ function detailsElement({ id, messages, people }) {
       people.filter((other) => other !== USER).map((other) => [h("h3", {}, textOf(other)), facts(...agentFacts(other))]),
       messages.map((message) => [
         h("h3", {}, t("readingOf", { name: textOf(message.from), time: when(message.created_at, true) })),
-        h("ul", {}, message.status.recipients.length ? message.status.recipients.map((r) => h("li", {}, reading(message, r))) : h("li", {}, t("nobody"))),
+        h("ul", {}, message.status.recipients.length ? message.status.recipients.map((r) => h("li", {}, reading(message, r))) : h("li", {}, t("nobodyGot"))),
       ]),
     );
   });
