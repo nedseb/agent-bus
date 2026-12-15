@@ -5,9 +5,9 @@
 - [ ] 1.1 Count the queries of an inbox and of the page on a copy of a real base, with a script outside the repository,
   and keep the numbers for the pull request
 - [ ] 1.2 `lifetime.Reading` gives `status`, `waits`, `active` and `delivered`; `requests.py` moves into
-  `lifetime.py`, and the modules that imported it import `lifetime`; verify with a test that fails without it that a reading computes the state of a request once, and
-  that `delivered` agrees with the SQL for a conversation active, archived, and opened again by a reply; the tests of
-  the bus pass unchanged
+  `lifetime.py`, and the modules that imported it import `lifetime`; verify with a test that fails without it that a
+  reading computes the state of a request once, and that `delivered` agrees with the SQL for a conversation active,
+  archived, and opened again by a reply; the tests of the bus pass unchanged
 - [ ] 1.3 `conversations.py`, `feed.py`, `db.py` and `web.py` use one reading per operation, and no longer import
   `message_status` or `is_waiting`; verify with `grep` and the tests of the bus
 
@@ -24,8 +24,8 @@
 - [ ] 3.1 Each message of the page has `settleable` and each recipient `reading`, and neither is in `status`; verify
   with tests that take the cases of `canSettle` and `readingKey` and fail without them, and that `bus_history` does
   not show them
-- [ ] 3.2 `web/logic.js` drops `canSettle` and `readingKey`, and `web/app.js` reads the facts; verify `make test-page`, and the page in
-  a browser, in French and English, at 1400 and 360 pixels
+- [ ] 3.2 `web/logic.js` drops `canSettle` and `readingKey`, and `web/app.js` reads the facts; verify
+  `make test-page`, and the page in a browser, in French and English, at 1400 and 360 pixels
 
 ## 4. Checks
 
