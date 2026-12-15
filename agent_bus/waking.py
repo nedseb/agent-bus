@@ -19,6 +19,9 @@ from .user import USER
 
 DAEMON_SECONDS = 60.0  # a wake daemon asks for work every few seconds
 
+# Why a session cannot be woken: the page has a text for each
+REASONS = ("absent", "watching", "client", "direct_only", "working", "no_resume", "no_daemon", "no_reminder_wake")
+
 
 class Daemons:
     """When each machine last asked for work, for each kind of client. Kept in memory: known again within seconds."""

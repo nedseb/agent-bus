@@ -89,6 +89,7 @@ class RecipientsTest(RecipientsTestCase):
             },
         )
         self.assertEqual(self.reasons("claude@h:gone"), {"claude@h:gone": "absent"})
+        self.assertLessEqual(set(self.reasons("#wiki").values()) - {""}, set(waking.REASONS))
 
     def test_what_a_wake_up_means(self) -> None:
         self.add("claude@h:idle")
@@ -141,6 +142,7 @@ class RecipientsTest(RecipientsTestCase):
                 reply = self.request("GET", f"/web/recipients?to={to}", cookie=self.cookie)
                 self.assertEqual(reply.json, {"error": code})
         self.assertEqual(self.request("GET", "/web/recipients?to=all").status, 401)
+        self.assertEqual(self.request("GET", "/web/recipients?to=all", token=TOKEN).status, 401)
 
 
 class SendWakeTest(RecipientsTestCase):

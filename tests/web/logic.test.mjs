@@ -8,7 +8,7 @@ import {
   approvalEntries,
   besideClient,
   decisionsAwaited,
-  delivery,
+  announced,
   firstLines,
   lineColor,
   newDecisions,
@@ -326,26 +326,22 @@ test("the user can send again what nobody read", () => {
   assert.equal(to(message(1, "user", "codex@pc:c"), message(2, "user", "claude@pc:a")), "codex@pc:c");
 });
 
-test("the page says when a message will be read, and what can be woken", () => {
-  const say = (to) => Object.values(delivery(to, bus, t)).slice(0, 2);
-  assert.deepEqual(say("claude@pc:a"), [t("readWorking"), ""]);
-  assert.deepEqual(say("claude@pc:b"), [t("readWatching"), ""]);
-  assert.deepEqual(say("codex@pc:c"), [t("readAway"), "Wake it now"]);
-  assert.deepEqual(say("vscode@pc:e"), [t("readIdle"), "Wake it now"]);
-  assert.deepEqual(say("codex@pc:f"), [t("readUnreported"), ""]);
-  assert.deepEqual(say("copilot-cli@pc:d"), [t("readOffline"), ""]);
-  assert.deepEqual(say("claude@pc:gone"), [t("readOffline"), ""]);
-  assert.deepEqual(say("antigravity@pc:g"), [t("readClientOpen"), ""]);
-  assert.deepEqual(say("antigravity@pc:h"), [t("readOffline"), ""]); // an open client says nothing of an old conversation
-  assert.deepEqual(say("#wiki"), ["3 sessions will receive it.", "Wake the idle one"]); // VS Code only wakes for itself
-  assert.deepEqual(say("all"), ["6 sessions will receive it.", "Wake the idle one"]);
-  assert.deepEqual(say("#empty"), [t("receivedByNobody"), ""]);
-  const background = (client) => {
-    const others = { ...bus, agents: { ...bus.agents, "codex@pc:c": agent(client, "sc") } };
-    return [delivery("codex@pc:c", others, t).background, delivery("#wiki", others, t).background];
-  };
-  assert.deepEqual([background("codex"), background("claude"), background("copilot-cli")], [[false, false], [true, true], [true, true]]);
-  assert.equal(delivery("claude@pc:a", bus, t).background, false); // nothing to wake
+test("the page says when a message will be read, and what the server can wake", () => {
+  const one = (agent, wake, reason = "", background = false) => ({ key: `k-${agent}`, agent, wake, reason, background });
+  const say = (to, ...recipients) => announced({ recipients, nobody: !recipients.length }, to, bus, t);
+  assert.deepEqual(Object.values(say("claude@pc:a", one("claude@pc:a", "", "working"))).slice(0, 2), [t("readWorking"), ""]);
+  assert.deepEqual(Object.values(say("codex@pc:c", one("codex@pc:c", "yes"))).slice(0, 2), [t("readAway"), "Wake it now"]);
+  assert.equal(say("vscode@pc:e", one("vscode@pc:e", "maybe")).wake, t("wakeMaybe"));
+  assert.equal(say("claude@pc:gone", one("claude@pc:gone", "", "absent")).text, t("readOffline"));
+  const group = say("#wiki", one("claude@pc:b", "", "watching"), one("codex@pc:c", "yes", "", true), one("vscode@pc:e", "", "direct_only"));
+  assert.deepEqual([group.text, group.wake, group.background], ["3 sessions will receive it.", "Wake the one that can be woken", true]);
+  assert.deepEqual(group.woken, ["codex@pc:c"]);
+  assert.deepEqual(group.kept, [
+    { agent: "claude@pc:b", reason: t("reason_watching") },
+    { agent: "vscode@pc:e", reason: t("reason_direct_only") },
+  ]);
+  assert.deepEqual(Object.values(say("#empty")).slice(0, 2), [t("receivedByNobody"), ""]);
+  assert.deepEqual(announced(null, "#wiki", bus, t), { text: "", wake: "", background: false, woken: [], kept: [] });
 });
 
 test("addresses of the page, old ones included", () => {
@@ -405,9 +401,11 @@ test("both languages have the same texts, with the same blanks", () => {
 
 test("the page has the texts that it uses, those that the server tells, and every error of the server, and no other", () => {
   const source = (name) => readFileSync(new URL(`../../agent_bus/${name}`, import.meta.url), "utf8");
-  const errors = [...source("web.py").matchAll(/Refused\(HTTPStatus\.\w+, "(\w+)"\)/g)].map((m) => `error_${m[1]}`);
+  const refused = [...source("web.py").matchAll(/Refused\(HTTPStatus\.\w+, "(\w+)"\)/g), ...source("lifetime.py").matchAll(/NotRemindable\("(\w+)"\)/g)];
+  const errors = refused.map((m) => `error_${m[1]}`);
   assert.ok(errors.length > 5);
-  const told = [...source("lifetime.py").matchAll(/"((?:you|person)[A-Z]\w+)"/g)].map((m) => m[1]); // what the server tells
+  const reasons = source("waking.py").match(/^REASONS = \(([^)]*)\)/m)[1].match(/\w+/g).map((reason) => `reason_${reason}`);
+  const told = [...source("lifetime.py").matchAll(/"((?:you|person)[A-Z]\w+)"/g)].map((m) => m[1]).concat(reasons); // what the server tells
   assert.ok(told.length >= 8);
   const scripts = source("web/app.js") + source("web/logic.js") + told.map((key) => `"${key}"`).join();
   const used = [...scripts.matchAll(/\bt\(\s*"(\w+)"/g)].map((m) => m[1]).concat(told);

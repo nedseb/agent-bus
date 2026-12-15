@@ -256,10 +256,6 @@ function currentId(id, { agents, sessions }) {
   return sessions.find((session) => agents[session.id].session === agents[id].session)?.id ?? id;
 }
 
-/** Return the sessions that a message to a group reaches. */
-export const reached = (group, { sessions }) =>
-  sessions.filter((session) => session.reachable && (group === "all" || session.topics.includes(group.slice(1))));
-
 /** Return the recipient of a new message that fits a tab, or "": writing to everyone must be a choice. */
 export function recipientOf(tab, data) {
   if (tab.kind === "topic") return data.topics.some((topic) => topic.name === tab.value) ? `#${tab.value}` : "";
@@ -301,22 +297,27 @@ export function resendTo({ id, from, to, undelivered }, messages, data) {
   return again ? "" : (recipient ?? "");
 }
 
+const READ = { working: "readWorking", watching: "readWatching", unreported: "readUnreported", idle: "readIdle", client_open: "readClientOpen", offline: "readAway" };
+
 /**
- * Say when a message will be read, and what `wake` would do, if it can do something: { text, wake, background }. In the
- * background, the open window of a session does not show the exchange.
+ * Put into words what the server announced for a message: { text, wake, background, woken, kept }. `answer` is the
+ * answer of `/web/recipients`, or null while it is awaited. `woken` names the sessions that a wake-up would reach,
+ * `kept` the others with the reason. In the background, the open window of a session does not show the exchange.
  */
-export function delivery(to, data, t) {
-  const inBackground = (session) => ["claude", "copilot-cli"].includes(data.agents[session.id].client);
+export function announced(answer, to, data, t) {
+  if (!answer) return { text: "", wake: "", background: false, woken: [], kept: [] };
+  const wakeable = answer.recipients.filter((r) => r.wake);
+  const woken = wakeable.map((r) => r.agent);
+  const kept = answer.recipients.filter((r) => !r.wake).map(({ agent, reason }) => ({ agent, reason: t(`reason_${reason}`) }));
+  const background = wakeable.some((r) => r.background);
   if (isGroup(to)) {
-    const found = reached(to, data);
-    const idle = found.filter((session) => session.wake === "group");
-    const text = found.length ? t("received", { n: found.length }) : t("receivedByNobody");
-    return { text, wake: idle.length ? t("wakeGroup", { n: idle.length }) : "", background: idle.some(inBackground) };
+    const text = answer.recipients.length ? t("received", { n: answer.recipients.length }) : t("receivedByNobody");
+    return { text, wake: wakeable.length ? t("wakeGroup", { n: wakeable.length }) : "", background, woken, kept };
   }
   const session = data.sessions.find(({ id }) => id === to);
-  const keys = { working: "readWorking", watching: "readWatching", unreported: "readUnreported", idle: "readIdle", client_open: "readClientOpen", offline: "readAway" };
-  const key = session?.reachable ? keys[session.state] : "readOffline";
-  return { text: t(key), wake: session?.wake ? t("wakeSession") : "", background: Boolean(session?.wake) && inBackground(session) };
+  const text = t(session?.reachable ? READ[session.state] : "readOffline");
+  const wake = wakeable.length ? t(wakeable[0].wake === "maybe" ? "wakeMaybe" : "wakeSession") : "";
+  return { text, wake, background, woken, kept };
 }
 
 // Addresses: #all, #topic/wiki, #session/…, then what is open in this tab: /message/12, /wait/3 or /new
