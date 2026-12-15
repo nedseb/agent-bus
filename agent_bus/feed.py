@@ -13,7 +13,7 @@ from typing import Any
 
 from . import conversations, presence, topics, user_waits
 from .conversations import Conversation
-from .requests import message_status
+from .lifetime import message_status
 from .user import USER
 
 FINISHED = 50  # conversations where nothing is expected, until the user asks for more

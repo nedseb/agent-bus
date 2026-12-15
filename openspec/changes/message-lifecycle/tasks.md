@@ -2,9 +2,9 @@
 
 ## 1. The module and its reading
 
-- [ ] 1.1 Count the queries of an inbox and of the page on a copy of a real base, with a script outside the repository,
+- [x] 1.1 Count the queries of an inbox and of the page on a copy of a real base, with a script outside the repository,
   and keep the numbers for the pull request
-- [ ] 1.2 `lifetime.Reading` gives `status`, `waits`, `active` and `delivered`; `requests.py` moves into
+- [x] 1.2 `lifetime.Reading` gives `status`, `waits`, `active` and `delivered`; `requests.py` moves into
   `lifetime.py`, and the modules that imported it import `lifetime`; verify with a test that fails without it that a
   reading computes the state of a request once, and that `delivered` agrees with the SQL for a conversation active,
   archived, and opened again by a reply; the tests of the bus pass unchanged

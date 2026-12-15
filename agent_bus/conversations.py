@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from . import lifetime
-from .requests import Request, is_waiting, message_status
+from .lifetime import Request, is_waiting, message_status
 from .titles import one_line
 from .user import USER
 

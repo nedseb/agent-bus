@@ -1,7 +1,9 @@
-"""How long conversations live: active, then archived, then erased.
+"""The lifecycle of a message: who read it and who answered, and how long its conversation lives.
 
-A conversation is active until a day after its last message, and while it waits for the user. Only then are its messages
-delivered. Nothing changes this state: it is computed from dates at each reading. Every function takes an open connection.
+A request is unread, waiting, waiting for the user, answered, closed, or received by nobody. A conversation is active
+until a day after its last message, and while it waits for the user. Only then are its messages delivered; then it is
+archived, then erased. Nothing changes these states but the messages and their replies: they are computed at each
+reading. Every function takes an open connection; a `Reading` computes each state once for one operation.
 """
 
 from __future__ import annotations
@@ -11,10 +13,104 @@ import sqlite3
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from typing import Any
 
 from . import presence, user_waits
-from .requests import is_waiting, message_status
 from .user import USER
+
+# What a reply does, from its `awaiting_user`. After the user wrote to the agent, the request waits for the agent again.
+_REPLY = {0: "answered", user_waits.WAITS: "needs_user", user_waits.WAITED: ""}
+Request = tuple[sqlite3.Row, dict[str, Any]]  # a message and its status
+EXPECTS = ("", "one", "everyone")  # nobody has to reply, one reply is enough, every recipient must reply
+
+
+# The reply `r` reaches the session that asked. Its name alone is enough only if this session has no identifier:
+# another session may have taken the name since.
+_REACHES_ASKER = """(
+    (r.to_agent = :asker AND :asker_key IN ('', :asker))
+    OR (:asker_key != '' AND r.to_key = :asker_key)
+    OR EXISTS (SELECT 1 FROM message_recipients t WHERE t.message_id = r.id AND t.session_key = :asker_key)
+)"""
+
+
+def _recipient_status(
+    conn: sqlite3.Connection, message: sqlite3.Row, session_key: str, agent_id: str, direct: bool
+) -> dict[str, Any]:
+    params = {
+        "message": message["id"],
+        "key": session_key,
+        "agent": agent_id,
+        "direct": direct,
+        "asker": message["from_agent"],
+        "asker_key": message["from_key"],
+    }
+    # Keys identify sessions, whatever their names. A direct message is for whoever holds the name.
+    last_reply = conn.execute(
+        f"""
+        SELECT r.id, r.awaiting_user FROM messages r
+        WHERE r.reply_to = :message AND r.id > :message
+          AND (r.from_key = :key OR (:direct AND r.from_agent = :agent))
+          AND {_REACHES_ASKER}
+        ORDER BY r.id DESC LIMIT 1
+        """,
+        params,
+    ).fetchone()
+    read = conn.execute(
+        """
+        SELECT 1 FROM message_reads
+        WHERE message_id = :message AND state = 'read' AND (:direct OR session_key = :key) LIMIT 1
+        """,
+        params,
+    ).fetchone()
+    reply = "" if last_reply is None else _REPLY[last_reply["awaiting_user"]]
+    return {
+        "agent_id": agent_id,
+        "read": read is not None or last_reply is not None,
+        "reply": reply,
+        "reply_id": last_reply["id"] if last_reply else None,
+    }
+
+
+def message_status(conn: sqlite3.Connection, message: sqlite3.Row) -> dict[str, Any]:
+    """Return the state of a message and of each of its recipients.
+
+    `state` is read or unread for a piece of information; unread, waiting, needs_user, answered or
+    closed for a request, or nobody for a request to a group that reached no session.
+    """
+    target = message["to_agent"]
+    direct = target != "all" and not target.startswith("#")
+    if direct:
+        sessions = [(message["to_key"], target)]
+    else:
+        rows = conn.execute(
+            "SELECT session_key, agent_id FROM message_recipients WHERE message_id = ? ORDER BY agent_id",
+            (message["id"],),
+        ).fetchall()
+        sessions = [(r["session_key"], r["agent_id"]) for r in rows]
+    recipients = [_recipient_status(conn, message, key, name, direct) for key, name in sessions]
+    total = len(recipients)
+    read = sum(r["read"] for r in recipients)
+    answered = sum(r["reply"] == "answered" for r in recipients)
+
+    if not message["expects_reply"]:
+        state = "read" if read == total else "unread"
+    elif message["closed_at"] is not None:
+        state = "closed"
+    elif not direct and not total:
+        state = "nobody"
+    elif answered and (answered == total or message["expects_reply"] == "one") and message["from_key"] != USER:
+        # A question of the user waits until they settle it: "Not mine" is a reply, not a solution
+        state = "answered"
+    elif any(r["reply"] == "needs_user" for r in recipients):
+        state = "needs_user"
+    else:
+        state = "waiting" if read else "unread"
+    return {"state": state, "read": read, "total": total, "answered": answered, "recipients": recipients}
+
+
+def is_waiting(status: dict[str, Any]) -> bool:
+    return status["state"] not in ("answered", "closed", "nobody")
+
 
 ARCHIVED_AFTER = 86400.0
 DAY = 86400.0
@@ -33,9 +129,62 @@ class Erased(ValueError):
         )
 
 
+class Reading:
+    """What one operation reads of the lifecycle. Each state is computed once, when it is first asked for."""
+
+    def __init__(self, conn: sqlite3.Connection, now: float) -> None:
+        self.conn = conn
+        self.now = now
+        self._states: dict[int, dict[str, Any]] = {}
+        self._active: set[int] | None = None
+        self._reopened: dict[int, int | None] = {}
+
+    def status(self, message: sqlite3.Row) -> dict[str, Any]:
+        """Return the state of a message and of each of its recipients, as `message_status` does."""
+        number = int(message["id"])
+        if number not in self._states:
+            self._states[number] = message_status(self.conn, message)
+        return self._states[number]
+
+    def waits(self, message: sqlite3.Row) -> bool:
+        """Whether a request still waits for a reply."""
+        return is_waiting(self.status(message))
+
+    def active_set(self) -> set[int]:
+        """Return the conversations that are not archived."""
+        if self._active is None:
+            recent = self.conn.execute(
+                "SELECT id FROM conversations WHERE MAX(last_at, answered_at) >= ?", (self.now - ARCHIVED_AFTER,)
+            ).fetchall()
+            self._active = {int(row["id"]) for row in recent} | {number for number, _ in _waiting(self)}
+        return self._active
+
+    def active(self, conversation: int) -> bool:
+        return conversation in self.active_set()
+
+    def delivered(self, message: sqlite3.Row) -> bool:
+        """Whether the bus still delivers a message: `DELIVERED`, said in Python."""
+        number = int(message["conversation"])
+        if not self.active(number):
+            return False
+        if number not in self._reopened:
+            row = self.conn.execute("SELECT reopened_by FROM conversations WHERE id = ?", (number,)).fetchone()
+            self._reopened[number] = row["reopened_by"] if row else None
+        reopened_by = self._reopened[number]
+        return reopened_by is not None and int(message["id"]) >= reopened_by
+
+    def approvals(self) -> set[tuple[int, str]]:
+        """Return the conversations where a reply waits for an approval of the user, each with the session that waits."""
+        return _approvals(self)
+
+
 def approvals(conn: sqlite3.Connection) -> set[tuple[int, str]]:
     """Return the conversations where a reply waits for an approval of the user, each with the session that waits."""
-    rows = conn.execute(
+    return Reading(conn, time.time()).approvals()
+
+
+def _approvals(reading: Reading) -> set[tuple[int, str]]:
+    rows = reading.conn.execute(
         """
         SELECT q.*, r.id AS reply, r.from_key AS waiting FROM messages r JOIN messages q ON q.id = r.reply_to
         WHERE r.awaiting_user = ? AND q.expects_reply != '' AND q.closed_at IS NULL
@@ -44,15 +193,16 @@ def approvals(conn: sqlite3.Connection) -> set[tuple[int, str]]:
     ).fetchall()
     found = set()
     for row in rows:
-        status = message_status(conn, row)
+        status = reading.status(row)
         # A later reply of the same session may have replaced this one
         if is_waiting(status) and any(r["reply_id"] == row["reply"] for r in status["recipients"]):
             found.add((int(row["conversation"]), str(row["waiting"])))
     return found
 
 
-def _waiting(conn: sqlite3.Connection) -> set[tuple[int, str]]:
+def _waiting(reading: Reading) -> set[tuple[int, str]]:
     """Return the conversations that wait for the user, each with the session that waits."""
+    conn = reading.conn
     questions = conn.execute(
         "SELECT * FROM messages WHERE to_agent = ? AND expects_reply != '' AND closed_at IS NULL", (USER,)
     ).fetchall()
@@ -71,18 +221,15 @@ def _waiting(conn: sqlite3.Connection) -> set[tuple[int, str]]:
         (ARCHIVED_AFTER,),
     ).fetchall()
     return (
-        approvals(conn)
-        | {(int(q["conversation"]), str(q["from_key"])) for q in questions if is_waiting(message_status(conn, q))}
+        _approvals(reading)
+        | {(int(q["conversation"]), str(q["from_key"])) for q in questions if reading.waits(q)}
         | {(int(row["id"]), str(row["session_key"])) for row in blocked}
     )
 
 
 def active(conn: sqlite3.Connection, now: float) -> set[int]:
     """Return the conversations that are not archived."""
-    recent = conn.execute(
-        "SELECT id FROM conversations WHERE MAX(last_at, answered_at) >= ?", (now - ARCHIVED_AFTER,)
-    ).fetchall()
-    return {int(row["id"]) for row in recent} | {number for number, _ in _waiting(conn)}
+    return Reading(conn, now).active_set()
 
 
 def active_list(conn: sqlite3.Connection, now: float) -> str:
@@ -96,10 +243,10 @@ def answer_of_user(conn: sqlite3.Connection, session_key: str, now: float) -> It
 
     Without it, the answer to a question of Friday would archive on Monday what the session needs to continue.
     """
-    before = {number for number, key in _waiting(conn) if key == session_key}
+    before = {number for number, key in _waiting(Reading(conn, now)) if key == session_key}
     yield
     if before:
-        ended = before - {number for number, key in _waiting(conn) if key == session_key}
+        ended = before - {number for number, key in _waiting(Reading(conn, now)) if key == session_key}
         conn.executemany("UPDATE conversations SET answered_at = ? WHERE id = ?", [(now, number) for number in ended])
 
 

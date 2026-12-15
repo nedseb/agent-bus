@@ -22,7 +22,7 @@ from urllib.parse import urlsplit
 
 from . import conversations, feed, topics, user_waits
 from .db import AgentBusDB
-from .requests import EXPECTS
+from .lifetime import EXPECTS
 from .user import USER, is_user
 
 LINK_SECONDS = 300.0

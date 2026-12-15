@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from . import address, lifetime, presence, topics, user_waits
-from .requests import EXPECTS, is_waiting, message_status
+from .lifetime import EXPECTS, is_waiting, message_status
 from .session_state import ONLINE_SECONDS, SessionState, load_metadata
 from .titles import clean_title
 from .user import USER, is_user
