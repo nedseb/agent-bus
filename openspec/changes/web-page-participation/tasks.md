@@ -12,10 +12,10 @@ request, reviewed by another agent.
 ## 2. Waking and reminding
 
 - [ ] 2.1 Remember the last contact of each machine's wake daemon; verify that its sessions stop being wakeable after a minute without contact
-- [ ] 2.2 Return the recipients of a target with the reason why a session cannot be woken; verify one case per reason, and a closed window
+- [ ] 2.2 Return the recipients of a target with the reason why a session cannot be woken, with the rule that fixes the recipients when a message is sent; verify one case per reason, a closed window, and a target that reaches nobody
 - [ ] 2.3 Wake only announced sessions that are still wakeable, for a group and for one session; verify the two scenarios where a session changes state between the preview and the question
-- [ ] 2.4 Remind silent recipients; verify who is concerned in both kinds of question, the second delivery, the unchanged read receipt, the limit of one minute, and a question that is no longer delivered
-- [ ] 2.5 The names that will and will not be woken, in the box and for "Remind"; verify in a browser on an isolated bus with a fake `claude` and `codex`, at 360 pixels and with the keyboard
+- [ ] 2.4 Remind silent recipients, delivered by the queries of `lifetime.py`; verify who is concerned in both kinds of question, the second delivery, the unchanged read receipt, the limit of one minute, a question that is no longer delivered, and a question that nobody received
+- [ ] 2.5 The names that will and will not be woken, in the box and for "Remind", from the answer of the server: `reached` and `delivery` leave `web/logic.js`; verify in a browser on an isolated bus with a fake `claude` and `codex`, at 360 pixels and with the keyboard
 
 ## 3. Topics
 

@@ -44,6 +44,10 @@ presents the same question again and MUST NOT add a message to the conversation.
 - **WHEN** a reminded session cannot be woken
 - **THEN** the page says that it will get the reminder at its next turn
 
+#### Scenario: Question that nobody received
+- **WHEN** the user asked a topic whose members were all absent
+- **THEN** the page says that nobody received the question, and offers no reminder
+
 ### Requirement: The user corrects topics
 The page SHALL let the user place a session in a topic, remove it, or give the choice back to the agent, and show
 which of the three applies. The agent SHALL be told once, at its next turn, that the user placed or removed its
