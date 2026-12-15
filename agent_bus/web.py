@@ -20,12 +20,13 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from . import feed, lifetime, topics, user_waits
+from . import address, feed, lifetime, topics, user_waits, waking
 from .db import AgentBusDB
 from .lifetime import EXPECTS
 from .user import USER, is_user
 
 LINK_SECONDS = 300.0
+REMIND_SECONDS = 60.0
 SIGNED_IN_SECONDS = 30 * 86400
 MAX_NUMBER = 2**53  # beyond, neither the page nor the database counts right
 
@@ -86,10 +87,12 @@ def _number(value: object) -> int:
 class WebPage:
     """Answers the requests of browsers. Links live in memory, signed-in browsers in the database."""
 
-    def __init__(self, db: AgentBusDB, port: int) -> None:
+    def __init__(self, db: AgentBusDB, port: int, daemons: waking.Daemons | None = None) -> None:
         self.db = db
+        self.daemons = daemons or waking.Daemons()
         self.cookie = f"agent_bus_{port}"  # cookies ignore ports: two buses on a machine need two names
         self._links: dict[str, float] = {}
+        self._reminded: dict[int, float] = {}  # when each question was last reminded, against double clicks
         self._lock = threading.Lock()
 
     # Called with the shared token, through /api/
@@ -144,7 +147,64 @@ class WebPage:
                 response = Response(HTTPStatus.NOT_MODIFIED)
             response.headers["ETag"] = tag
             return response
+        if path == "/web/recipients":
+            if "remind" in query:
+                found = self._concerned(_number(query["remind"][0]))
+            else:
+                to = query.get("to", [""])[0]
+                reply_to = _number(query["reply_to"][0]) if "reply_to" in query else None
+                found = self._recipients(to, reply_to)
+            return _json({"recipients": [r.as_dict() for r in found], "nobody": not found})
         raise Refused(HTTPStatus.NOT_FOUND, "not_found")
+
+    def _concerned(self, message: int) -> list[waking.Recipient]:
+        try:
+            with self.db.reading() as conn:
+                return waking.for_reminder(conn, message, time.time(), self.daemons)
+        except lifetime.NotRemindable as exc:
+            raise Refused(HTTPStatus.NOT_FOUND if exc.code == "not_found" else HTTPStatus.CONFLICT, exc.code) from None
+
+    def _remind(self, body: dict[str, Any]) -> int:
+        """Remind the sessions announced of a question of the user; wake those still wakeable. Return how many."""
+        number, sessions, wake = body.get("message"), body.get("sessions"), body.get("wake", [])
+        if type(number) is not int or not isinstance(sessions, list) or not isinstance(wake, list):
+            raise Refused(HTTPStatus.BAD_REQUEST, "bad_request")
+        found = self._concerned(number)
+        now = time.time()
+        with self._lock:
+            self._reminded = {key: at for key, at in self._reminded.items() if now - at < REMIND_SECONDS}
+            if number in self._reminded:
+                raise Refused(HTTPStatus.TOO_MANY_REQUESTS, "too_soon")
+            self._reminded[number] = now
+        keys = {key for key in sessions if isinstance(key, str)}
+        count = 0
+        try:
+            count = self.db.remind(number, keys, waking.wakeable_keys(found, wake))
+        except lifetime.NotRemindable as exc:
+            raise Refused(HTTPStatus.CONFLICT, exc.code) from None
+        finally:
+            if not count:  # nothing was reminded: the next try is not too soon
+                with self._lock:
+                    self._reminded.pop(number, None)
+        return count
+
+    def _recipients(self, to: str, reply_to: int | None) -> list[waking.Recipient]:
+        """Return who a message of the user to `to` reaches, or refuse as sending would."""
+        if not to:
+            raise Refused(HTTPStatus.BAD_REQUEST, "bad_request")
+        if is_user(to):
+            raise Refused(HTTPStatus.NOT_FOUND, "unknown_recipient")
+        try:
+            with self.db.reading() as conn:
+                return waking.recipients(conn, to, time.time(), self.daemons, reply_to)
+        except topics.UnknownTopic:
+            raise Refused(HTTPStatus.NOT_FOUND, "unknown_topic") from None
+        except address.SharedAddress:
+            raise Refused(HTTPStatus.CONFLICT, "ambiguous_recipient") from None
+        except address.UnknownAddress:
+            raise Refused(HTTPStatus.NOT_FOUND, "unknown_recipient") from None
+        except ValueError:
+            raise Refused(HTTPStatus.BAD_REQUEST, "bad_request") from None
 
     def _post(self, path: str, body: dict[str, Any], headers: Message) -> Response:
         self._check_origin(headers)
@@ -169,6 +229,8 @@ class WebPage:
             return _json({})
         if path == "/web/send":
             return _json({"id": self._send(body)})
+        if path == "/web/remind":
+            return _json({"reminded": self._remind(body)})
         if path == "/web/settle":
             number = body.get("message")
             if type(number) is not int:
@@ -207,16 +269,13 @@ class WebPage:
                 and conn.execute("SELECT 1 FROM messages WHERE id = ?", (reply_to,)).fetchone() is None
             ):
                 raise Refused(HTTPStatus.BAD_REQUEST, "bad_request")
-        wake = body.get("wake") is True
+        wake = body.get("wake")
+        if wake not in (None, False) and not isinstance(wake, list):
+            raise Refused(HTTPStatus.BAD_REQUEST, "bad_request")  # a page from before the announced keys
+        keys = waking.wakeable_keys(self._recipients(to, reply_to), wake) if wake else set()
         try:
             message = self.db.send_message(
-                USER,
-                to,
-                text.strip(),
-                reply_to=reply_to,
-                expects_reply=expects or "",
-                wake=wake and not is_group,
-                wake_idle=wake and is_group,
+                USER, to, text.strip(), reply_to=reply_to, expects_reply=expects or "", wake_keys=keys
             )
         except topics.UnknownTopic:
             raise Refused(HTTPStatus.NOT_FOUND, "unknown_topic") from None

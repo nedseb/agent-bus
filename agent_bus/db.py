@@ -7,7 +7,7 @@ import sqlite3
 import threading
 import time
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from typing import Any
@@ -162,6 +162,19 @@ class AgentBusDB:
                     agent_id TEXT NOT NULL,
                     wake INTEGER NOT NULL DEFAULT 0,
                     PRIMARY KEY (message_id, session_key),
+                    FOREIGN KEY (message_id) REFERENCES messages(id) ON DELETE CASCADE
+                );
+
+                -- Reminders of questions of the user, one per question and session, each a delivery of its own.
+                -- `expires_at` is set while a wake-up has claimed it.
+                CREATE TABLE IF NOT EXISTS message_reminders (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    message_id INTEGER NOT NULL,
+                    session_key TEXT NOT NULL,
+                    wake INTEGER NOT NULL DEFAULT 0,
+                    created_at REAL NOT NULL,
+                    expires_at REAL,
+                    UNIQUE (message_id, session_key),
                     FOREIGN KEY (message_id) REFERENCES messages(id) ON DELETE CASCADE
                 );
 
@@ -504,21 +517,20 @@ class AgentBusDB:
         topic: str = "",
         expects_reply: str = "",
         awaiting_user: bool = False,
-        wake_idle: bool = False,
+        wake_keys: Collection[str] = (),
     ) -> dict[str, Any]:
         """Store a message for an agent, for a topic (`#name`) or for everyone (`all`).
 
         `expects_reply` makes it a request: 'one' (one reply is enough) or 'everyone'. `awaiting_user`
         marks a reply that does not answer yet, because its author waits for the user's approval.
-        `wake_idle` wakes the idle recipients of a topic or of 'all': it is for the user, never for agents.
+        `wake_keys` are the session keys of recipients to wake, that `waking` announced to the user: it is for the
+        user, never for agents. A key that is not a recipient is ignored.
         """
         now = time.time()
         target = _normalize_target(to_agent)
         is_group = target == "all" or target.startswith("#")
         if wake and is_group:
             raise ValueError("wake=true is not allowed for topics and broadcasts ('all'); specify a target agent_id.")
-        if wake_idle and not is_group:
-            raise ValueError("wake_idle is for topics and 'all'; use wake for a single agent.")
         if expects_reply not in EXPECTS:
             raise ValueError("expects_reply must be 'one' or 'everyone' (or empty).")
         if expects_reply and not is_group:
@@ -559,6 +571,8 @@ class AgentBusDB:
                 ),
             )
             msg_id = cur.lastrowid or 0
+            if not is_group and topics.agent_key(conn, target) in wake_keys:
+                conn.execute("UPDATE messages SET wake = 1 WHERE id = ?", (msg_id,))
             lifetime.add(conn, msg_id, conversation, now)
             if is_group:
                 topics.snapshot_recipients(conn, msg_id, target, sender_key, now)
@@ -568,10 +582,10 @@ class AgentBusDB:
                     "INSERT OR IGNORE INTO user_seen (message_id, seen_at) VALUES (?, ?)",
                     [(seen, now) for seen in (msg_id, reply_to) if seen is not None],
                 )
-            if wake_idle:
+            if is_group:
                 conn.executemany(
-                    "UPDATE message_recipients SET wake = 1 WHERE message_id = ? AND agent_id = ?",
-                    [(msg_id, name) for name in topics.wakeable(conn, target, sender_key, now)],
+                    "UPDATE message_recipients SET wake = 1 WHERE message_id = ? AND session_key = ?",
+                    [(msg_id, key) for key in wake_keys],
                 )
             row = conn.execute("SELECT * FROM messages WHERE id = ?", (msg_id,)).fetchone()
         return self._row_to_message(row)
@@ -603,12 +617,16 @@ class AgentBusDB:
         client_type: str | None = None,
         busy_ttl_seconds: float = ONLINE_SECONDS,
         max_idle_age_seconds: float = 86400.0,
+        reminders: bool = False,
     ) -> list[dict[str, Any]]:
         """Return the unread, unclaimed messages that must wake idle (or stale-busy) agents on `hostname`.
 
+        With `reminders`, for a daemon that handles them, each item also lists under `reminders` the questions that
+        the user reminded the session of and asked to wake it for, each with the number of its reminder.
+
         Safeguards:
         - Wakes on direct messages sent with wake=1, and on group messages only for the recipients
-          marked when the user sent them (`wake_idle`). A session is woken under its latest name only.
+          marked when the user sent them (`wake_keys`). A session is woken under its latest name only.
         - Never wakes sessions older than `max_idle_age_seconds` (default 24h).
         - Targets `status='idle'` (after `grace_seconds`) or `status='busy'` (after `busy_ttl_seconds`).
         """
@@ -632,14 +650,19 @@ class AgentBusDB:
                 key = arow["session_key"]
                 if names.get(key, aid) != aid:
                     continue  # this session now uses another name
-                msg_rows = reading.wakes(aid, key, idle_cutoff)
-                if msg_rows:
-                    results.append(
-                        {
-                            "agent": self._row_to_agent(arow, signs),
-                            "messages": [self._delivered(conn, m) for m in msg_rows],
-                        }
-                    )
+                msg_rows = reading.wakes(aid, key, idle_cutoff, reminders)
+                reminded = reading.reminders(aid, key) if reminders else []
+                if msg_rows or reminded:
+                    item = {
+                        "agent": self._row_to_agent(arow, signs),
+                        "messages": [self._delivered(conn, m) for m in msg_rows],
+                    }
+                    if reminders:
+                        item["reminders"] = [
+                            {**self._row_to_message(m), "earlier": lifetime.earlier(conn, m), "reminder": m["reminder"]}
+                            for m in reminded
+                        ]
+                    results.append(item)
         return results
 
     def claim_messages(
@@ -658,6 +681,8 @@ class AgentBusDB:
         with self._lock, self._connect() as conn:
             key = topics.agent_key(conn, agent_id)
             for mid in message_ids:
+                if lifetime.settled(conn, int(mid)):
+                    continue  # the user settled it after the daemon selected it
                 cur = conn.execute(
                     """
                     INSERT INTO message_reads (message_id, agent_id, read_at, state, expires_at, session_key)
@@ -729,31 +754,86 @@ class AgentBusDB:
         now = time.time()
         with self._lock, self._connect() as conn:
             key = topics.agent_key(conn, agent_id)
-            return sum(
-                conn.execute(
+            count = 0
+            for mid in message_ids:
+                count += conn.execute(
                     """
                     UPDATE message_reads SET state = 'read', read_at = ?, expires_at = NULL
                     WHERE message_id = ? AND session_key = ? AND state = 'claimed'
                     """,
                     (now, mid, key),
                 ).rowcount
-                for mid in message_ids
+                reminded = conn.execute(
+                    "DELETE FROM message_reminders WHERE message_id = ? AND session_key = ? AND expires_at IS NOT NULL",
+                    (mid, key),
+                ).rowcount
+                if reminded:
+                    self._write_reads(conn, agent_id, [int(mid)], now)
+                count += reminded
+            return count
+
+    def claim_reminders(
+        self, agent_id: str, reminder_ids: list[int], ttl_seconds: float = 180.0
+    ) -> tuple[float, list[int]]:
+        """Reserve reminders for one wake daemon, as `claim_messages` does; returns the claim time and those reserved.
+
+        A reminder that no longer waits for this session (`lifetime._REMINDED`) is left out.
+        """
+        now = time.time()
+        expires = now + max(1.0, ttl_seconds)
+        claimed: list[int] = []
+        with self._lock, self._connect() as conn:
+            key = topics.agent_key(conn, agent_id)
+            reading = lifetime.Reading(conn, now)
+            waiting = {int(row["reminder"]) for row in reading.reminders(agent_id, key)}
+            for rid in (int(i) for i in reminder_ids if int(i) in waiting):
+                cur = conn.execute(
+                    """
+                    UPDATE message_reminders SET expires_at = ?
+                    WHERE id = ? AND session_key = ? AND (expires_at IS NULL OR expires_at <= ?)
+                    """,
+                    (expires, rid, key, now),
+                )
+                if cur.rowcount > 0:
+                    claimed.append(rid)
+        return now, claimed
+
+    def release_reminders(self, agent_id: str, reminder_ids: list[int]) -> int:
+        """Give back reminders that a wake-up could not deliver."""
+        with self._lock, self._connect() as conn:
+            key = topics.agent_key(conn, agent_id)
+            return sum(
+                conn.execute(
+                    "UPDATE message_reminders SET expires_at = NULL WHERE id = ? AND session_key = ? AND expires_at IS NOT NULL",
+                    (int(rid), key),
+                ).rowcount
+                for rid in reminder_ids
             )
+
+    def remind(self, message_id: int, keys: set[str], wake_keys: set[str]) -> int:
+        """Remind sessions of a question of the user; raise lifetime.NotRemindable when it cannot be."""
+        with self._lock, self._connect() as conn:
+            return lifetime.remind(conn, message_id, keys, wake_keys, time.time())
 
     @staticmethod
     def _write_reads(conn: sqlite3.Connection, agent_id: str, message_ids: list[int], now: float) -> None:
+        """Record that a session read messages, and remove its reminders of them. A read receipt keeps its time."""
         key = topics.agent_key(conn, agent_id)
         conn.executemany(
             """
             INSERT INTO message_reads (message_id, agent_id, read_at, state, expires_at, session_key)
             VALUES (?, ?, ?, 'read', NULL, ?)
             ON CONFLICT(message_id, agent_id) DO UPDATE SET
-                read_at = excluded.read_at,
+                read_at = CASE WHEN message_reads.state = 'read' THEN message_reads.read_at ELSE excluded.read_at END,
                 session_key = excluded.session_key,
                 state = 'read',
                 expires_at = NULL
             """,
             [(mid, agent_id, now, key) for mid in message_ids],
+        )
+        conn.executemany(
+            "DELETE FROM message_reminders WHERE message_id = ? AND session_key = ?",
+            [(mid, key) for mid in message_ids],
         )
 
     def record_wake_note(
@@ -820,8 +900,11 @@ class AgentBusDB:
             return [self._delivered(conn, r) for r in rows]
 
     def _delivered(self, conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
-        """Return a message for its recipient, who may have to read the ones before."""
-        return {**self._row_to_message(row), "earlier": lifetime.earlier(conn, row)}
+        """Return a message for its recipient, who may have to read the ones before, and whether it is a reminder."""
+        delivered = {**self._row_to_message(row), "earlier": lifetime.earlier(conn, row)}
+        if "reminder" in row.keys() and row["reminder"]:  # noqa: SIM118 (`in` on a Row looks at its values)
+            delivered["reminder"] = True
+        return delivered
 
     def take_missed(self, agent_id: str, keep: bool = False) -> dict[str, int]:
         """Return how many messages this session will never receive, only once: by topic, or "" if sent to it or to all.

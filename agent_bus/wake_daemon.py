@@ -76,7 +76,21 @@ class _Wake:
 
     @property
     def ids(self) -> list[int]:
+        """The numbers of the messages, reminders included: acknowledging a question also confirms its reminder."""
         return [int(m["id"]) for m in self.messages]
+
+    @property
+    def plain_ids(self) -> list[int]:
+        return [int(m["id"]) for m in self.messages if "reminder" not in m]
+
+    @property
+    def reminder_ids(self) -> list[int]:
+        return [int(m["reminder"]) for m in self.messages if "reminder" in m]
+
+
+def _attempt_key(agent_id: str, message: dict[str, Any]) -> tuple[str, str]:
+    """Attempts are counted per message, and per reminder: a reminder gives new attempts."""
+    return (agent_id, f"r{message['reminder']}" if "reminder" in message else f"m{message['id']}")
 
 
 class WakeDaemon:
@@ -119,8 +133,8 @@ class WakeDaemon:
         self._runner = runner or self._default_runner
         self._lock = threading.Lock()
         self._in_flight: set[str] = set()
-        # (agent_id, message_id) -> (attempt_count, next_retry_monotonic)
-        self._attempts: dict[tuple[str, int], tuple[int, float]] = {}
+        # _attempt_key -> (attempt_count, next_retry_monotonic)
+        self._attempts: dict[tuple[str, str], tuple[int, float]] = {}
 
     @staticmethod
     def _default_runner(cmd: list[str], cwd: str, timeout: int, extra_env: dict[str, str]) -> int:
@@ -155,6 +169,7 @@ class WakeDaemon:
                         client_type=wakeable,
                         busy_ttl_seconds=self.busy_ttl_seconds,
                         max_idle_age_seconds=self.max_idle_age_seconds,
+                        reminders=True,
                     )
                 )
         except AgentBusError as exc:
@@ -166,7 +181,9 @@ class WakeDaemon:
             with self._lock:
                 if len(self._in_flight) >= self.max_concurrent_wakes:
                     break
-            wake = self._prepare(item.get("agent") or {}, item.get("messages") or [])
+            wake = self._prepare(
+                item.get("agent") or {}, [*(item.get("messages") or []), *(item.get("reminders") or [])]
+            )
             if wake is None:
                 continue
             triggered += 1
@@ -192,7 +209,7 @@ class WakeDaemon:
         with self._lock:
             if session_id in self._in_flight:
                 return None
-            due = [m for m in messages if self._is_due(agent_id, int(m["id"]))]
+            due = [m for m in messages if self._is_due(_attempt_key(agent_id, m))]
             if not due:
                 return None
             self._in_flight.add(session_id)
@@ -202,19 +219,25 @@ class WakeDaemon:
             # A queued Codex message stays reserved until its turn starts: the hook then marks it as read.
             ttl = CODEX_QUEUE_TTL_SECONDS if client_type == "codex" else float(self.wake_timeout + 60)
             claimed: list[int] = []
+            reminded: list[int] = []
+            plain = [int(m["id"]) for m in due if "reminder" not in m]
+            reminders = [int(m["reminder"]) for m in due if "reminder" in m]
             try:
-                claimed_at, claimed = self.client.claim_messages(agent_id, [int(m["id"]) for m in due], ttl_seconds=ttl)
+                if plain:
+                    claimed_at, claimed = self.client.claim_messages(agent_id, plain, ttl_seconds=ttl)
+                if reminders:
+                    claimed_at, reminded = self.client.claim_reminders(agent_id, reminders, ttl_seconds=ttl)
             except AgentBusError as exc:
                 _log(f"claim failed for {agent_id}: {exc}")
-            due = [m for m in due if int(m["id"]) in claimed]
+            due = [m for m in due if (int(m["reminder"]) in reminded if "reminder" in m else int(m["id"]) in claimed)]
             if not due:  # another daemon was faster
                 self._finish(session_id)
                 return None
         run_cwd = cwd if (cwd and Path(cwd).is_dir()) else str(Path.home())
         return _Wake(agent_id, client_type, session_id, run_cwd, due, claimed_at)
 
-    def _is_due(self, agent_id: str, message_id: int) -> bool:
-        attempts, next_retry = self._attempts.get((agent_id, message_id), (0, 0.0))
+    def _is_due(self, key: tuple[str, str]) -> bool:
+        attempts, next_retry = self._attempts.get(key, (0, 0.0))
         return attempts < self.max_retries and time.monotonic() >= next_retry
 
     def _finish(self, session_id: str) -> None:
@@ -269,43 +292,49 @@ class WakeDaemon:
                 self.client.record_wake_note(wake.agent_id, wake.messages, wake.claimed_at)
             except AgentBusError as exc:
                 _log(f"ack/note failed for {wake.agent_id}: {exc}")
-        self._forget_attempts(wake.agent_id, wake.ids)
+        self._forget_attempts(wake.agent_id, wake.messages)
 
     def _failed(self, wake: _Wake, reason: str) -> None:
         # Messages that the woken session answered before timing out/exiting non-zero are
         # marked read instead of retried (prevents duplicate replies!).
         answered: list[int] = []
         try:
-            released = self.client.release_claims(wake.agent_id, wake.ids, only_if_no_reply_since=wake.claimed_at)
-            # Servers up to 1.1 mark the whole batch and do not list the messages
-            answered = released.get("promoted_ids", wake.ids if released.get("promoted_to_read") else [])
+            if wake.plain_ids:
+                released = self.client.release_claims(
+                    wake.agent_id, wake.plain_ids, only_if_no_reply_since=wake.claimed_at
+                )
+                # Servers up to 1.1 mark the whole batch and do not list the messages
+                answered = released.get("promoted_ids", wake.plain_ids if released.get("promoted_to_read") else [])
+            if wake.reminder_ids:
+                # A reminder that the session answered no longer waits: the bus leaves it out
+                self.client.release_reminders(wake.agent_id, wake.reminder_ids)
         except AgentBusError as exc:
             _log(f"release failed for {wake.agent_id}: {exc}")
 
-        if answered:
+        handled = [m for m in wake.messages if "reminder" not in m and int(m["id"]) in answered]
+        if handled:
             _log(f"{wake.agent_id} already replied to {answered} despite {reason}; not retried.")
-            handled = [m for m in wake.messages if int(m["id"]) in answered]
             with contextlib.suppress(AgentBusError):
                 self.client.record_wake_note(wake.agent_id, handled, wake.claimed_at)
-            self._forget_attempts(wake.agent_id, answered)
+            self._forget_attempts(wake.agent_id, handled)
 
         now = time.monotonic()
         with self._lock:
-            for message_id in (i for i in wake.ids if i not in answered):
-                key = (wake.agent_id, message_id)
+            for message in (m for m in wake.messages if m not in handled):
+                key = _attempt_key(wake.agent_id, message)
                 attempts = self._attempts.get(key, (0, 0.0))[0] + 1
                 delay = min(60.0, self.retry_backoff_seconds * (2 ** (attempts - 1)))
                 self._attempts[key] = (attempts, now + delay)
                 if attempts >= self.max_retries:
                     _log(
-                        f"giving up waking {wake.agent_id} for message #{message_id} after "
+                        f"giving up waking {wake.agent_id} for message #{message['id']} after "
                         f"{attempts} failure(s) ({reason}); the message stays unread."
                     )
 
-    def _forget_attempts(self, agent_id: str, message_ids: list[int]) -> None:
+    def _forget_attempts(self, agent_id: str, messages: list[dict[str, Any]]) -> None:
         with self._lock:
-            for message_id in message_ids:
-                self._attempts.pop((agent_id, message_id), None)
+            for message in messages:
+                self._attempts.pop(_attempt_key(agent_id, message), None)
 
     def run_forever(self, poll_interval: float = 3.0) -> None:
         sys.stderr.write(

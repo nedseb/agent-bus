@@ -607,7 +607,7 @@ class MCPBusServer:
         for m in msgs:
             subj = f" | {m['subject']}" if m.get("subject") else ""
             reply = f" (reply to #{m['reply_to']})" if m.get("reply_to") else ""
-            read_tag = ""
+            read_tag = " [Reminder]" if m.get("reminder") else ""
             if show_read:
                 if m.get("expects_reply") and m.get("status"):
                     read_tag = _request_tag(m)

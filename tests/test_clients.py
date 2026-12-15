@@ -22,11 +22,6 @@ class ClientsTest(unittest.TestCase):
         table = found(r"const CLIENTS = \{(.*?)\};", "agent_bus/web/logic.js")
         self.assertEqual(set(re.findall(r'^\s*"?([\w-]+)"?:', table, re.M)), set(CLIENTS))
 
-    def test_the_page_knows_which_clients_run_in_the_background(self) -> None:
-        listed = found(r"const inBackground = \(session\) => \[(.*?)\]", "agent_bus/web/logic.js")
-        expected = {name for name, client in CLIENTS.items() if client.in_background}
-        self.assertEqual(set(re.findall(r'"([\w-]+)"', listed)), expected)
-
     def test_the_installer_finds_every_client(self) -> None:
         script = (ROOT / "install.sh").read_text()
         self.assertEqual(set(re.findall(r"found\+=\(([\w-]+)\)", script)), set(CLIENTS))

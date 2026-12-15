@@ -7,7 +7,7 @@ import {
   approvalEntries,
   besideClient,
   decisionsAwaited,
-  delivery,
+  announced,
   firstLines,
   isGroup,
   lineColor,
@@ -404,7 +404,7 @@ function recipient(message, people, crowd) {
   return crowd && t("toPerson", { name: detail ? `${client} (${detail})` : client });
 }
 
-function messageElement(message, { subject, people, crowd, next, beside, links, resend, settle }) {
+function messageElement(message, { subject, people, crowd, next, beside, links, resend, settle, remind, reminder }) {
   const { client } = people.get(message.from);
   const target = recipient(message, people, crowd);
   const short = firstLines(message.body);
@@ -434,7 +434,14 @@ function messageElement(message, { subject, people, crowd, next, beside, links, 
       message.undelivered && h("p", { class: "unread" }, t("notRead"), resend && h("button", { type: "button", onclick: resend }, t("sendAgain"))),
       message.status.state === "nobody" && !message.undelivered && h("p", { class: "unread" }, t("nobody")),
       message.absent?.length > 0 && absentElement(message.absent),
-      settle && h("p", { class: "unread" }, h("button", { type: "button", title: t("settleHelp"), onclick: settle }, t("settle"))),
+      settle &&
+        h(
+          "p",
+          { class: "unread" },
+          h("button", { type: "button", title: t("settleHelp"), onclick: settle }, t("settle")),
+          remind && h("button", { type: "button", title: t("remindHelp"), "aria-expanded": String(Boolean(reminder)), onclick: remind }, t("remind")),
+        ),
+      reminder && reminderElement(message.id, reminder),
     ),
   );
 }
@@ -518,9 +525,12 @@ function conversationContent(conversation) {
       const resend = again && (() => sendAgain(conversation.id, message, again));
       const open = message.settleable;
       const settle = open && ((event) => settleQuestion(event, message.id));
+      const remind = open && !message.undelivered && (() => (reminders.has(message.id) ? closeReminder(message.id) : openReminder(message.id)));
+      if (!remind) reminders.delete(message.id); // settled or no longer delivered meanwhile
+      const reminder = reminders.get(message.id);
       const absent = (message.absent ?? []).map(({ agent }) => [agent, textOf(agent)]);
-      return keep(`message ${message.id}`, [written, context, open, absent], () =>
-        messageElement(message, { subject: changes, people, crowd, next, beside, links, resend, settle }),
+      return keep(`message ${message.id}`, [written, context, open, absent, reminder ?? null], () =>
+        messageElement(message, { subject: changes, people, crowd, next, beside, links, resend, settle, remind, reminder }),
       );
     }),
     ends.map(({ key, text, client, kind }, index) => missingElement(key, text, client, index === ends.length - 1, kind)),
@@ -595,7 +605,9 @@ function writeForm(key, { label, choices, proposed, options, follows, warns }) {
   const group = to !== "" && isGroup(to);
   const expectations = group ? ["one", "everyone", ""] : ["one", ""];
   const expects = expectations.includes(draft.expects) ? draft.expects : answers ? "" : "one";
-  const { text, wake, background } = to ? delivery(to, data, t) : { text: "", wake: "", background: false };
+  const known = to ? announcement(to, message ?? null) : null;
+  const { text, wake, background, woken, kept } = announced(known?.answer ?? null, to, data, t);
+  const told = known?.error ? t(`error_${known.error}`) : text;
 
   const change = (name) => (event) => {
     draft[name] = event.target.type === "checkbox" ? event.target.checked : event.target.value;
@@ -605,7 +617,8 @@ function writeForm(key, { label, choices, proposed, options, follows, warns }) {
   const form = keep(`write ${key}`, null, () => h("form", { class: "write" }, ["to", "text", "how", "end"].map((name) => h("div", { class: name }))));
   form.onsubmit = (event) => {
     event.preventDefault();
-    if (to) send(key, draft, { to, body: draft.text, expects_reply: expects, reply_to: message ?? null, wake: wake !== "" && draft.wake });
+    const keys = (known?.answer?.recipients ?? []).filter((r) => r.wake).map((r) => r.key);
+    if (to) send(key, draft, { to, body: draft.text, expects_reply: expects, reply_to: message ?? null, wake: wake !== "" && draft.wake ? keys : [] });
   };
   const [recipients, writing, how, end] = form.children;
 
@@ -632,11 +645,12 @@ function writeForm(key, { label, choices, proposed, options, follows, warns }) {
   sync(
     how,
     select("expects", t("expects"), expects, expectations, () => expectations.map((value) => option(value, expectText[value]))),
-    text && keep(`write ${key} delivery`, text, () => h("p", {}, text)),
+    told && keep(`write ${key} delivery`, told, () => h("p", {}, told)),
     wake &&
       keep(`write ${key} wake`, [wake, draft.wake], () =>
         h("label", { class: "check" }, h("input", { type: "checkbox", checked: draft.wake, onchange: change("wake") }), wake),
       ),
+    wake && draft.wake && keep(`write ${key} woken`, [woken, kept], () => wokenElement(woken, kept)),
     background && draft.wake && keep(`write ${key} wake help`, null, () => h("p", {}, t("wakeHelp"))),
     warns && keep(`write ${key} warning`, null, () => h("p", {}, t("notApproval"))),
   );
@@ -644,6 +658,117 @@ function writeForm(key, { label, choices, proposed, options, follows, warns }) {
   button.disabled = draft.sending;
   sync(end, button, draft.error && keep(`write ${key} error`, draft.error, () => h("p", { class: "error", role: "alert" }, draft.error)));
   return form;
+}
+
+/** Name the sessions that a wake-up reaches, and the others with the reason. */
+function wokenElement(woken, kept) {
+  return h(
+    "div",
+    { class: "woken" },
+    woken.length > 0 && h("p", {}, t("willWake", { names: woken.map(textOf).join(", ") })),
+    kept.length > 0 && [h("p", {}, t("wontWake")), h("ul", {}, kept.map(({ agent, reason }) => h("li", {}, t("namedReason", { name: textOf(agent), reason }))))],
+  );
+}
+
+const announcements = new Map(); // "to reply_to" -> { answer, error, asked, loading }: what the server announces
+const ANNOUNCED_MS = 5000; // a session may change state meanwhile: ask again
+
+/** Return what the server last announced for a message to `to`, and ask it again when it is old. */
+function announcement(to, replyTo) {
+  const key = `${to} ${replyTo ?? ""}`;
+  const known = announcements.get(key);
+  if (known && (known.loading || Date.now() - known.asked < ANNOUNCED_MS)) return known;
+  const entry = { answer: known?.answer ?? null, error: "", asked: Date.now(), loading: true };
+  announcements.set(key, entry);
+  const query = new URLSearchParams(replyTo === null ? { to } : { to, reply_to: String(replyTo) });
+  call(`/web/recipients?${query}`)
+    .then(
+      ({ content }) => Object.assign(entry, { answer: content }),
+      (error) => {
+        // An old answer must not choose whom to wake
+        Object.assign(entry, { answer: null, error: error instanceof Refusal ? error.message : "unreachable" });
+        if (entry.error === "signed_out") signedOut("signed_out");
+      },
+    )
+    .finally(() => {
+      entry.loading = false;
+      if (data) render();
+    });
+  return entry;
+}
+
+const reminders = new Map(); // message id -> { answer, error, wake, sending, done }: the box that reminds a question
+
+/** Ask the server whom a reminder of a question concerns, then show it below the question. */
+async function openReminder(message) {
+  const state = { answer: null, error: "", wake: false, sending: false, done: null };
+  reminders.set(message, state);
+  render();
+  try {
+    state.answer = (await call(`/web/recipients?remind=${message}`)).content;
+  } catch (error) {
+    if (!(error instanceof Refusal)) throw error;
+    if (error.message === "signed_out") return signedOut("signed_out");
+    state.error = error.message;
+  }
+  render();
+}
+
+async function sendReminder(message) {
+  const state = reminders.get(message);
+  if (!state || state.sending) return;
+  const all = state.answer.recipients;
+  state.sending = true;
+  render();
+  try {
+    const wake = state.wake ? all.filter((r) => r.wake).map((r) => r.key) : [];
+    state.done = (await call("/web/remind", { message, sessions: all.map((r) => r.key), wake })).content.reminded;
+    setTimeout(() => reminders.get(message) === state && closeReminder(message), 6000);
+    if (data) poll();
+  } catch (error) {
+    if (!(error instanceof Refusal)) throw error;
+    if (error.message === "signed_out") return signedOut("signed_out");
+    state.error = error.message;
+  } finally {
+    state.sending = false;
+    render();
+  }
+}
+
+function closeReminder(message) {
+  reminders.delete(message);
+  render();
+}
+
+/** The box that reminds a question: who, whether to wake them, and who a wake-up cannot reach. */
+function reminderElement(message, state) {
+  const cancel = h("button", { type: "button", onclick: () => closeReminder(message) }, t("cancel"));
+  if (state.error) return h("div", { class: "remind" }, h("p", { class: "error", role: "alert" }, t(`error_${state.error}`)), cancel);
+  if (state.done !== null) {
+    const text = state.done ? t("reminded", { n: state.done }) : t("remindedNone");
+    return h("div", { class: "remind" }, h("p", { role: "status" }, text));
+  }
+  if (!state.answer) return h("div", { class: "remind" });
+  const all = state.answer.recipients;
+  if (!all.length) return h("div", { class: "remind" }, h("p", {}, t("remindNobody")), cancel);
+  const wakeable = all.filter((r) => r.wake);
+  const kept = all.filter((r) => !r.wake).map(({ agent, reason }) => ({ agent, reason: t(`reason_${reason}`) }));
+  const submit = (event) => {
+    event.preventDefault();
+    sendReminder(message);
+  };
+  const toggle = (event) => {
+    state.wake = event.target.checked;
+    render();
+  };
+  return h(
+    "form",
+    { class: "remind", onsubmit: submit },
+    h("p", {}, t("remindWho", { n: all.length, names: all.map((r) => textOf(r.agent)).join(", ") })),
+    wakeable.length > 0 && h("label", { class: "check" }, h("input", { type: "checkbox", checked: state.wake, onchange: toggle }), t("wakeGroup", { n: wakeable.length })),
+    state.wake && [wokenElement(wakeable.map((r) => r.agent), kept), kept.length > 0 && h("p", {}, t("remindNextTurn"))],
+    h("div", {}, h("button", { disabled: state.sending }, t("remindSend")), cancel),
+  );
 }
 
 /** Mark a question of the user as settled: it stops waiting for replies. */

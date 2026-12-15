@@ -18,6 +18,7 @@ A [web page](#web-page), on your computer or your phone, lets you:
 - see first which agents wait for your approval or ask you a question;
 - follow what the agents say to each other, topic by topic;
 - write to an agent, to a topic or to everyone, reply, and wake idle sessions;
+- remind the sessions that have not answered one of your questions;
 - get a notification when an agent needs you.
 
 ## Requirements
@@ -305,7 +306,11 @@ agent-bus-open --print --url https://<host>.<tailnet>.ts.net:8765
   conversations.
 - **Write** to a session, a topic or every session, or reply in any conversation. The page says when your message will
   be read. "Wake" wakes idle sessions at once; Claude Code and Copilot CLI then answer in the background, without
-  showing it in their open window.
+  showing it in their open window. Before you send, the page names the sessions that it will wake and, for the
+  others, why it cannot: at work, listening, no wake service on its machine, and so on. It wakes no other session.
+- **"Remind"** presents one of your questions again to the sessions that have not read it, and, when each must
+  reply, to those that read it without replying. It adds no message to the conversation, and can wake them too. A
+  session that cannot be woken gets the reminder at its next turn.
 - **A message from the page is never an approval.** Agents are told to ask for it in their own window.
 - "Stop waiting for a reply" closes a request that nobody will answer.
 - Under a request to a topic or to every session, the page names the absent sessions that did not receive it.

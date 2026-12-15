@@ -96,6 +96,16 @@ _Avoid_: Archived
 Said of a request to a group that reached no session. Nothing is expected from it.
 _Avoid_: Unread
 
+**Reminder**:
+A question of the user presented again to a recipient that has not answered it. It is a delivery of its own, not a
+new message: the read receipt of the question stays, and acknowledging the question confirms the reminder.
+_Avoid_: Resend, duplicate
+
+**Wakeable**:
+Said of a session that the bus can wake now: idle or interrupted, without a watcher, with an identifier that resumes
+its conversation, and with a wake daemon on its machine that asked for work in the last minute.
+_Avoid_: Idle (a session can be idle and not wakeable)
+
 ### What a session does
 
 **At work**:

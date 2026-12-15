@@ -88,7 +88,8 @@ def message_lines(message: dict[str, Any], *, time: bool = True, tags: str = "")
     """
     # On one line: a line break could imitate the header of another message
     subject = " ".join(str(message.get("subject") or "").split())
-    header = f"- #{message['id']} from `{message['from_agent']}`{_audience(message)}"
+    reminder = " [Reminder]" if message.get("reminder") else ""
+    header = f"- #{message['id']} from `{message['from_agent']}`{reminder}{_audience(message)}"
     header += f" — {subject}" if subject else ""
     header += tags
     header += f" [{format_time(message['created_at'])}]" if time else ""
