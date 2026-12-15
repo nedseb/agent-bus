@@ -202,6 +202,8 @@ h1 circle:first-of-type { fill: currentColor; }
 .by .author > span { margin-left: 10px; }
 .unread { display: flex; flex-wrap: wrap; gap: 0 14px; align-items: baseline; margin-top: 8px; color: var(--soft); font-size: 13px; font-weight: 600; }
 .unread button { color: var(--link); font-size: 14px; font-weight: 600; }
+.absent { margin-top: 8px; color: var(--soft); font-size: 13px; }
+.absent ul { margin: 4px 0 0; padding-left: 18px; }
 .body h3 { margin: 2px 0 6px; font-size: 18px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
 .text { overflow-wrap: anywhere; }
 .text p { white-space: pre-wrap; }

@@ -210,6 +210,43 @@ def snapshot_recipients(conn: sqlite3.Connection, message_id: int, target: str, 
     return len(found)
 
 
+def snapshot_absent(conn: sqlite3.Connection, message_id: int, target: str, now: float) -> None:
+    """Remember the absent sessions that `#topic` or `all` would reach: they do not receive the message."""
+    signs = presence.read(conn, now)
+    latest: dict[str, sqlite3.Row] = {}
+    for row in conn.execute("SELECT * FROM agents ORDER BY last_seen, registered_at").fetchall():
+        latest[str(row["session_key"])] = row
+    absent = {key for key, row in latest.items() if not signs.state(row).reachable}
+    if target != "all":
+        rows = conn.execute(
+            "SELECT session_key FROM topic_members WHERE topic = ? AND state = 'member'", (target.removeprefix("#"),)
+        ).fetchall()
+        absent &= {r["session_key"] for r in rows}
+    conn.executemany(
+        "INSERT INTO message_absent (message_id, session_key) VALUES (?, ?)", [(message_id, key) for key in absent]
+    )
+
+
+def absent_of(conn: sqlite3.Connection, message_id: int) -> list[dict[str, Any]]:
+    """Return the absent sessions that did not receive a message, still known to the bus, with what tells them apart."""
+    found = {}
+    rows = conn.execute(
+        """
+        SELECT a.* FROM message_absent x JOIN agents a ON a.session_key = x.session_key
+        WHERE x.message_id = ? ORDER BY a.last_seen, a.registered_at
+        """,
+        (message_id,),
+    ).fetchall()
+    for row in rows:
+        found[row["session_key"]] = {
+            "agent": row["agent_id"],
+            "repo": row["repo"],
+            "task": row["task"],
+            "last_seen": row["last_seen"],
+        }
+    return sorted(found.values(), key=lambda a: str(a["agent"]))
+
+
 def wakeable(conn: sqlite3.Connection, message_target: str, sender_key: str, now: float) -> list[str]:
     """Return the recipients of a group message that the wake daemon can wake now: idle, without a watcher."""
     names = set(recipients(conn, message_target, sender_key, now).values())

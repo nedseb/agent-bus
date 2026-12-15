@@ -49,13 +49,13 @@ class SendTest(WritingTestCase):
         self.assertEqual([r["agent_id"] for r in self.db.list_messages()[-1]["status"]["recipients"]], ["codex@h:b"])
         self.assertNotIn("user", [a["agent_id"] for a in self.db.list_agents()])
 
-    def test_the_reply_of_an_agent_answers_the_user(self) -> None:
+    def test_the_reply_of_an_agent_does_not_settle_the_question(self) -> None:
         question = self.written("codex@h:b", expects_reply="one")
         self.assertEqual(self.status(question), "unread")
         self.inbox("codex@h:b")
         self.assertEqual((self.status(question), self.groups()), ("waiting", {"running": [question]}))
         self.bus.send_message("codex@h:b", "User", "Mine.", reply_to=question)
-        self.assertEqual((self.status(question), self.groups()), ("answered", {"recent": [question]}))
+        self.assertEqual((self.status(question), self.groups()), ("waiting", {"running": [question]}))
 
     def test_an_agent_can_wait_for_an_approval_before_it_answers(self) -> None:
         question = self.written("codex@h:b", expects_reply="one")
