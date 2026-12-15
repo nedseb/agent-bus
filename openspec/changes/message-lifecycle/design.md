@@ -50,9 +50,15 @@ the same state.
 ### 3. The SQL stays inside
 
 The three queries that look for what a session may still read (inbox, missed messages, wake-ups) become functions of
-the module, with the conditions that they share. `_TAKEN`, `_FOR_SESSION`, `_ADDRESSED` and `DELIVERED` are no longer
-seen outside it; `db.py` calls the functions and keeps its locks and its connections. Who is a recipient is still read
-from `message_recipients`, which `topics.py` fills.
+the module. `_TAKEN` and `DELIVERED`, which say when, are no longer seen outside it; `db.py` calls the functions and
+keeps its locks and its connections.
+
+Who receives a message is not the subject of this module: `_FOR_SESSION` and `_ADDRESSED` move to `topics.py`, which
+fills `message_recipients`. The module reads them from there, and so does the history of `bus_history`
+(`db.list_messages`), which uses `_FOR_SESSION` too.
+
+*Alternative: move all four into `lifetime.py`.* The history would then reach into the lifecycle for a rule of who
+receives, or keep its own copy.
 
 ### 4. Transitions in the module
 
@@ -62,8 +68,10 @@ giving a day to what the user answered, and erasing are functions of the module.
 ### 5. Facts for the page
 
 `feed.py` adds `settleable` to each message and `reading` to each of its recipients: the key of the text that says
-what it did, as `readingKey` returns it today. `canSettle` and `readingKey` leave `web/logic.js`; their cases become
-tests of the module.
+what it did, as `readingKey` returns it today. The reading computes them, but only `feed.py` puts them in what it
+sends: `status` stays as it is, so the keys of the page never reach agents (`bus_history`, the messages archived
+without the expected replies). `canSettle` and `readingKey` leave `web/logic.js`, and `web/app.js` reads the facts;
+their cases become tests of the module.
 
 ### 6. Tests
 
