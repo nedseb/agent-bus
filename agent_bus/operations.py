@@ -80,7 +80,10 @@ class Field:
 
 @dataclass(frozen=True)
 class Operation:
-    """A tool of the bus, and the route that does its work."""
+    """A tool of the bus, and the route that does its work.
+
+    The route gives the values to the base by their names: a new field needs a parameter of the same name there.
+    """
 
     name: str
     help: str
@@ -117,13 +120,14 @@ class Operation:
         return body
 
     def _read(self, args: dict[str, Any], wire: bool) -> dict[str, Any]:
+        required = [f for f in self.fields if f.required]
+        if any(not f.read(args, f.key if wire else f.name) for f in required):
+            names = [f"`{f.name}`" for f in required]
+            if len(names) == 1:
+                raise BadArgument(f"{names[0]} is required.")
+            both = "Both " if len(names) == 2 else ""
+            raise BadArgument(f"{both}{', '.join(names[:-1])} and {names[-1]} are required.")
         values = {f.name: f.read(args, f.key if wire else f.name) for f in self.fields}
-        required = [f"`{f.name}`" for f in self.fields if f.required]
-        if any(f.required and not values[f.name] for f in self.fields):
-            if len(required) == 1:
-                raise BadArgument(f"{required[0]} is required.")
-            both = "Both " if len(required) == 2 else ""
-            raise BadArgument(f"{both}{', '.join(required[:-1])} and {required[-1]} are required.")
         return values
 
 

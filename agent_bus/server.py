@@ -401,7 +401,7 @@ class AgentBusHandler(BaseHTTPRequestHandler):
         if path == SEND.route:
             from_agent = str(body.get("from_agent", "")).strip()
             if not from_agent:
-                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "from_agent is required"})
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "from_agent, to_agent, and body are required"})
                 return
             try:
                 values = SEND.read_payload(body)

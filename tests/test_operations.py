@@ -70,7 +70,8 @@ class SchemaTest(unittest.TestCase):
         properties = dict(entry["inputSchema"]["properties"])
         self.assertIn("conversation", properties)
         del properties["conversation"]
-        self.assertEqual(json.dumps(properties), json.dumps(SEND_ENTRY["inputSchema"]["properties"]))
+        entry = {**entry, "inputSchema": {**entry["inputSchema"], "properties": properties}}
+        self.assertEqual(json.dumps(entry), json.dumps(SEND_ENTRY))
 
 
 class ReadTest(unittest.TestCase):
@@ -79,6 +80,11 @@ class ReadTest(unittest.TestCase):
             with self.subTest(arguments=arguments), self.assertRaises(BadArgument) as caught:
                 SEND.read(arguments)
             self.assertEqual(str(caught.exception), "Both `to` and `body` are required.")
+
+    def test_required_fields_are_checked_first(self) -> None:
+        with self.assertRaises(BadArgument) as caught:
+            SEND.read({"to": "", "body": "", "reply_to": "x"})
+        self.assertEqual(str(caught.exception), "Both `to` and `body` are required.")
 
     def test_defaults(self) -> None:
         self.assertEqual(
@@ -195,7 +201,9 @@ class ClientTest(unittest.TestCase):
             message = client.send_message(
                 "claude@h:a", "#wiki", "x", reply_to=3, expects_reply="everyone", client_type="claude", hostname="h"
             )
-            client.send_message("claude@h:a", "codex@h:b", "y")
+            client.send_message("claude@h:a", "codex@h:b", "y", "A subject", 7, True)
+            with self.assertRaises(TypeError):
+                client.send_message("claude@h:a", "codex@h:b", "y", expect_reply="one")  # type: ignore[call-arg]
         self.assertEqual(message, {"id": 4, "warning": "Nobody"})
         (first, second) = request.call_args_list
         self.assertEqual(first.args, ("POST", "/api/messages"))
@@ -216,8 +224,26 @@ class ClientTest(unittest.TestCase):
                 "reply_to": 3,
             },
         )
-        self.assertNotIn("reply_to", second.kwargs["body"])
-        self.assertEqual(second.kwargs["body"]["client_type"], "unknown")
+        self.assertEqual(
+            second.kwargs["body"],
+            {
+                "from_agent": "claude@h:a",
+                "to_agent": "codex@h:b",
+                "body": "y",
+                "subject": "A subject",
+                "wake": True,
+                "client_type": "unknown",
+                "hostname": "",
+                "repo": "",
+                "topic": "",
+                "expects_reply": "",
+                "awaiting_user": False,
+                "reply_to": 7,
+            },
+        )
+        with mock.patch.object(client, "_request", return_value=reply) as request:
+            client.send_message("claude@h:a", "codex@h:b", "z")
+        self.assertNotIn("reply_to", request.call_args.kwargs["body"])
 
 
 class RouteTest(TopicServerTestCase):
@@ -240,6 +266,7 @@ class RouteTest(TopicServerTestCase):
         self.assertIn("`reply_to` must be an integer", self.refusal(reply_to="the last one"))
         self.assertIn("`reply_to` must be an integer", self.refusal(reply_to=True))
         self.assertEqual(self.refusal(to_agent=""), "Both `to` and `body` are required.")
+        self.assertEqual(self.refusal(from_agent=""), "from_agent, to_agent, and body are required")
         self.assertEqual(self.db.list_messages(agent_id="claude@h:a"), [])
 
     def test_a_payload_of_the_previous_version_is_accepted(self) -> None:

@@ -227,15 +227,28 @@ class AgentBusClient:
         from_agent: str,
         to_agent: str,
         body: str,
+        subject: str = "",
+        reply_to: int | None = None,
+        wake: bool = False,
         client_type: str = "unknown",
         hostname: str = "",
         repo: str = "",
-        **fields: Any,
+        topic: str = "",
+        expects_reply: str = "",
+        awaiting_user: bool = False,
     ) -> dict[str, Any]:
-        """Send a message; `fields` are the other arguments of `bus_send_message`, by their names in `SEND`."""
+        values = {
+            "to": to_agent,
+            "body": body,
+            "subject": subject,
+            "reply_to": reply_to,
+            "wake": wake,
+            "topic": topic,
+            "expects_reply": expects_reply,
+            "awaiting_user": awaiting_user,
+        }
         sender = {"from_agent": from_agent, "client_type": client_type, "hostname": hostname, "repo": repo}
-        payload = SEND.payload({"to": to_agent, "body": body, **fields})
-        res = self._request("POST", SEND.route, body={**sender, **payload})
+        res = self._request("POST", SEND.route, body={**sender, **SEND.payload(values)})
         msg = res.get("message", res)
         if isinstance(msg, dict) and res.get("warning"):
             msg = dict(msg)
