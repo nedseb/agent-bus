@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from typing import Any
 
@@ -110,6 +110,28 @@ def message_status(conn: sqlite3.Connection, message: sqlite3.Row) -> dict[str, 
 
 def is_waiting(status: dict[str, Any]) -> bool:
     return status["state"] not in ("answered", "closed", "nobody")
+
+
+# What the page is told of a message, so that it does not compute the lifecycle again
+
+
+def settleable(message: Mapping[str, Any], status: dict[str, Any], archived: bool) -> bool:
+    """Whether the user can mark a message as settled: an open question of theirs that a session received, in an
+    active conversation."""
+    question = message["from_agent"] == USER and bool(message["expects_reply"])
+    return question and status["state"] not in ("closed", "nobody") and not archived
+
+
+def reading_key(message: Mapping[str, Any], status: dict[str, Any], recipient: dict[str, Any]) -> str:
+    """Return the key of the text of the page that says what a recipient did with a message."""
+    if recipient["agent_id"] == USER:
+        return "youAnswered" if recipient["reply"] else "youRead" if recipient["read"] else "youUnread"
+    if recipient["reply"]:
+        return "personAnswered" if recipient["reply"] == "answered" else "personNeedsUser"
+    if not recipient["read"]:
+        settled = message["from_agent"] == USER and status["state"] == "closed"
+        return "personSettledUnread" if settled else "personUnread"
+    return "personRead" if message["expects_reply"] else "personReadOnly"
 
 
 ARCHIVED_AFTER = 86400.0

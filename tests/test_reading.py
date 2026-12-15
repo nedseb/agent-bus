@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from typing import Any
 from unittest import mock
 
 from agent_bus import lifetime
@@ -66,3 +67,51 @@ class ReadingTest(LifetimeTest):
                 operation()
                 done = [(call.args[1]["id"], call.args[2]) for call in computed.call_args_list]
                 self.assertEqual(len(done), len(set(done)), done)
+
+
+class PageFactsTest(LifetimeTest):
+    """What the page is told, so that it does not compute the lifecycle again."""
+
+    @staticmethod
+    def message(sender: str, state: str, expects: str = "one") -> dict[str, Any]:
+        return {"from_agent": sender, "expects_reply": expects, "status": {"state": state}}
+
+    def settleable(self, sender: str, state: str, archived: bool, expects: str = "one") -> bool:
+        message = self.message(sender, state, expects)
+        return lifetime.settleable(message, message["status"], archived)
+
+    def test_only_an_open_question_of_the_user_can_be_settled_in_an_active_conversation(self) -> None:
+        self.assertTrue(self.settleable(USER, "waiting", False))
+        self.assertTrue(self.settleable(USER, "unread", False))
+        self.assertFalse(self.settleable(USER, "closed", False))
+        self.assertFalse(self.settleable(USER, "nobody", False), "nobody received it")
+        self.assertFalse(self.settleable(USER, "waiting", True), "archived")
+        self.assertFalse(self.settleable(USER, "unread", False, expects=""), "not a question")
+        self.assertFalse(self.settleable("claude@pc:a", "waiting", False))
+
+    def test_what_a_recipient_did(self) -> None:
+        def key(
+            sender: str, state: str, read: bool, reply: str = "", agent: str = "codex@pc:c", expects: str = "one"
+        ) -> str:
+            message = self.message(sender, state, expects)
+            return lifetime.reading_key(message, message["status"], {"agent_id": agent, "read": read, "reply": reply})
+
+        self.assertEqual(key(USER, "closed", False), "personSettledUnread")
+        self.assertEqual(key(USER, "waiting", False), "personUnread")
+        self.assertEqual(key("claude@pc:a", "closed", False), "personUnread")
+        self.assertEqual(key(USER, "closed", True), "personRead")
+        self.assertEqual(key(USER, "closed", True, "answered"), "personAnswered")
+        self.assertEqual(key(USER, "closed", True, "needs_user"), "personNeedsUser")
+        self.assertEqual(key(USER, "", True, expects=""), "personReadOnly")
+        self.assertEqual(key("claude@pc:a", "waiting", True, agent=USER), "youRead")
+        self.assertEqual(key("claude@pc:a", "waiting", False, agent=USER), "youUnread")
+        self.assertEqual(key("claude@pc:a", "waiting", True, "answered", agent=USER), "youAnswered")
+
+    def test_the_page_is_told_and_agents_are_not(self) -> None:
+        question = self.send(USER, B, "Which colour?", expects_reply="one")
+        (shown,) = self.state(question)["open"]["messages"]
+        self.assertTrue(shown["settleable"])
+        self.assertEqual([r["reading"] for r in shown["status"]["recipients"]], ["personUnread"])
+        (told,) = self.db.list_messages(B)
+        self.assertNotIn("settleable", told)
+        self.assertNotIn("reading", told["status"]["recipients"][0])

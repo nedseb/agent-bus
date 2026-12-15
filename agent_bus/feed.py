@@ -68,7 +68,9 @@ def _messages(reading: lifetime.Reading, conversation: Conversation) -> list[dic
                 "expects_reply": row["expects_reply"],
                 "awaiting_user": row["awaiting_user"] == user_waits.WAITS,
                 "seen": bool(known["seen"]),
-                "status": status,
+                "status": status
+                | {"recipients": [r | {"reading": lifetime.reading_key(row, status, r)} for r in status["recipients"]]},
+                "settleable": lifetime.settleable(row, status, conversation.archived),
                 # Nobody read it, and the bus no longer delivers it. The user reads theirs here
                 "undelivered": not reading.delivered(row) and status["read"] == 0 and row["to_agent"] != USER,
                 **({"absent": topics.absent_of(conn, row["id"])} if request_to_group else {}),
