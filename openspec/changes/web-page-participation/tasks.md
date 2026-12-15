@@ -11,15 +11,15 @@ request, reviewed by another agent.
 
 ## 2. Waking and reminding
 
-- [ ] 2.1 Remember the last contact of each machine's wake daemon; verify that its sessions stop being wakeable after a minute without contact
-- [ ] 2.2 Return the recipients of a target with the reason why a session cannot be woken; verify one case per reason, and a closed window
-- [ ] 2.3 Wake only announced sessions that are still wakeable, for a group and for one session; verify the two scenarios where a session changes state between the preview and the question
-- [ ] 2.4 Remind silent recipients; verify who is concerned in both kinds of question, the second delivery, the unchanged read receipt, the limit of one minute, and a question that is no longer delivered
-- [ ] 2.5 The names that will and will not be woken, in the box and for "Remind"; verify in a browser on an isolated bus with a fake `claude` and `codex`, at 360 pixels and with the keyboard
+- [ ] 2.1 Remember the last contact of each machine for each kind of client; verify that its sessions stop being wakeable after a minute without contact, and that the contact of Copilot in VS Code does not count for Claude Code or Codex
+- [ ] 2.2 Return the recipients of a target with the reason why a session cannot be woken, with the rule that fixes the recipients when a message is sent; verify one case per reason, a closed window, a target that reaches nobody, a direct target given with `reply_to`, and an ambiguous name
+- [ ] 2.3 Wake only the session keys announced as wakeable, among the recipients stored, that are still wakeable, for a group and for one session; verify the two scenarios where a session changes state between the preview and the question, a key that is not a recipient, and the ordinary claim of a question settled after its selection
+- [ ] 2.4 Remind silent recipients, each reminder a delivery of its own with its number, one per question and session, with its wake flag, claimed by routes and attempts of its own, acknowledged under the number of its question, read by the queries of `lifetime.py`, and moved or removed with its session; verify who is concerned in both kinds of question, a recipient that replied or waits for its user, the delivery to a session that read the question, a session that has not read it and sees it once, the acknowledgement by the hook of Copilot, by the inbox and after a Codex wake-up, a reminder not woken when the user did not ask, a second reminder that replaces the first, the unchanged read receipt, two wake daemons that claim the same reminder, a failure then a new attempt, a daemon that had given up, a daemon that does not handle reminders, Copilot in VS Code, the limit of one minute, a reminder dropped when the recipient replies, when the user settles the question and when it is archived, a question that is no longer delivered, and a question that nobody received
+- [ ] 2.5 The names that will and will not be woken, in the box and for "Remind", from the answer of the server: `reached` and `delivery` leave `web/logic.js`; verify in a browser on an isolated bus with a fake `claude` and `codex`, at 360 pixels and with the keyboard
 
 ## 3. Topics
 
-- [ ] 3.1 Place, remove and give back, with a notice told once; verify each scenario, and that the notice does not end a watcher
+- [ ] 3.1 Place, remove and give back, with a notice told once and moved or removed with its session; verify each scenario, and that the notice does not end a watcher
 - [ ] 3.2 Choice between agent, placed and removed for each session in the page; verify in a browser, then from an agent that tries to undo it
 
 ## 4. End
