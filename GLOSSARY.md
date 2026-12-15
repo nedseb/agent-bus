@@ -127,3 +127,11 @@ _Avoid_: Listening, waiting
 **Wakeable**:
 Said of a session at rest, reachable and without a watcher, in which a message can start a new turn.
 _Avoid_: Available
+
+### Tools
+
+**Description of an operation**:
+What a tool is, written once: its name, its help, its route, and its fields with their type, whether they are required
+and their help. The tool's schema, the reading of its arguments by the tool server and by the bus server, and the
+client's payload come from it. Only `bus_send_message` has one.
+_Avoid_: Schema (only one thing derived from it), spec

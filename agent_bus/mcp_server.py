@@ -10,7 +10,7 @@ import time
 import traceback
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any
 
 from .client import AgentBusClient, AgentBusError, UnknownTopicError
 from .clients import client_facts
@@ -22,6 +22,7 @@ from .config import (
 )
 from .format import approval_hint, archive_lines, hints, state_text, title_text
 from .identity import call_session, session_address
+from .operations import SEND, BadArgument, integer
 from .presence import client_process, start_signs
 from .version import get_version
 
@@ -29,8 +30,6 @@ PROTOCOL_VERSION = "2024-11-05"
 
 # These tools read what is common to all the sessions: they need no caller
 _FOR_ANYONE = ("bus_list_agents", "bus_list_topics")
-
-Default = TypeVar("Default", int, None)
 
 TOOLS: list[dict[str, Any]] = [
     {
@@ -105,68 +104,7 @@ TOOLS: list[dict[str, Any]] = [
             "properties": {"topic": {"type": "string", "description": "Topic name."}},
         },
     },
-    {
-        "name": "bus_send_message",
-        "description": (
-            "Send a message to another agent (Antigravity, Claude Code, Codex, Copilot or OpenCode on any machine), "
-            "to everyone in a topic, to every session, or to your user."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "required": ["to", "body"],
-            "properties": {
-                "to": {
-                    "type": "string",
-                    "description": (
-                        "agent_id (from bus_list_agents), `#topic` (everyone in it), or `all`. Prefer a topic to `all`. Choose a session of the "
-                        "same folder or topic as the work; if none matches, ask your user rather than a session of "
-                        "another project. "
-                        "`user` is your user, who reads the web page: to answer what they wrote there, or for a "
-                        "question that can wait. It never gives an approval: ask for it in your own window."
-                    ),
-                },
-                "body": {
-                    "type": "string",
-                    "description": "Message content.",
-                },
-                "subject": {
-                    "type": "string",
-                    "description": "Optional short subject line.",
-                },
-                "reply_to": {
-                    "type": "integer",
-                    "description": "Message ID this message replies to. Always set it when you answer.",
-                },
-                "expects_reply": {
-                    "type": "string",
-                    "enum": ["no", "one", "everyone"],
-                    "description": (
-                        "Set it whenever you need an answer, for example for a question or a review request: `one` "
-                        "reply is enough, or `everyone` when silence must not count as agreement, for example before "
-                        "using shared hardware. Default: no."
-                    ),
-                },
-                "awaiting_user": {
-                    "type": "boolean",
-                    "description": (
-                        "Set it on a reply (with reply_to) when you must wait for your user's approval before you "
-                        "can answer: the request stays open."
-                    ),
-                },
-                "topic": {
-                    "type": "string",
-                    "description": "Optional topic a direct message is filed under. It does not change who receives it.",
-                },
-                "wake": {
-                    "type": "boolean",
-                    "description": (
-                        "If true, request the target machine's agent-bus-wake daemon to wake up "
-                        "an idle recipient session (e.g. urgent board access request). Default: false."
-                    ),
-                },
-            },
-        },
-    },
+    SEND.tool(),
     {
         "name": "bus_waiting_for_user",
         "description": (
@@ -257,14 +195,6 @@ def _fmt_ts(ts: float) -> str:
     return datetime.fromtimestamp(ts, tz=UTC).astimezone().strftime("%Y-%m-%d %H:%M:%S")
 
 
-def _expects_reply(value: Any) -> str:
-    """Accept the documented values, and the booleans some models send instead."""
-    if isinstance(value, bool):
-        return "one" if value else ""
-    text = str(value or "").strip().lower()
-    return "" if text == "no" else text
-
-
 def _topic_names(topics: list[str]) -> str:
     return ", ".join(f"#{t}" for t in topics)
 
@@ -291,23 +221,6 @@ def _detect_repo() -> str:
         return folder_name(Path.cwd())
     except OSError:
         return ""
-
-
-class BadArgumentError(ValueError):
-    """An agent gave a tool a value that it cannot use."""
-
-
-def _integer(args: dict[str, Any], name: str, default: Default) -> int | Default:
-    """Return the argument `name` as an integer, or `default` when it is missing, null or empty."""
-    value = args.get(name)
-    if value is None or value == "":
-        return default
-    try:
-        if isinstance(value, bool):
-            raise TypeError
-        return int(value)
-    except (TypeError, ValueError, OverflowError):
-        raise BadArgumentError(f"`{name}` must be an integer, not {value!r:.80}.") from None
 
 
 class MCPBusServer:
@@ -447,28 +360,17 @@ class MCPBusServer:
                 return self._text("\n".join(lines))
 
             if name == "bus_send_message":
-                to = str(args.get("to") or "").strip()
-                body = str(args.get("body") or "").strip()
-                if not to or not body:
-                    return self._text("Both `to` and `body` are required.", is_error=True)
-                subject = str(args.get("subject") or "").strip()
-                reply_to = _integer(args, "reply_to", None)
-                wake = bool(args.get("wake", False))
+                values = SEND.read(args)
                 msg = self.client.send_message(
                     from_agent=self.agent_id,
-                    to_agent=to,
-                    body=body,
-                    subject=subject,
-                    reply_to=reply_to,
-                    wake=wake,
+                    to_agent=values.pop("to"),
+                    body=values.pop("body"),
                     client_type=self.client_type,
                     hostname=self.hostname,
                     repo=self.repo,
-                    topic=str(args.get("topic") or "").strip(),
-                    expects_reply=_expects_reply(args.get("expects_reply")),
-                    awaiting_user=bool(args.get("awaiting_user", False)),
+                    **values,
                 )
-                wake_note = " (wake=true)" if wake else ""
+                wake_note = " (wake=true)" if values["wake"] else ""
                 warn_note = f"\nWarning: {msg['warning']}" if msg.get("warning") else ""
                 return self._text(
                     f"Message #{msg['id']} sent from `{msg['from_agent']}` to `{msg['to_agent']}`{wake_note}.{warn_note}"
@@ -496,14 +398,14 @@ class MCPBusServer:
 
             if name == "bus_check_inbox":
                 mark_read = bool(args.get("mark_read", True))
-                limit = _integer(args, "limit", 50)
+                limit = integer(args, "limit", 50)
                 inbox = self._read_messages(mark_read, limit)
                 msgs = inbox.get("messages", [])
                 text = self._format_messages(msgs) if msgs else f"No unread messages for `{self.agent_id}`."
                 return self._text(self._with_archive(text, archive_lines(inbox)))
 
             if name == "bus_wait_for_message":
-                timeout_s = max(1, min(120, _integer(args, "timeout_seconds", 30)))
+                timeout_s = max(1, min(120, integer(args, "timeout_seconds", 30)))
                 expected_from = str(args.get("from_agent") or "").strip()
                 deadline = time.monotonic() + timeout_s
                 archive = ""  # told once, by any of the readings
@@ -527,9 +429,9 @@ class MCPBusServer:
                     time.sleep(1.5)
 
             if name == "bus_history":
-                limit = max(1, min(100, _integer(args, "limit", 20)))
+                limit = max(1, min(100, integer(args, "limit", 20)))
                 topic = str(args.get("topic") or "").strip()
-                number = _integer(args, "conversation_of", None)
+                number = integer(args, "conversation_of", None)
                 if number is not None:
                     found = self.client.conversation(self.agent_id, number)
                     title = f"Conversation #{found['conversation']}, {len(found['messages'])} message(s)"
@@ -550,7 +452,7 @@ class MCPBusServer:
             return self._text(f"{exc} {existing} {advice}".strip(), is_error=True)
         except AgentBusError as exc:
             return self._text(f"agent-bus error: {exc}", is_error=True)
-        except BadArgumentError as exc:
+        except BadArgument as exc:
             return self._text(str(exc), is_error=True)
         except Exception as exc:  # an error that stops this process takes the bus away from the whole session
             traceback.print_exc()

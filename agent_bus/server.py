@@ -17,6 +17,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 from .client import PROCESS_HEADER, SESSION_HEADER
 from .config import load_config
 from .db import AgentBusDB
+from .operations import SEND, BadArgument
 from .presence import MAX_PROCESS
 from .session_state import ONLINE_SECONDS
 from .titles import TITLE_HEADER
@@ -397,38 +398,23 @@ class AgentBusHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.OK, {"topics": followed})
             return
 
-        if path == "/api/messages":
+        if path == SEND.route:
             from_agent = str(body.get("from_agent", "")).strip()
-            to_agent = str(body.get("to_agent", "")).strip()
-            text = str(body.get("body", "")).strip()
-            if not from_agent or not to_agent or not text:
-                self._send_json(
-                    HTTPStatus.BAD_REQUEST,
-                    {"error": "from_agent, to_agent, and body are required"},
-                )
+            if not from_agent:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "from_agent is required"})
                 return
-            subject = str(body.get("subject", "")).strip()
-            reply_to = body.get("reply_to")
-            if reply_to is not None:
-                try:
-                    reply_to = int(reply_to)
-                except (TypeError, ValueError):
-                    reply_to = None
-            wake = bool(body.get("wake", False))
-            from_agent = self._contact(from_agent, body)
-            warning = self.server.db.check_recipient_warning(to_agent, from_agent=from_agent, reply_to=reply_to)
             try:
-                msg = self.server.db.send_message(
-                    from_agent=from_agent,
-                    to_agent=to_agent,
-                    body=text,
-                    subject=subject,
-                    reply_to=reply_to,
-                    wake=wake,
-                    topic=str(body.get("topic") or "").strip(),
-                    expects_reply=str(body.get("expects_reply") or "").strip(),
-                    awaiting_user=bool(body.get("awaiting_user", False)),
-                )
+                values = SEND.read_payload(body)
+            except BadArgument as exc:
+                self._send_refusal(exc)
+                return
+            from_agent = self._contact(from_agent, body)
+            to_agent, text = values.pop("to"), values.pop("body")
+            warning = self.server.db.check_recipient_warning(
+                to_agent, from_agent=from_agent, reply_to=values["reply_to"]
+            )
+            try:
+                msg = self.server.db.send_message(from_agent=from_agent, to_agent=to_agent, body=text, **values)
             except ValueError as exc:
                 self._send_refusal(exc)
                 return

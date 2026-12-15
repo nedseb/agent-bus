@@ -10,6 +10,7 @@ import urllib.request
 from typing import Any, TypedDict, Unpack
 
 from .config import load_config
+from .operations import SEND
 from .session_state import ONLINE_SECONDS
 from .titles import TITLE_HEADER
 from .user_waits import USER_WROTE_HEADER
@@ -226,32 +227,15 @@ class AgentBusClient:
         from_agent: str,
         to_agent: str,
         body: str,
-        subject: str = "",
-        reply_to: int | None = None,
-        wake: bool = False,
         client_type: str = "unknown",
         hostname: str = "",
         repo: str = "",
-        topic: str = "",
-        expects_reply: str = "",
-        awaiting_user: bool = False,
+        **fields: Any,
     ) -> dict[str, Any]:
-        payload: dict[str, Any] = {
-            "from_agent": from_agent,
-            "to_agent": to_agent,
-            "body": body,
-            "subject": subject,
-            "wake": bool(wake),
-            "client_type": client_type,
-            "hostname": hostname,
-            "repo": repo,
-            "topic": topic,
-            "expects_reply": expects_reply,
-            "awaiting_user": awaiting_user,
-        }
-        if reply_to is not None:
-            payload["reply_to"] = reply_to
-        res = self._request("POST", "/api/messages", body=payload)
+        """Send a message; `fields` are the other arguments of `bus_send_message`, by their names in `SEND`."""
+        sender = {"from_agent": from_agent, "client_type": client_type, "hostname": hostname, "repo": repo}
+        payload = SEND.payload({"to": to_agent, "body": body, **fields})
+        res = self._request("POST", SEND.route, body={**sender, **payload})
         msg = res.get("message", res)
         if isinstance(msg, dict) and res.get("warning"):
             msg = dict(msg)
