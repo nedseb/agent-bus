@@ -27,19 +27,24 @@ class Daemons:
     """When each machine last asked for work, for each kind of client. Kept in memory: known again within seconds."""
 
     def __init__(self) -> None:
-        self._heard: dict[tuple[str, str], tuple[float, bool]] = {}
+        # (hostname, client_type, handles reminders) -> last request for work
+        self._heard: dict[tuple[str, str, bool], float] = {}
         self._lock = threading.Lock()
 
     def heard(self, hostname: str, client_type: str, now: float, reminders: bool = False) -> None:
         """Note a request for work. `reminders` says that the daemon handles reminders."""
         with self._lock:
-            self._heard[(hostname, client_type)] = (now, reminders)
+            self._heard[(hostname, client_type, reminders)] = now
 
     def alive(self, hostname: str, client_type: str, now: float, reminders: bool = False) -> bool:
-        """Whether a daemon asked for this kind of client in the last minute, and handles reminders if asked."""
+        """Whether a daemon asked for this kind of client in the last minute, one that handles reminders if asked.
+
+        Two daemons of different versions on one machine are both remembered.
+        """
         with self._lock:
-            at, handles = self._heard.get((hostname, client_type), (float("-inf"), False))
-        return now - at <= DAEMON_SECONDS and (handles or not reminders)
+            kinds = (True,) if reminders else (True, False)
+            last = max(self._heard.get((hostname, client_type, kind), float("-inf")) for kind in kinds)
+        return now - last <= DAEMON_SECONDS
 
 
 @dataclass(frozen=True)
@@ -76,7 +81,7 @@ def for_reminder(conn: sqlite3.Connection, message_id: int, now: float, daemons:
     Raise lifetime.NotRemindable when the question cannot be reminded.
     """
     message = lifetime.remindable(conn, message_id, now)
-    return describe(conn, lifetime.concerned(conn, message), not message["to_key"], now, daemons, reminder=True)
+    return describe(conn, lifetime.concerned(conn, message, now), not message["to_key"], now, daemons, reminder=True)
 
 
 def describe(

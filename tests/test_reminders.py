@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from agent_bus import format, topics
+from agent_bus import format, topics, waking
 from agent_bus.mcp_server import MCPBusServer
 from agent_bus.wake_daemon import WakeDaemon
 from tests.sessions import session_id
@@ -240,7 +240,8 @@ class WakeTest(ReminderTestCase):
         self.add("copilot-vscode@h:v")
         question = self.written("copilot-vscode@h:v", expects_reply="one")
         self.assertEqual(self.concerned(question), {"copilot-vscode@h:v": "no_reminder_wake"})
-        self.server.daemons.heard("h", "codex", time.time())  # a daemon of an older version
+        self.server.daemons._heard.clear()
+        self.server.daemons.heard("h", "codex", time.time())  # a daemon of an older version only
         self.assertEqual(self.concerned(self.question)["codex@h:b"], "no_reminder_wake")
         self.server.daemons.heard("h", "codex", time.time(), reminders=True)
         self.assertEqual(self.concerned(self.question)["codex@h:b"], "")
@@ -280,3 +281,39 @@ class DaemonTest(ReminderTestCase):
         self.assertEqual(self.db.fetch_wake_pending("h", grace_seconds=0, reminders=True), [])
         self.db.mark_reserved_read("codex@h:b", [self.question])
         self.assertEqual(self.execute("SELECT * FROM message_reminders"), [])
+
+
+class ReviewTest(ReminderTestCase):
+    def test_a_question_that_a_wake_up_holds_is_not_reminded(self) -> None:
+        question = self.written("codex@h:c", expects_reply="one")
+        self.assertEqual(self.db.claim_messages("codex@h:c", [question], ttl_seconds=86400)[1], [question])
+        self.assertEqual(self.concerned(question), {})
+        self.assertEqual(self.reminded(question, "codex@h:c", wake=("codex@h:c",)), 0)
+        self.assertEqual(self.inbox("codex@h:c", mark_read=False), [])
+        self.assertEqual(self.pending(), [])
+
+    def test_a_reminder_made_before_the_wake_up_waits_for_its_end(self) -> None:
+        question = self.written("codex@h:c", expects_reply="one")
+        self.reminded(question, "codex@h:c")
+        self.assertEqual(self.db.claim_messages("codex@h:c", [question], ttl_seconds=86400)[1], [question])
+        self.assertEqual(self.inbox("codex@h:c", mark_read=False), [])
+
+    def test_a_reminder_that_a_wake_up_holds_is_not_counted_again(self) -> None:
+        question = self.written("#wiki", expects_reply="everyone")
+        self.inbox("codex@h:b")
+        self.reminded(question, "codex@h:b", wake=("codex@h:b",))
+        (reminder,) = self.reminder_ids("codex@h:b")
+        self.db.claim_reminders("codex@h:b", [reminder], ttl_seconds=86400)
+        self.assertEqual(self.reminded(question, "codex@h:b"), 0)
+
+    def test_a_reminder_of_nobody_does_not_start_the_limit(self) -> None:
+        question = self.written("#wiki", expects_reply="one")
+        self.assertEqual(self.remind(question, "nobody").json, {"reminded": 0})
+        self.assertEqual(self.remind(question, "codex@h:b").json, {"reminded": 1})
+
+    def test_an_older_daemon_on_the_same_machine_does_not_hide_the_newer_one(self) -> None:
+        daemons, now = waking.Daemons(), 1000.0
+        daemons.heard("h", "codex", now, reminders=True)
+        daemons.heard("h", "codex", now + 1)
+        self.assertTrue(daemons.alive("h", "codex", now + 2, reminders=True))
+        self.assertFalse(daemons.alive("h", "codex", now + 2 + waking.DAEMON_SECONDS, reminders=True))

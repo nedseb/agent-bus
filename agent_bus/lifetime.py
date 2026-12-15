@@ -147,13 +147,17 @@ _TAKEN = f"""(EXISTS (
       AND (o.state = 'read' OR o.expires_at > :now)
 ) OR (m.from_key = '{USER}' AND m.closed_at IS NOT NULL))"""
 
-# The user reminds the session `:key` of the question `m`, and the reminder waits: no wake-up has claimed it, the
-# session has not replied, and the question is not settled. `_DELIVERED` is checked beside it.
+# The user reminds the session `:key` of the question `m`, and the reminder waits: no wake-up has claimed it or the
+# question itself, the session has not replied, and the question is not settled. `_DELIVERED` is checked beside it.
 _REMINDED = """(EXISTS (
     SELECT 1 FROM message_reminders r
     WHERE r.message_id = m.id AND r.session_key = :key AND (r.expires_at IS NULL OR r.expires_at <= :now)
 ) AND m.closed_at IS NULL
-  AND NOT EXISTS (SELECT 1 FROM messages a WHERE a.reply_to = m.id AND a.from_key = :key))"""
+  AND NOT EXISTS (SELECT 1 FROM messages a WHERE a.reply_to = m.id AND a.from_key = :key)
+  AND NOT EXISTS (
+      SELECT 1 FROM message_reads o
+      WHERE o.message_id = m.id AND o.session_key = :key AND o.state = 'claimed' AND o.expires_at > :now
+  ))"""
 
 # A wake-up in progress has claimed the reminder of `m` for the session `:key`
 _REMINDER_TAKEN = """EXISTS (
@@ -420,15 +424,24 @@ def _recipients_of(conn: sqlite3.Connection, message: sqlite3.Row) -> list[str]:
     return [str(row["session_key"]) for row in rows]
 
 
-def concerned(conn: sqlite3.Connection, message: sqlite3.Row) -> list[str]:
+def concerned(conn: sqlite3.Connection, message: sqlite3.Row, now: float) -> list[str]:
     """Return the session keys that a reminder of a question concerns: the recipients stored when it was sent that
-    have not read it and, when everyone must answer, those that read it without replying."""
+    have not read it and, when everyone must answer, those that read it without replying. A session that a wake-up
+    in progress delivers the question or its reminder to is left out."""
     found = []
     for key in _recipients_of(conn, message):
         replied = conn.execute(
             "SELECT 1 FROM messages WHERE reply_to = ? AND from_key = ?", (message["id"], key)
         ).fetchone()
-        if replied:
+        held = conn.execute(
+            """
+            SELECT 1 FROM message_reads WHERE message_id = ? AND session_key = ? AND state = 'claimed' AND expires_at > ?
+            UNION ALL
+            SELECT 1 FROM message_reminders WHERE message_id = ? AND session_key = ? AND expires_at > ?
+            """,
+            (message["id"], key, now, message["id"], key, now),
+        ).fetchone()
+        if replied or held:
             continue
         read = conn.execute(
             """
@@ -448,17 +461,17 @@ def remind(conn: sqlite3.Connection, message_id: int, keys: set[str], wake_keys:
     A new reminder replaces the one that waits, not one that a wake-up has claimed. Return how many were reminded.
     """
     message = remindable(conn, message_id, now)
-    chosen = [key for key in concerned(conn, message) if key in keys]
-    for key in chosen:
-        conn.execute(
+    count = 0
+    for key in (key for key in concerned(conn, message, now) if key in keys):
+        count += conn.execute(
             """
             INSERT INTO message_reminders (message_id, session_key, wake, created_at) VALUES (?, ?, ?, ?)
             ON CONFLICT(message_id, session_key) DO UPDATE SET wake = excluded.wake, created_at = excluded.created_at
             WHERE message_reminders.expires_at IS NULL OR message_reminders.expires_at <= excluded.created_at
             """,
             (message_id, key, int(key in wake_keys), now),
-        )
-    return len(chosen)
+        ).rowcount
+    return count
 
 
 def close_request(conn: sqlite3.Connection, message_id: int, now: float) -> bool:

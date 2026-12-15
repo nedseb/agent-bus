@@ -526,6 +526,7 @@ function conversationContent(conversation) {
       const open = message.settleable;
       const settle = open && ((event) => settleQuestion(event, message.id));
       const remind = open && !message.undelivered && (() => (reminders.has(message.id) ? closeReminder(message.id) : openReminder(message.id)));
+      if (!remind) reminders.delete(message.id); // settled or no longer delivered meanwhile
       const reminder = reminders.get(message.id);
       const absent = (message.absent ?? []).map(({ agent }) => [agent, textOf(agent)]);
       return keep(`message ${message.id}`, [written, context, open, absent, reminder ?? null], () =>
@@ -684,8 +685,9 @@ function announcement(to, replyTo) {
     .then(
       ({ content }) => Object.assign(entry, { answer: content }),
       (error) => {
-        if (!(error instanceof Refusal)) throw error;
-        Object.assign(entry, { answer: null, error: error.message });
+        // An old answer must not choose whom to wake
+        Object.assign(entry, { answer: null, error: error instanceof Refusal ? error.message : "unreachable" });
+        if (entry.error === "signed_out") signedOut("signed_out");
       },
     )
     .finally(() => {
@@ -699,7 +701,7 @@ const reminders = new Map(); // message id -> { answer, error, wake, sending, do
 
 /** Ask the server whom a reminder of a question concerns, then show it below the question. */
 async function openReminder(message) {
-  const state = { answer: null, error: "", wake: false, sending: false, done: 0 };
+  const state = { answer: null, error: "", wake: false, sending: false, done: null };
   reminders.set(message, state);
   render();
   try {
@@ -742,7 +744,10 @@ function closeReminder(message) {
 function reminderElement(message, state) {
   const cancel = h("button", { type: "button", onclick: () => closeReminder(message) }, t("cancel"));
   if (state.error) return h("div", { class: "remind" }, h("p", { class: "error", role: "alert" }, t(`error_${state.error}`)), cancel);
-  if (state.done) return h("div", { class: "remind" }, h("p", { role: "status" }, t("reminded", { n: state.done })));
+  if (state.done !== null) {
+    const text = state.done ? t("reminded", { n: state.done }) : t("remindedNone");
+    return h("div", { class: "remind" }, h("p", { role: "status" }, text));
+  }
   if (!state.answer) return h("div", { class: "remind" });
   const all = state.answer.recipients;
   if (!all.length) return h("div", { class: "remind" }, h("p", {}, t("remindNobody")), cancel);

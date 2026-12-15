@@ -172,14 +172,21 @@ class WebPage:
         found = self._concerned(number)
         now = time.time()
         with self._lock:
-            if now - self._reminded.get(number, float("-inf")) < REMIND_SECONDS:
+            self._reminded = {key: at for key, at in self._reminded.items() if now - at < REMIND_SECONDS}
+            if number in self._reminded:
                 raise Refused(HTTPStatus.TOO_MANY_REQUESTS, "too_soon")
             self._reminded[number] = now
         keys = {key for key in sessions if isinstance(key, str)}
+        count = 0
         try:
-            return self.db.remind(number, keys, waking.wakeable_keys(found, wake))
+            count = self.db.remind(number, keys, waking.wakeable_keys(found, wake))
         except lifetime.NotRemindable as exc:
             raise Refused(HTTPStatus.CONFLICT, exc.code) from None
+        finally:
+            if not count:  # nothing was reminded: the next try is not too soon
+                with self._lock:
+                    self._reminded.pop(number, None)
+        return count
 
     def _recipients(self, to: str, reply_to: int | None) -> list[waking.Recipient]:
         """Return who a message of the user to `to` reaches, or refuse as sending would."""
