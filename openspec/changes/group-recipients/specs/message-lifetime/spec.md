@@ -36,7 +36,7 @@ contact, but not while it is open, nor while one of its conversations remains.
 
 #### Scenario: Back after a weekend
 - **WHEN** a session that had joined `#review` is resumed after three days
-- **THEN** it still follows `#review`, and one line says how many messages of this topic, and to every session, it missed
+- **THEN** it still follows `#review`, and it is told how many messages of this topic, and to every session, it missed
 
 #### Scenario: Open session at rest since Friday
 - **WHEN** a Claude Code session stayed open all the weekend without any contact
