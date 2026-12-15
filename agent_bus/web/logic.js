@@ -293,9 +293,10 @@ export function replyTarget({ messages, questions }, to, { agents }) {
   return { message: question?.message ?? last.id, answers: question !== undefined };
 }
 
-/** Whether the user can mark this message as settled: an open question of theirs, in an active conversation. */
+/** Whether the user can mark this message as settled: an open question of theirs that a session received, in an
+ * active conversation. */
 export function canSettle({ from, expects_reply, status }, archived) {
-  return from === USER && Boolean(expects_reply) && status.state !== "closed" && !archived;
+  return from === USER && Boolean(expects_reply) && !["closed", "nobody"].includes(status.state) && !archived;
 }
 
 /** Return the key of the text that says what a recipient did with a message. */

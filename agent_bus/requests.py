@@ -65,7 +65,7 @@ def message_status(conn: sqlite3.Connection, message: sqlite3.Row) -> dict[str, 
     """Return the state of a message and of each of its recipients.
 
     `state` is read or unread for a piece of information; unread, waiting, needs_user, answered or
-    closed for a request.
+    closed for a request, or nobody for a request to a group that reached no session.
     """
     target = message["to_agent"]
     direct = target != "all" and not target.startswith("#")
@@ -86,6 +86,8 @@ def message_status(conn: sqlite3.Connection, message: sqlite3.Row) -> dict[str, 
         state = "read" if read == total else "unread"
     elif message["closed_at"] is not None:
         state = "closed"
+    elif not direct and not total:
+        state = "nobody"
     elif answered and (answered == total or message["expects_reply"] == "one") and message["from_key"] != USER:
         # A question of the user waits until they settle it: "Not mine" is a reply, not a solution
         state = "answered"
@@ -97,4 +99,4 @@ def message_status(conn: sqlite3.Connection, message: sqlite3.Row) -> dict[str, 
 
 
 def is_waiting(status: dict[str, Any]) -> bool:
-    return status["state"] not in ("answered", "closed")
+    return status["state"] not in ("answered", "closed", "nobody")

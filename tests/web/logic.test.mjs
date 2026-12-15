@@ -423,6 +423,7 @@ test("only an open question of the user can be settled, in an active conversatio
   assert.equal(canSettle(question("user", "waiting"), false), true);
   assert.equal(canSettle(question("user", "unread"), false), true);
   assert.equal(canSettle(question("user", "closed"), false), false);
+  assert.equal(canSettle(question("user", "nobody"), false), false); // nobody received it
   assert.equal(canSettle(question("user", "waiting"), true), false); // archived
   assert.equal(canSettle(question("user", "unread", ""), false), false); // not a question
   assert.equal(canSettle(question("claude@pc:a", "waiting"), false), false);

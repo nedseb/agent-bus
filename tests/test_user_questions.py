@@ -105,6 +105,13 @@ class AbsentTest(SettleTestCase):
         self.db.touch_agent(unnamed, "codex", "h", "docs", {"session_id": session_id(unnamed, "se")})
         self.assertEqual([a["agent"] for a in self.absent(question)], [GONE, unnamed])
 
+    def test_a_question_that_nobody_received_waits_for_nobody(self) -> None:
+        self.db.join_topic(GONE, "alone", create=True)
+        question = self.written("#alone", expects_reply="one")
+        self.assertEqual(self.status(question), "nobody")
+        self.assertEqual([a["agent"] for a in self.absent(question)], [GONE])
+        self.assertNotIn("running", self.groups())
+
     def test_an_open_window_at_rest_is_not_absent(self) -> None:
         resting = "claude@h:d"
         metadata = {"session_id": session_id(resting, "sd")}

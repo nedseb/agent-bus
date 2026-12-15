@@ -407,10 +407,19 @@ class RequestStatusTest(TopicTestCase):
         self.send("b", "a", reply_to=q)
         self.assertEqual(self.state(q), "answered")
 
-    def test_everyone_with_no_recipient_is_not_answered(self) -> None:
+    def test_a_request_with_no_recipient_waits_for_nobody(self) -> None:
         for expects in ("one", "everyone"):
             status = self.status(self.send("a", "#empty", expects_reply=expects))
-            self.assertEqual((status["state"], status["total"]), ("unread", 0))
+            self.assertEqual((status["state"], status["total"]), ("nobody", 0))
+        self.assertEqual(self.state(self.send("a", "#empty")), "read", "a piece of information keeps its state")
+
+    def test_a_reply_from_outside_does_not_count(self) -> None:
+        self.execute("UPDATE agents SET last_seen = ? WHERE agent_id = 'e'", time.time() - 25 * 3600)
+        q = self.send("a", "#cours", expects_reply="one")
+        self.send("e", "a", reply_to=q)  # e read it in the history
+        status = self.status(q)
+        self.assertEqual((status["state"], status["answered"], status["total"]), ("nobody", 0, 0))
+        self.assertEqual(self.db.list_messages()[-1]["reply_to"], q, "the reply is kept")
 
     def test_everyone_to_one_session_is_a_plain_request(self) -> None:
         self.assertEqual(self.db.send_message("a", "b", "x", expects_reply="everyone")["expects_reply"], "one")
@@ -850,6 +859,9 @@ class TopicToolsTest(TopicServerTestCase):
         self.assertIn("[waiting for a user's approval: 1/2 answered]", self.call(self.a, "bus_history"))
         self.call(c, "bus_send_message", to="claude@h:a", body="free", reply_to=1)
         self.assertIn("[answered]", self.call(self.a, "bus_history"))
+        self.call(self.a, "bus_join_topic", topic="alone", create=True)
+        self.call(self.a, "bus_send_message", to="#alone", body="Anyone?", expects_reply="everyone")
+        self.assertIn("[nobody received it] (", self.call(self.a, "bus_history", topic="alone"))
 
     def test_boolean_expects_reply(self) -> None:
         for value, stored in ((True, "one"), (False, ""), ("no", ""), ("one", "one"), (None, "")):
