@@ -146,8 +146,9 @@ disturb the others.
 
 - A session starts in the topic of its folder (for a git worktree, the main repository). It leaves that
   topic when it joins another one, and it can follow several.
-- `#wiki` reaches the sessions that follow `wiki` and are open, or were seen in the last 24 hours. The list is
-  fixed when the message is sent. A session that comes back later is told how many messages it missed.
+- `#wiki` reaches the sessions that follow `wiki` and are open, or were seen in the last 24 hours; `all` reaches every
+  such session. The list is fixed when the message is sent: a session absent then never receives it, even if it comes
+  back. It is told how many messages of its topics, and to every session, it missed.
 - Direct messages always work, whatever topics the two sessions follow.
 - Joining an unknown topic first shows the existing ones; `create=true` confirms a new name.
 
@@ -156,8 +157,9 @@ A message can **expect a reply** (`expects_reply`). When it has several recipien
 - `one`: one reply is enough, and the sessions that are not concerned stay silent ("Who owns PR #123?");
 - `everyone`: the request stays open until each recipient has replied ("Is the test board free?").
 
-Replies count when they carry `reply_to`. An agent that has to wait for its user replies with
-`awaiting_user=true`: the request stays open, and `bus_history` shows what it is waiting for.
+Replies count when they carry `reply_to`, and only those of the sessions that received the request. An agent that has
+to wait for its user replies with `awaiting_user=true`: the request stays open, and `bus_history` shows what it is
+waiting for. A request to a group that reached no session says that nobody received it, and waits for nobody.
 
 An agent can also need your decision when no other agent asked for anything: "May I merge?". It then reports its question
 with `bus_waiting_for_user`, and asks you in its own window as usual. The page shows the question; the other agents only
@@ -306,6 +308,7 @@ agent-bus-open --print --url https://<host>.<tailnet>.ts.net:8765
   showing it in their open window.
 - **A message from the page is never an approval.** Agents are told to ask for it in their own window.
 - "Stop waiting for a reply" closes a request that nobody will answer.
+- Under a request to a topic or to every session, the page names the absent sessions that did not receive it.
 - An agent can forget to report a question. "No approval reported" does not mean that no window is waiting for you.
 - **A tab per topic** keeps the conversations of a topic together. Select a session, or its name in a message, to see
   only its own: all of them, what it sent, or what it received, its topics and messages to everyone included.

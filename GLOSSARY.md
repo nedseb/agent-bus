@@ -64,6 +64,11 @@ _Avoid_: Closed, expired
 Said of a conversation that the bus no longer has, 30 days after its last message.
 _Avoid_: Archived, deleted
 
+**Recipients**:
+The reachable sessions that a message to a topic or to every session reached when it was sent. Only they receive it, and
+only their replies count.
+_Avoid_: Members, audience
+
 ### What a session does
 
 **At work**:
