@@ -589,19 +589,12 @@ class AgentBusDB:
     def settle(self, message_id: int) -> bool:
         """Close a question of the user. Return False if there is no such question."""
         with self._lock, self._connect() as conn:
-            cur = conn.execute(
-                "UPDATE messages SET closed_at = COALESCE(closed_at, ?) WHERE id = ? AND from_key = ? AND expects_reply != ''",
-                (time.time(), message_id, USER),
-            )
-            return cur.rowcount > 0
+            return lifetime.settle(conn, message_id, time.time())
 
     def close_request(self, message_id: int) -> bool:
         """Stop waiting for replies to a request. Return False if there is no such request."""
         with self._lock, self._connect() as conn:
-            cur = conn.execute(
-                "UPDATE messages SET closed_at = ? WHERE id = ? AND expects_reply != ''", (time.time(), message_id)
-            )
-            return cur.rowcount > 0
+            return lifetime.close_request(conn, message_id, time.time())
 
     def fetch_wake_pending(
         self,

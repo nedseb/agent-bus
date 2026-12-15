@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from . import conversations, feed, topics, user_waits
+from . import feed, lifetime, topics, user_waits
 from .db import AgentBusDB
 from .lifetime import EXPECTS
 from .user import USER, is_user
@@ -181,7 +181,7 @@ class WebPage:
             if type(number) is not int:
                 raise Refused(HTTPStatus.BAD_REQUEST, "bad_request")
             with self.db.transaction() as conn:
-                conversations.close(conn, number, time.time())
+                lifetime.close_conversation(conn, number, time.time())
             return _json({})
         raise Refused(HTTPStatus.NOT_FOUND, "not_found")
 

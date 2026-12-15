@@ -205,16 +205,6 @@ def summary(conn: sqlite3.Connection, conversation: Conversation) -> dict[str, A
     }
 
 
-def close(conn: sqlite3.Connection, conversation: int, now: float) -> None:
-    """Stop waiting for the replies that are missing in a conversation."""
-    reading = lifetime.Reading(conn, now)
-    for found in in_view(conn, every(conn, now, reading), "conversation", str(conversation)):
-        for message in found.messages:
-            row = conn.execute("SELECT * FROM messages WHERE id = ?", (message["id"],)).fetchone()
-            if row["expects_reply"] and reading.waits(row):
-                conn.execute("UPDATE messages SET closed_at = ? WHERE id = ?", (now, row["id"]))
-
-
 def _is_group(target: str) -> bool:
     return target == "all" or target.startswith("#")
 

@@ -310,6 +310,35 @@ def answer_of_user(conn: sqlite3.Connection, session_key: str, now: float) -> It
         conn.executemany("UPDATE conversations SET answered_at = ? WHERE id = ?", [(now, number) for number in ended])
 
 
+def settle(conn: sqlite3.Connection, message_id: int, now: float) -> bool:
+    """Close a question of the user. Return False if there is no such question."""
+    cur = conn.execute(
+        "UPDATE messages SET closed_at = COALESCE(closed_at, ?) WHERE id = ? AND from_key = ? AND expects_reply != ''",
+        (now, message_id, USER),
+    )
+    return cur.rowcount > 0
+
+
+def close_request(conn: sqlite3.Connection, message_id: int, now: float) -> bool:
+    """Stop waiting for replies to a request. Return False if there is no such request."""
+    cur = conn.execute("UPDATE messages SET closed_at = ? WHERE id = ? AND expects_reply != ''", (now, message_id))
+    return cur.rowcount > 0
+
+
+def close_conversation(conn: sqlite3.Connection, message_id: int, now: float) -> None:
+    """Stop waiting for the replies that are missing in the conversation of a message."""
+    reading = Reading(conn, now)
+    rows = conn.execute(
+        """
+        SELECT * FROM messages
+        WHERE conversation = (SELECT conversation FROM messages WHERE id = ?) AND expects_reply != ''
+        """,
+        (message_id,),
+    ).fetchall()
+    waiting = [row["id"] for row in rows if reading.waits(row)]
+    conn.executemany("UPDATE messages SET closed_at = ? WHERE id = ?", [(now, number) for number in waiting])
+
+
 def conversation_of(conn: sqlite3.Connection, message_id: int | None) -> int | None:
     """Return the conversation of a message, or None if this number was never given; raise Erased if it was."""
     if message_id is None:
