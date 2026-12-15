@@ -6,6 +6,7 @@ import sqlite3
 from typing import Any
 
 from . import user_waits
+from .user import USER
 
 # What a reply does, from its `awaiting_user`. After the user wrote to the agent, the request waits for the agent again.
 _REPLY = {0: "answered", user_waits.WAITS: "needs_user", user_waits.WAITED: ""}
@@ -85,7 +86,8 @@ def message_status(conn: sqlite3.Connection, message: sqlite3.Row) -> dict[str, 
         state = "read" if read == total else "unread"
     elif message["closed_at"] is not None:
         state = "closed"
-    elif answered and (answered == total or message["expects_reply"] == "one"):
+    elif answered and (answered == total or message["expects_reply"] == "one") and message["from_key"] != USER:
+        # A question of the user waits until they settle it: "Not mine" is a reply, not a solution
         state = "answered"
     elif any(r["reply"] == "needs_user" for r in recipients):
         state = "needs_user"

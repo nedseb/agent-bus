@@ -58,6 +58,11 @@ def _messages(conn: sqlite3.Connection, conversation: Conversation) -> list[dict
         row = conn.execute("SELECT * FROM messages WHERE id = ?", (known["id"],)).fetchone()
         status = message_status(conn, row)
         too_late = conversation.archived or (reopened_by is not None and row["id"] < reopened_by["reopened_by"])
+        question_to_group = (
+            row["from_key"] == USER
+            and row["expects_reply"]
+            and (row["to_agent"] == "all" or row["to_agent"].startswith("#"))
+        )
         found.append(
             {
                 "id": row["id"],
@@ -72,6 +77,7 @@ def _messages(conn: sqlite3.Connection, conversation: Conversation) -> list[dict
                 "status": status,
                 # Nobody read it, and the bus no longer delivers it. The user reads theirs here
                 "undelivered": too_late and status["read"] == 0 and row["to_agent"] != USER,
+                **({"absent": topics.absent_of(conn, row["id"])} if question_to_group else {}),
             }
         )
     return found

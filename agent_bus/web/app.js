@@ -6,6 +6,7 @@ import {
   address,
   approvalEntries,
   besideClient,
+  canSettle,
   decisionsAwaited,
   delivery,
   firstLines,
@@ -16,6 +17,7 @@ import {
   peopleNames,
   pickLanguage,
   progress,
+  readingKey,
   readAddress,
   recipientOf,
   replyChoices,
@@ -404,7 +406,7 @@ function recipient(message, people, crowd) {
   return crowd && t("toPerson", { name: detail ? `${client} (${detail})` : client });
 }
 
-function messageElement(message, { subject, people, crowd, next, beside, links, resend }) {
+function messageElement(message, { subject, people, crowd, next, beside, links, resend, settle }) {
   const { client } = people.get(message.from);
   const target = recipient(message, people, crowd);
   const short = firstLines(message.body);
@@ -432,8 +434,20 @@ function messageElement(message, { subject, people, crowd, next, beside, links, 
       h("div", { class: "text" }, blocks(format(whole ? message.body : short))),
       short !== null && h("button", { type: "button", "aria-expanded": String(whole), onclick: toggle }, t(whole ? "showLess" : "showMore")),
       message.undelivered && h("p", { class: "unread" }, t("notRead"), resend && h("button", { type: "button", onclick: resend }, t("sendAgain"))),
+      message.absent?.length > 0 && absentElement(message.absent),
+      settle && h("p", { class: "unread" }, h("button", { type: "button", title: t("settleHelp"), onclick: settle }, t("settle"))),
     ),
   );
+}
+
+/** List the absent sessions that did not receive a question of the user. */
+function absentElement(absent) {
+  const line = ({ agent, repo, task, last_seen }) => {
+    const name = textOf(agent);
+    const details = [repo && t("folderOf", { folder: repo }), !name.includes(task) && task, t("lastActivity", { time: when(last_seen, true) })];
+    return [name, ...details].filter(Boolean).join(", ");
+  };
+  return h("div", { class: "absent" }, h("p", {}, t("absent", { n: absent.length })), h("ul", {}, absent.map((session) => h("li", {}, line(session)))));
 }
 
 function missingElement(key, text, client, last, kind = "") {
@@ -445,15 +459,9 @@ function missingElement(key, text, client, last, kind = "") {
 /** Give the identifiers, and who read what. */
 function detailsElement({ id, messages, people }) {
   const readers = [...new Set(messages.flatMap((m) => m.status.recipients.map((r) => r.agent_id)))];
-  const readings = messages.map((m) => [m.id, m.expects_reply, m.status.recipients]);
+  const readings = messages.map((m) => [m.id, m.expects_reply, m.status.state, m.status.recipients]);
   return keep(`details ${id}`, [readings, people, about([...people, ...readers]), people.map((other) => data.agents[other])], () => {
-    const reading = (message, r) => {
-      if (r.agent_id === USER) return t(r.reply ? "youAnswered" : r.read ? "youRead" : "youUnread");
-      const name = textOf(r.agent_id);
-      if (r.reply) return t(r.reply === "answered" ? "personAnswered" : "personNeedsUser", { name });
-      if (!r.read) return t("personUnread", { name });
-      return message.expects_reply ? t("personRead", { name }) : t("personReadOnly", { name });
-    };
+    const reading = (message, r) => t(readingKey(message, r), { name: textOf(r.agent_id) });
     return h(
       "details",
       { class: "more" },
@@ -509,7 +517,12 @@ function conversationContent(conversation) {
       const again = resendTo(message, messages, data);
       const context = [changes, next, crowd, people.get(message.from), people.get(message.to), beside, links, again, expanded.has(message.id), when(message.created_at, true)];
       const resend = again && (() => sendAgain(conversation.id, message, again));
-      return keep(`message ${message.id}`, [written, context], () => messageElement(message, { subject: changes, people, crowd, next, beside, links, resend }));
+      const open = canSettle(message, old);
+      const settle = open && ((event) => settleQuestion(event, message.id));
+      const absent = (message.absent ?? []).map(({ agent }) => [agent, textOf(agent)]);
+      return keep(`message ${message.id}`, [written, context, open, absent], () =>
+        messageElement(message, { subject: changes, people, crowd, next, beside, links, resend, settle }),
+      );
     }),
     ends.map(({ key, text, client, kind }, index) => missingElement(key, text, client, index === ends.length - 1, kind)),
   );
@@ -635,6 +648,13 @@ function writeForm(key, { label, choices, proposed, options, follows, warns }) {
 }
 
 /** Put a message that nobody read in the box to reply: the user sees when it will be read before they send it. */
+async function settleQuestion(event, message) {
+  event.target.disabled = true;
+  await attempt(() => call("/web/settle", { message }));
+  event.target.disabled = false;
+  if (data) poll();
+}
+
 function sendAgain(conversation, message, to) {
   const key = `message/${conversation}`;
   const draft = drafts.get(key);

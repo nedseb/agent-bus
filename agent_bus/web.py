@@ -169,6 +169,13 @@ class WebPage:
             return _json({})
         if path == "/web/send":
             return _json({"id": self._send(body)})
+        if path == "/web/settle":
+            number = body.get("message")
+            if type(number) is not int:
+                raise Refused(HTTPStatus.BAD_REQUEST, "bad_request")
+            if not self.db.settle(number):
+                raise Refused(HTTPStatus.NOT_FOUND, "not_found")
+            return _json({})
         if path == "/web/close":
             number = body.get("conversation")
             if type(number) is not int:

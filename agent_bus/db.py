@@ -38,9 +38,11 @@ _TAKEN = """(EXISTS (
 # when the message was sent: another session may have had it since.
 _FOR_SESSION = "(m.to_key = :key OR (m.to_agent = :agent AND m.to_key = :agent))"
 
-# The same, and the messages to groups. A session gets the messages to all sent since its first contact.
+# The same, and the messages to groups. A session gets the messages to all sent since its first contact, except the
+# questions of the user that it missed because it was absent: the page names it instead.
 _ADDRESSED = f"""({_FOR_SESSION}
-    OR (m.to_agent = 'all' AND m.from_agent != :agent AND m.from_key != :key AND m.created_at >= :registered_at)
+    OR (m.to_agent = 'all' AND m.from_agent != :agent AND m.from_key != :key AND m.created_at >= :registered_at
+        AND NOT EXISTS (SELECT 1 FROM message_absent x WHERE x.message_id = m.id AND x.session_key = :key))
     OR m.id IN (SELECT message_id FROM message_recipients WHERE session_key = :key))"""
 
 
@@ -170,6 +172,13 @@ class AgentBusDB:
                 );
 
                 -- Sessions a message to a topic or to 'all' was sent to, fixed when it is sent
+                CREATE TABLE IF NOT EXISTS message_absent (
+                    message_id INTEGER NOT NULL,
+                    session_key TEXT NOT NULL,
+                    PRIMARY KEY (message_id, session_key),
+                    FOREIGN KEY (message_id) REFERENCES messages(id) ON DELETE CASCADE
+                );
+
                 CREATE TABLE IF NOT EXISTS message_recipients (
                     message_id INTEGER NOT NULL,
                     session_key TEXT NOT NULL,
@@ -576,6 +585,8 @@ class AgentBusDB:
             lifetime.add(conn, msg_id, conversation, now)
             if is_group:
                 topics.snapshot_recipients(conn, msg_id, target, sender_key, now)
+                if from_agent == USER and expects_reply:
+                    topics.snapshot_absent(conn, msg_id, target, now)
             if from_agent == USER:
                 conn.executemany(
                     "INSERT OR IGNORE INTO user_seen (message_id, seen_at) VALUES (?, ?)",
@@ -598,6 +609,15 @@ class AgentBusDB:
                 f"Nothing was sent: `{agent_id}` is absent, last seen on {lifetime.date(row['last_seen'])}. Write to a "
                 "topic or to another session, or ask your user to open its conversation again."
             )
+
+    def settle(self, message_id: int) -> bool:
+        """Close a question of the user. Return False if there is no such question."""
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE messages SET closed_at = COALESCE(closed_at, ?) WHERE id = ? AND from_key = ? AND expects_reply != ''",
+                (time.time(), message_id, USER),
+            )
+            return cur.rowcount > 0
 
     def close_request(self, message_id: int) -> bool:
         """Stop waiting for replies to a request. Return False if there is no such request."""
