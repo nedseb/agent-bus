@@ -160,6 +160,7 @@ def identify(conn: sqlite3.Connection, agent_id: str, old: str, new: str) -> Non
         ("messages", "to_key"),
         ("message_recipients", "session_key"),
         ("message_absent", "session_key"),
+        ("message_reminders", "session_key"),
         ("session_titles", "session_key"),
         ("user_waits", "session_key"),
     ):

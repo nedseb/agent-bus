@@ -147,6 +147,23 @@ _TAKEN = f"""(EXISTS (
       AND (o.state = 'read' OR o.expires_at > :now)
 ) OR (m.from_key = '{USER}' AND m.closed_at IS NOT NULL))"""
 
+# The user reminds the session `:key` of the question `m`, and the reminder waits: no wake-up has claimed it, the
+# session has not replied, and the question is not settled. `_DELIVERED` is checked beside it.
+_REMINDED = """(EXISTS (
+    SELECT 1 FROM message_reminders r
+    WHERE r.message_id = m.id AND r.session_key = :key AND (r.expires_at IS NULL OR r.expires_at <= :now)
+) AND m.closed_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM messages a WHERE a.reply_to = m.id AND a.from_key = :key))"""
+
+# A wake-up in progress has claimed the reminder of `m` for the session `:key`
+_REMINDER_TAKEN = """EXISTS (
+    SELECT 1 FROM message_reminders r WHERE r.message_id = m.id AND r.session_key = :key AND r.expires_at > :now
+)"""
+
+_WAKE_REMINDER = """EXISTS (
+    SELECT 1 FROM message_reminders r WHERE r.message_id = m.id AND r.session_key = :key AND r.wake = 1
+)"""
+
 # The message `m` belongs to an active conversation, and was not sent before the reply that opened it again.
 # `:active` is `Reading.active_set`.
 _DELIVERED = """(m.conversation IN (SELECT value FROM json_each(:active))
@@ -209,11 +226,14 @@ class Reading:
         return {"agent": agent_id, "key": key, "now": self.now, "active": json.dumps(sorted(self.active_set()))}
 
     def inbox(self, agent_id: str, key: str, limit: int) -> list[sqlite3.Row]:
-        """Return the messages that the bus still delivers to a session, and that it has not taken, oldest first."""
+        """Return the messages that the bus still delivers to a session, and that it has not taken, oldest first.
+
+        A message that the user reminded it of comes once, with `reminder` set, even if the session had not read it.
+        """
         return self.conn.execute(
             f"""
-            SELECT m.* FROM messages m
-            WHERE NOT {_TAKEN} AND {topics.ADDRESSED} AND {_DELIVERED}
+            SELECT m.*, {_REMINDED} AS reminder FROM messages m
+            WHERE (NOT {_TAKEN} OR {_REMINDED}) AND NOT {_REMINDER_TAKEN} AND {topics.ADDRESSED} AND {_DELIVERED}
             ORDER BY m.id ASC
             LIMIT :limit
             """,
@@ -234,13 +254,18 @@ class Reading:
             self._params(agent_id, key),
         ).fetchall()
 
-    def wakes(self, agent_id: str, key: str, sent_before: float) -> list[sqlite3.Row]:
+    def wakes(self, agent_id: str, key: str, sent_before: float, reminders: bool = False) -> list[sqlite3.Row]:
         """Return the messages sent before `sent_before` that must wake a session: direct ones sent with `wake`, and
-        those to its groups for which the user woke it."""
+        those to its groups for which the user woke it.
+
+        With `reminders`, for a wake daemon that handles them, a message that a reminder will wake for is left out.
+        """
+        replaced = f"AND NOT ({_REMINDED} AND {_WAKE_REMINDER})" if reminders else ""
         return self.conn.execute(
             f"""
             SELECT m.* FROM messages m
             WHERE NOT {_TAKEN}
+              AND NOT {_REMINDER_TAKEN} {replaced}
               AND {_DELIVERED}
               AND m.created_at <= :sent_before
               AND (
@@ -251,6 +276,20 @@ class Reading:
             LIMIT 20
             """,
             self._params(agent_id, key) | {"sent_before": sent_before},
+        ).fetchall()
+
+    def reminders(self, agent_id: str, key: str) -> list[sqlite3.Row]:
+        """Return the reminders for which the user asked to wake a session, with their question and their number."""
+        return self.conn.execute(
+            f"""
+            SELECT m.*, (SELECT r.id FROM message_reminders r WHERE r.message_id = m.id AND r.session_key = :key)
+                AS reminder
+            FROM messages m
+            WHERE {_REMINDED} AND {_WAKE_REMINDER} AND {topics.ADDRESSED} AND {_DELIVERED}
+            ORDER BY m.id ASC
+            LIMIT 20
+            """,
+            self._params(agent_id, key),
         ).fetchall()
 
     def archived_untold(self, agent_id: str, key: str) -> list[sqlite3.Row]:
@@ -338,6 +377,7 @@ def settle(conn: sqlite3.Connection, message_id: int, now: float) -> bool:
         "UPDATE messages SET closed_at = COALESCE(closed_at, ?) WHERE id = ? AND from_key = ? AND expects_reply != ''",
         (now, message_id, USER),
     )
+    conn.execute("DELETE FROM message_reminders WHERE message_id = ?", (message_id,))
     return cur.rowcount > 0
 
 
@@ -347,6 +387,78 @@ def settled(conn: sqlite3.Connection, message_id: int) -> bool:
         "SELECT 1 FROM messages WHERE id = ? AND from_key = ? AND closed_at IS NOT NULL", (message_id, USER)
     ).fetchone()
     return row is not None
+
+
+class NotRemindable(ValueError):
+    """A question that cannot be reminded: `code` says why, for the page."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+def remindable(conn: sqlite3.Connection, message_id: int, now: float) -> sqlite3.Row:
+    """Return a question of the user that can be reminded, or raise NotRemindable."""
+    message = conn.execute(
+        "SELECT * FROM messages WHERE id = ? AND from_key = ? AND expects_reply != ''", (message_id, USER)
+    ).fetchone()
+    if message is None:
+        raise NotRemindable("not_found")
+    if message["closed_at"] is not None:
+        raise NotRemindable("settled")
+    if not _recipients_of(conn, message):
+        raise NotRemindable("nobody")
+    if not Reading(conn, now).delivered(message):
+        raise NotRemindable("not_delivered")
+    return message
+
+
+def _recipients_of(conn: sqlite3.Connection, message: sqlite3.Row) -> list[str]:
+    if message["to_key"]:
+        return [str(message["to_key"])]
+    rows = conn.execute("SELECT session_key FROM message_recipients WHERE message_id = ?", (message["id"],)).fetchall()
+    return [str(row["session_key"]) for row in rows]
+
+
+def concerned(conn: sqlite3.Connection, message: sqlite3.Row) -> list[str]:
+    """Return the session keys that a reminder of a question concerns: the recipients stored when it was sent that
+    have not read it and, when everyone must answer, those that read it without replying."""
+    found = []
+    for key in _recipients_of(conn, message):
+        replied = conn.execute(
+            "SELECT 1 FROM messages WHERE reply_to = ? AND from_key = ?", (message["id"], key)
+        ).fetchone()
+        if replied:
+            continue
+        read = conn.execute(
+            """
+            SELECT 1 FROM message_reads
+            WHERE message_id = ? AND state = 'read' AND (session_key = ? OR ? != '')
+            """,
+            (message["id"], key, message["to_key"]),
+        ).fetchone()
+        if not read or message["expects_reply"] == "everyone":
+            found.append(key)
+    return found
+
+
+def remind(conn: sqlite3.Connection, message_id: int, keys: set[str], wake_keys: set[str], now: float) -> int:
+    """Remind the sessions `keys` of a question of the user, if it concerns them; wake those of `wake_keys`.
+
+    A new reminder replaces the one that waits, not one that a wake-up has claimed. Return how many were reminded.
+    """
+    message = remindable(conn, message_id, now)
+    chosen = [key for key in concerned(conn, message) if key in keys]
+    for key in chosen:
+        conn.execute(
+            """
+            INSERT INTO message_reminders (message_id, session_key, wake, created_at) VALUES (?, ?, ?, ?)
+            ON CONFLICT(message_id, session_key) DO UPDATE SET wake = excluded.wake, created_at = excluded.created_at
+            WHERE message_reminders.expires_at IS NULL OR message_reminders.expires_at <= excluded.created_at
+            """,
+            (message_id, key, int(key in wake_keys), now),
+        )
+    return len(chosen)
 
 
 def close_request(conn: sqlite3.Connection, message_id: int, now: float) -> bool:
@@ -434,7 +546,7 @@ def erase(conn: sqlite3.Connection, days: float, now: float) -> None:
     before = now - days * DAY
     ended = "SELECT id FROM conversations WHERE MAX(last_at, answered_at) < ?"
     old = f"SELECT id FROM messages WHERE conversation IN ({ended})"
-    for table in ("user_seen", "message_reads", "message_recipients"):
+    for table in ("user_seen", "message_reads", "message_recipients", "message_reminders"):
         conn.execute(f"DELETE FROM {table} WHERE message_id IN ({old})", (before,))
     conn.execute(f"DELETE FROM messages WHERE id IN ({old})", (before,))
     conn.execute(f"DELETE FROM conversations WHERE id IN ({ended})", (before,))
@@ -448,7 +560,7 @@ def erase(conn: sqlite3.Connection, days: float, now: float) -> None:
     names = f"SELECT agent_id FROM agents WHERE session_key IN ({gone})"
     values = (before, json.dumps(sorted(presence.read(conn, now).open_sessions)))
     conn.execute(f"DELETE FROM wake_notes WHERE agent_id IN ({names})", values)
-    for table in ("session_titles", "topic_members", "user_waits", "missed_notices", "agents"):
+    for table in ("session_titles", "topic_members", "user_waits", "missed_notices", "message_reminders", "agents"):
         conn.execute(f"DELETE FROM {table} WHERE session_key IN ({gone})", values)
 
 

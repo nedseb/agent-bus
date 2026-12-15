@@ -369,7 +369,9 @@ class AgentBusClient:
         client_type: str | None = None,
         busy_ttl_seconds: float = ONLINE_SECONDS,
         max_idle_age_seconds: float = 86400.0,
+        reminders: bool = False,
     ) -> list[dict[str, Any]]:
+        """`reminders` says that the caller handles reminders: each item then lists them under `reminders`."""
         res = self._request(
             "GET",
             "/api/wake/pending",
@@ -379,9 +381,24 @@ class AgentBusClient:
                 "client_type": client_type or "",
                 "busy_ttl_seconds": str(busy_ttl_seconds),
                 "max_idle_age_seconds": str(max_idle_age_seconds),
+                **({"reminders": "1"} if reminders else {}),
             },
         )
         return res.get("pending", [])
+
+    def claim_reminders(
+        self, agent_id: str, reminder_ids: list[int], ttl_seconds: float = 180.0
+    ) -> tuple[float, list[int]]:
+        res = self._request(
+            "POST",
+            "/api/reminders/claim",
+            body={"agent_id": agent_id, "reminder_ids": reminder_ids, "ttl_seconds": ttl_seconds},
+        )
+        return float(res.get("claimed_at", 0.0)), list(res.get("claimed_ids", []))
+
+    def release_reminders(self, agent_id: str, reminder_ids: list[int]) -> int:
+        res = self._request("POST", "/api/reminders/release", body={"agent_id": agent_id, "reminder_ids": reminder_ids})
+        return int(res.get("released", 0))
 
     def claim_messages(
         self, agent_id: str, message_ids: list[int], ttl_seconds: float = 180.0

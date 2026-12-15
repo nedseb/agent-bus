@@ -253,14 +253,16 @@ class AgentBusHandler(BaseHTTPRequestHandler):
             except ValueError:
                 max_idle_age = 86400.0
             wake_client = qs.get("client_type", [""])[0].strip() or None
+            reminders = qs.get("reminders", ["0"])[0] in ("1", "true", "yes")
             if wake_client:
-                self.server.daemons.heard(hostname, wake_client, time.time())
+                self.server.daemons.heard(hostname, wake_client, time.time(), reminders=reminders)
             pending = self.server.db.fetch_wake_pending(
                 hostname=hostname,
                 grace_seconds=grace,
                 client_type=wake_client,
                 busy_ttl_seconds=busy_ttl,
                 max_idle_age_seconds=max_idle_age,
+                reminders=reminders,
             )
             self._send_json(HTTPStatus.OK, {"pending": pending})
             return
@@ -450,6 +452,22 @@ class AgentBusHandler(BaseHTTPRequestHandler):
                 self._caller(agent_id), [int(i) for i in ids], ttl_seconds=ttl
             )
             self._send_json(HTTPStatus.OK, {"claimed_at": claimed_at, "claimed_ids": claimed})
+            return
+
+        if path in ("/api/reminders/claim", "/api/reminders/release"):
+            agent_id = str(body.get("agent_id", "")).strip()
+            ids = body.get("reminder_ids")
+            if not agent_id or not isinstance(ids, list):
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "agent_id and reminder_ids[] are required"})
+                return
+            numbers = [int(i) for i in ids]
+            if path.endswith("claim"):
+                ttl = float(body.get("ttl_seconds", 180.0))
+                at, taken = self.server.db.claim_reminders(self._caller(agent_id), numbers, ttl_seconds=ttl)
+                self._send_json(HTTPStatus.OK, {"claimed_at": at, "claimed_ids": taken})
+            else:
+                released = self.server.db.release_reminders(self._caller(agent_id), numbers)
+                self._send_json(HTTPStatus.OK, {"released": released})
             return
 
         if path == "/api/messages/release":

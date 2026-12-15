@@ -12,7 +12,7 @@ import sqlite3
 import threading
 from dataclasses import asdict, dataclass
 
-from . import address, presence, topics
+from . import address, lifetime, presence, topics
 from .clients import client_facts
 from .session_state import REACHABLE_SECONDS, SessionState, load_metadata
 from .user import USER
@@ -24,16 +24,19 @@ class Daemons:
     """When each machine last asked for work, for each kind of client. Kept in memory: known again within seconds."""
 
     def __init__(self) -> None:
-        self._heard: dict[tuple[str, str], float] = {}
+        self._heard: dict[tuple[str, str], tuple[float, bool]] = {}
         self._lock = threading.Lock()
 
-    def heard(self, hostname: str, client_type: str, now: float) -> None:
+    def heard(self, hostname: str, client_type: str, now: float, reminders: bool = False) -> None:
+        """Note a request for work. `reminders` says that the daemon handles reminders."""
         with self._lock:
-            self._heard[(hostname, client_type)] = now
+            self._heard[(hostname, client_type)] = (now, reminders)
 
-    def alive(self, hostname: str, client_type: str, now: float) -> bool:
+    def alive(self, hostname: str, client_type: str, now: float, reminders: bool = False) -> bool:
+        """Whether a daemon asked for this kind of client in the last minute, and handles reminders if asked."""
         with self._lock:
-            return now - self._heard.get((hostname, client_type), float("-inf")) <= DAEMON_SECONDS
+            at, handles = self._heard.get((hostname, client_type), (float("-inf"), False))
+        return now - at <= DAEMON_SECONDS and (handles or not reminders)
 
 
 @dataclass(frozen=True)
@@ -58,10 +61,25 @@ def recipients(
     group = to == "all" or to.startswith("#")
     if group:
         target = to if to == "all" else f"#{topics.require_topic(conn, to)}"
-        found = topics.recipients(conn, target, topics.agent_key(conn, USER), now)
-        keys = sorted(found, key=lambda key: found[key])
+        keys = list(topics.recipients(conn, target, topics.agent_key(conn, USER), now))
     else:
         keys = [topics.agent_key(conn, address.find_recipient(conn, to, now, reply_to))]
+    return describe(conn, keys, group, now, daemons)
+
+
+def for_reminder(conn: sqlite3.Connection, message_id: int, now: float, daemons: Daemons) -> list[Recipient]:
+    """Return the sessions that a reminder of a question of the user concerns, and whether each can be woken for it.
+
+    Raise lifetime.NotRemindable when the question cannot be reminded.
+    """
+    message = lifetime.remindable(conn, message_id, now)
+    return describe(conn, lifetime.concerned(conn, message), not message["to_key"], now, daemons, reminder=True)
+
+
+def describe(
+    conn: sqlite3.Connection, keys: list[str], group: bool, now: float, daemons: Daemons, reminder: bool = False
+) -> list[Recipient]:
+    """Say of each session whether it can be woken now, for a message to a group or to it, or for a reminder."""
     signs = presence.read(conn, now)
     result = []
     for key in keys:
@@ -69,15 +87,17 @@ def recipients(
             "SELECT * FROM agents WHERE session_key = ? ORDER BY last_seen, registered_at", (key,)
         ).fetchall()
         if rows:
-            result.append(_recipient(rows, signs, group, daemons, now))
-    return result
+            result.append(_recipient(rows, signs, group, daemons, now, reminder))
+    return sorted(result, key=lambda r: r.agent)
 
 
-def _recipient(rows: list[sqlite3.Row], signs: presence.Signs, group: bool, daemons: Daemons, now: float) -> Recipient:
+def _recipient(
+    rows: list[sqlite3.Row], signs: presence.Signs, group: bool, daemons: Daemons, now: float, reminder: bool
+) -> Recipient:
     row = rows[-1]
     state = signs.state(*rows)
     facts = client_facts(state.client)
-    reason = _reason(state, row, group, daemons, now)
+    reason = _reason(state, row, group, daemons, now, reminder)
     wake = "" if reason else ("maybe" if facts.wake == "extension" else "yes")
     return Recipient(
         key=str(row["session_key"]),
@@ -88,7 +108,7 @@ def _recipient(rows: list[sqlite3.Row], signs: presence.Signs, group: bool, daem
     )
 
 
-def _reason(state: SessionState, row: sqlite3.Row, group: bool, daemons: Daemons, now: float) -> str:
+def _reason(state: SessionState, row: sqlite3.Row, group: bool, daemons: Daemons, now: float, reminder: bool) -> str:
     woken_by = client_facts(state.client).wake
     if not state.reachable or state.silent > REACHABLE_SECONDS:
         return "absent"
@@ -101,10 +121,14 @@ def _reason(state: SessionState, row: sqlite3.Row, group: bool, daemons: Daemons
     if not state.wake:
         return "working"
     if woken_by != "service":
-        return ""
+        # The extension wakes once for a message number: it would ignore a reminder
+        return "no_reminder_wake" if reminder else ""
     if not str(load_metadata(row["metadata"]).get("session_id") or "").strip():
         return "no_resume"
-    return "" if daemons.alive(str(row["hostname"]), state.client, now) else "no_daemon"
+    hostname = str(row["hostname"])
+    if not daemons.alive(hostname, state.client, now):
+        return "no_daemon"
+    return "" if not reminder or daemons.alive(hostname, state.client, now, reminders=True) else "no_reminder_wake"
 
 
 def wakeable_keys(found: list[Recipient], announced: object) -> set[str]:
