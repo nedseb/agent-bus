@@ -41,7 +41,7 @@ class ReadingTest(LifetimeTest):
             sql = {
                 row["id"]
                 for row in conn.execute(
-                    f"SELECT m.id FROM messages m WHERE {lifetime.DELIVERED}",
+                    f"SELECT m.id FROM messages m WHERE {lifetime._DELIVERED}",
                     {"active": json.dumps(sorted(lifetime.active(conn, self.now)))},
                 )
             }

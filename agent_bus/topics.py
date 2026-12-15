@@ -27,6 +27,15 @@ class UnknownTopic(ValueError):
         self.topics = topics
 
 
+# A direct message for the session `:key` using the name `:agent`. The name alone is enough only when nobody had it
+# when the message was sent: another session may have had it since.
+FOR_SESSION = "(m.to_key = :key OR (m.to_agent = :agent AND m.to_key = :agent))"
+
+# The same, and the messages to a topic or to every session: they are for the sessions they reached when they were sent.
+ADDRESSED = f"""({FOR_SESSION}
+    OR m.id IN (SELECT message_id FROM message_recipients WHERE session_key = :key))"""
+
+
 def normalize_topic(name: str) -> str:
     """Return the canonical form of a topic name, so that "#Wiki" and "wiki" are the same topic."""
     text = unicodedata.normalize("NFKD", name.strip().removeprefix("#")).lower()

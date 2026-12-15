@@ -15,7 +15,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
 
-from . import presence, user_waits
+from . import presence, topics, user_waits
 from .user import USER
 
 # What a reply does, from its `awaiting_user`. After the user wrote to the agent, the request waits for the agent again.
@@ -115,9 +115,19 @@ def is_waiting(status: dict[str, Any]) -> bool:
 ARCHIVED_AFTER = 86400.0
 DAY = 86400.0
 
+# Already read, or reserved by a wake-up in progress, by the session `:key`.
+# A direct message has a single reader. A message to a group is tracked per session only, because a name may
+# have belonged to another session that received it too. A question that the user closed is no longer for anyone.
+_TAKEN = f"""(EXISTS (
+    SELECT 1 FROM message_reads o
+    WHERE o.message_id = m.id
+      AND (o.session_key = :key OR m.to_key != '')
+      AND (o.state = 'read' OR o.expires_at > :now)
+) OR (m.from_key = '{USER}' AND m.closed_at IS NOT NULL))"""
+
 # The message `m` belongs to an active conversation, and was not sent before the reply that opened it again.
-# `:active` comes from `active_list`.
-DELIVERED = """(m.conversation IN (SELECT value FROM json_each(:active))
+# `:active` is `Reading.active_set`.
+_DELIVERED = """(m.conversation IN (SELECT value FROM json_each(:active))
     AND m.id >= (SELECT reopened_by FROM conversations c WHERE c.id = m.conversation))"""
 
 
@@ -163,7 +173,7 @@ class Reading:
         return conversation in self.active_set()
 
     def delivered(self, message: sqlite3.Row) -> bool:
-        """Whether the bus still delivers a message: `DELIVERED`, said in Python."""
+        """Whether the bus still delivers a message: `_DELIVERED`, said in Python."""
         number = int(message["conversation"])
         if not self.active(number):
             return False
@@ -172,6 +182,66 @@ class Reading:
             self._reopened[number] = row["reopened_by"] if row else None
         reopened_by = self._reopened[number]
         return reopened_by is not None and int(message["id"]) >= reopened_by
+
+    def _params(self, agent_id: str, key: str) -> dict[str, Any]:
+        return {"agent": agent_id, "key": key, "now": self.now, "active": json.dumps(sorted(self.active_set()))}
+
+    def inbox(self, agent_id: str, key: str, limit: int) -> list[sqlite3.Row]:
+        """Return the messages that the bus still delivers to a session, and that it has not taken, oldest first."""
+        return self.conn.execute(
+            f"""
+            SELECT m.* FROM messages m
+            WHERE NOT {_TAKEN} AND {topics.ADDRESSED} AND {_DELIVERED}
+            ORDER BY m.id ASC
+            LIMIT :limit
+            """,
+            self._params(agent_id, key) | {"limit": limit},
+        ).fetchall()
+
+    def missed(self, agent_id: str, key: str) -> list[sqlite3.Row]:
+        """Return the messages for a session that the bus no longer delivers, and that it was not told of yet."""
+        return self.conn.execute(
+            f"""
+            SELECT m.id, m.to_agent FROM messages m
+            WHERE NOT {_TAKEN} AND {topics.ADDRESSED} AND NOT {_DELIVERED}
+              AND NOT EXISTS (
+                  SELECT 1 FROM message_reads r
+                  WHERE r.message_id = m.id AND r.session_key = :key AND r.state = 'missed'
+              )
+            """,
+            self._params(agent_id, key),
+        ).fetchall()
+
+    def wakes(self, agent_id: str, key: str, sent_before: float) -> list[sqlite3.Row]:
+        """Return the messages sent before `sent_before` that must wake a session: direct ones sent with `wake`, and
+        those to its groups for which the user woke it."""
+        return self.conn.execute(
+            f"""
+            SELECT m.* FROM messages m
+            WHERE NOT {_TAKEN}
+              AND {_DELIVERED}
+              AND m.created_at <= :sent_before
+              AND (
+                  (m.wake = 1 AND {topics.FOR_SESSION})
+                  OR m.id IN (SELECT message_id FROM message_recipients WHERE session_key = :key AND wake = 1)
+              )
+            ORDER BY m.id ASC
+            LIMIT 20
+            """,
+            self._params(agent_id, key) | {"sent_before": sent_before},
+        ).fetchall()
+
+    def archived_untold(self, agent_id: str, key: str) -> list[sqlite3.Row]:
+        """Return the direct messages and the requests of a session that were archived, and that it was not told of."""
+        return self.conn.execute(
+            f"""
+            SELECT * FROM messages m
+            WHERE m.from_key = :key AND m.told = 0 AND m.to_agent != '{USER}'
+              AND (m.to_key != '' OR m.expects_reply != '') AND NOT {_DELIVERED}
+            ORDER BY m.id
+            """,
+            self._params(agent_id, key),
+        ).fetchall()
 
     def approvals(self) -> set[tuple[int, str]]:
         """Return the conversations where a reply waits for an approval of the user, each with the session that waits."""
@@ -225,11 +295,6 @@ def _waiting(reading: Reading) -> set[tuple[int, str]]:
 def active(conn: sqlite3.Connection, now: float) -> set[int]:
     """Return the conversations that are not archived."""
     return Reading(conn, now).active_set()
-
-
-def active_list(conn: sqlite3.Connection, now: float) -> str:
-    """Return `active` as the parameter `:active` of `DELIVERED`."""
-    return json.dumps(sorted(active(conn, now)))
 
 
 @contextmanager
@@ -298,7 +363,7 @@ def file_existing(conn: sqlite3.Connection, now: float) -> None:
     if rows:  # their senders are not told now of what happened long ago
         conn.execute(
             "UPDATE messages SET told = 1 WHERE conversation NOT IN (SELECT value FROM json_each(?))",
-            (active_list(conn, now),),
+            (json.dumps(sorted(active(conn, now))),),
         )
 
 

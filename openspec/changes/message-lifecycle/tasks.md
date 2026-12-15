@@ -13,7 +13,7 @@
 
 ## 2. SQL and transitions inside the module
 
-- [ ] 2.1 The inbox, the missed messages and the wake-ups are functions of `lifetime.py`; `_TAKEN` and `DELIVERED` leave
+- [x] 2.1 The inbox, the missed messages and the wake-ups are functions of `lifetime.py`; `_TAKEN` and `DELIVERED` leave
   `db.py`, and `_FOR_SESSION` and `_ADDRESSED` move to `topics.py`, used by `lifetime.py` and the history; verify with
   `grep` and the tests of the bus
 - [ ] 2.2 Settling, closing a request, closing a conversation, filing a message, giving a day to an answer of the user,
