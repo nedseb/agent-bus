@@ -178,11 +178,6 @@ class Reading:
         return _approvals(self)
 
 
-def approvals(conn: sqlite3.Connection) -> set[tuple[int, str]]:
-    """Return the conversations where a reply waits for an approval of the user, each with the session that waits."""
-    return Reading(conn, time.time()).approvals()
-
-
 def _approvals(reading: Reading) -> set[tuple[int, str]]:
     rows = reading.conn.execute(
         """

@@ -50,3 +50,19 @@ class ReadingTest(LifetimeTest):
             }
         self.assertEqual(sql, {reply, recent})
         self.assertEqual(by_reading, sql)
+
+    def test_the_page_and_the_history_compute_each_state_once(self) -> None:
+        question = self.send(A, USER, "Which colour?", expects_reply="one")
+        self.send(A, B, "Can you review?", expects_reply="one")
+        operations = {
+            "page": lambda: self.state(question),
+            "history": lambda: self.db.list_messages(A),
+        }
+        for name, operation in operations.items():
+            with (
+                self.subTest(name),
+                mock.patch.object(lifetime, "_recipient_status", wraps=lifetime._recipient_status) as computed,
+            ):
+                operation()
+                done = [(call.args[1]["id"], call.args[2]) for call in computed.call_args_list]
+                self.assertEqual(len(done), len(set(done)), done)

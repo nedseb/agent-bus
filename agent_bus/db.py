@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from . import address, lifetime, presence, topics, user_waits
-from .lifetime import EXPECTS, is_waiting, message_status
+from .lifetime import EXPECTS
 from .session_state import ONLINE_SECONDS, SessionState, load_metadata
 from .titles import clean_title
 from .user import USER, is_user
@@ -431,7 +431,7 @@ class AgentBusDB:
             signs = presence.read(conn, now)
             rows = [row for row in names.values() if signs.state(row).reachable]
             titles = {r["session_key"]: r["title"] for r in conn.execute("SELECT * FROM session_titles")}
-            blocked = user_waits.reporting_sessions(conn) | {key for _, key in lifetime.approvals(conn)}
+            blocked = user_waits.reporting_sessions(conn) | {key for _, key in lifetime.Reading(conn, now).approvals()}
             agents = [
                 {
                     **self._row_to_agent(r, signs),
@@ -930,12 +930,13 @@ class AgentBusDB:
             ).fetchall()
             if not keep:
                 conn.executemany("UPDATE messages SET told = 1 WHERE id = ?", [(row["id"],) for row in rows])
-            found = [(row, message_status(conn, row)) for row in rows]
-        return [
-            self._row_to_message(row) | {"status": status}
-            for row, status in found
-            if (is_waiting(status) if row["expects_reply"] else not status["read"])
-        ]
+            reading = lifetime.Reading(conn, now)
+            found = [
+                self._row_to_message(row) | {"status": reading.status(row)}
+                for row in rows
+                if (reading.waits(row) if row["expects_reply"] else not reading.status(row)["read"])
+            ]
+        return found
 
     def erase(self, days: float) -> None:
         """Erase the conversations and the sessions without any activity for `days`; 0 keeps everything."""
@@ -952,16 +953,15 @@ class AgentBusDB:
             rows = conn.execute("SELECT * FROM messages WHERE conversation = ? ORDER BY id", (number,)).fetchall()
             if not any(not row["to_key"] or key in (row["from_key"], row["to_key"]) for row in rows):
                 raise ValueError(f"You are not part of the conversation of message #{message_id}.")
-            active = lifetime.active(conn, time.time())
+            reading = lifetime.Reading(conn, time.time())
             return {
                 "conversation": number,
-                "archived": number not in active,
-                "messages": [self._in_history(conn, row, agent_id, key, active) for row in rows],
+                "archived": not reading.active(number),
+                "messages": [self._in_history(reading, row, agent_id, key) for row in rows],
             }
 
-    def _in_history(
-        self, conn: sqlite3.Connection, row: sqlite3.Row, agent_id: str, key: str, active: set[int]
-    ) -> dict[str, Any]:
+    def _in_history(self, reading: lifetime.Reading, row: sqlite3.Row, agent_id: str, key: str) -> dict[str, Any]:
+        conn = reading.conn
         read = conn.execute(
             "SELECT 1 FROM message_reads WHERE message_id = ? AND state != 'missed' AND (agent_id = ? OR session_key = ?)",
             (row["id"], agent_id, key),
@@ -969,8 +969,8 @@ class AgentBusDB:
         return {
             **self._row_to_message(row),
             "read": read is not None,
-            "status": message_status(conn, row),
-            "archived": row["conversation"] not in active,
+            "status": reading.status(row),
+            "archived": not reading.active(int(row["conversation"])),
         }
 
     def list_messages(
@@ -1011,8 +1011,8 @@ class AgentBusDB:
                 """,
                 params,
             ).fetchall()
-            active = lifetime.active(conn, time.time())
-            return [self._in_history(conn, r, params["agent"], params["key"], active) for r in reversed(rows)]
+            reading = lifetime.Reading(conn, time.time())
+            return [self._in_history(reading, r, params["agent"], params["key"]) for r in reversed(rows)]
 
     @staticmethod
     def _row_to_agent(row: sqlite3.Row, signs: presence.Signs) -> dict[str, Any]:

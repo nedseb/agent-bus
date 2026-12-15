@@ -8,7 +8,7 @@
   `lifetime.py`, and the modules that imported it import `lifetime`; verify with a test that fails without it that a
   reading computes the state of a request once, and that `delivered` agrees with the SQL for a conversation active,
   archived, and opened again by a reply; the tests of the bus pass unchanged
-- [ ] 1.3 `conversations.py`, `feed.py`, `db.py` and `web.py` use one reading per operation, and no longer import
+- [x] 1.3 `conversations.py`, `feed.py`, `db.py` and `web.py` use one reading per operation, and no longer import
   `message_status` or `is_waiting`; verify with `grep` and the tests of the bus
 
 ## 2. SQL and transitions inside the module

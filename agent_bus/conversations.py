@@ -11,7 +11,6 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from . import lifetime
-from .lifetime import Request, is_waiting, message_status
 from .titles import one_line
 from .user import USER
 
@@ -26,7 +25,7 @@ class Conversation:
 
     messages: list[Row]
     topic: str = ""  # where the page files it: recipients do not depend on it
-    waiting: list[Request] = field(default_factory=list)  # its requests, while it is active
+    waiting: list[lifetime.Request] = field(default_factory=list)  # its requests, while it is active
     archived: bool = False
 
     @property
@@ -70,20 +69,19 @@ class Conversation:
         return "running" if self.waiting else "recent"
 
 
-def _add_requests(conn: sqlite3.Connection, of_number: Mapping[int, Conversation]) -> None:
+def _add_requests(reading: lifetime.Reading, of_number: Mapping[int, Conversation]) -> None:
     """Add to the active conversations their requests that still wait."""
-    rows = conn.execute("SELECT * FROM messages WHERE expects_reply != '' AND closed_at IS NULL ORDER BY id")
+    rows = reading.conn.execute("SELECT * FROM messages WHERE expects_reply != '' AND closed_at IS NULL ORDER BY id")
     for row in rows.fetchall():
         conversation = of_number[row["conversation"]]
-        if not conversation.archived:
-            status = message_status(conn, row)
-            if is_waiting(status):
-                conversation.waiting.append((row, status))
+        if not conversation.archived and reading.waits(row):
+            conversation.waiting.append((row, reading.status(row)))
 
 
-def every(conn: sqlite3.Connection, now: float) -> list[Conversation]:
-    """Return all the conversations, in the order of their first message."""
-    active = lifetime.active(conn, now)
+def every(conn: sqlite3.Connection, now: float, reading: lifetime.Reading | None = None) -> list[Conversation]:
+    """Return all the conversations, in the order of their first message. Give the `reading` of the operation, if any."""
+    reading = reading or lifetime.Reading(conn, now)
+    active = reading.active_set()
     of_number: dict[int, Conversation] = {}
     found = []
     for row in conn.execute(
@@ -109,7 +107,7 @@ def every(conn: sqlite3.Connection, now: float) -> list[Conversation]:
         conversation.topic = first["topic"]
         if not first["topic"] and first["to_agent"] != "all" and len(of_session) == 1:
             conversation.topic = of_session[0]
-    _add_requests(conn, of_number)
+    _add_requests(reading, of_number)
     return found
 
 
@@ -165,7 +163,7 @@ def message_title(conn: sqlite3.Connection, row: Row) -> str:
     return one_line(body.split("\n", 1)[0], MAX_TITLE)
 
 
-def _pending(request: Request) -> dict[str, Any]:
+def _pending(request: lifetime.Request) -> dict[str, Any]:
     row, status = request
     return {
         "request": row["id"],
@@ -209,10 +207,11 @@ def summary(conn: sqlite3.Connection, conversation: Conversation) -> dict[str, A
 
 def close(conn: sqlite3.Connection, conversation: int, now: float) -> None:
     """Stop waiting for the replies that are missing in a conversation."""
-    for found in in_view(conn, every(conn, now), "conversation", str(conversation)):
+    reading = lifetime.Reading(conn, now)
+    for found in in_view(conn, every(conn, now, reading), "conversation", str(conversation)):
         for message in found.messages:
             row = conn.execute("SELECT * FROM messages WHERE id = ?", (message["id"],)).fetchone()
-            if row["expects_reply"] and is_waiting(message_status(conn, row)):
+            if row["expects_reply"] and reading.waits(row):
                 conn.execute("UPDATE messages SET closed_at = ? WHERE id = ?", (now, row["id"]))
 
 
