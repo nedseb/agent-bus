@@ -97,6 +97,14 @@ class AbsentTest(SettleTestCase):
         self.assertEqual([a["agent"] for a in self.absent(question)], [GONE])
         self.assertNotIn(question, self.inbox(GONE))
 
+    def test_they_follow_a_session_that_gets_its_key(self) -> None:
+        unnamed = "codex@h:e"
+        self.db.touch_agent(unnamed, "codex", "h", "docs")  # its name is its key until the bus learns its session
+        self.execute("UPDATE agents SET last_seen = last_seen - ? WHERE agent_id = ?", 2 * DAY, unnamed)
+        question = self.written("all", expects_reply="one")
+        self.db.touch_agent(unnamed, "codex", "h", "docs", {"session_id": session_id(unnamed, "se")})
+        self.assertEqual([a["agent"] for a in self.absent(question)], [GONE, unnamed])
+
     def test_an_open_window_at_rest_is_not_absent(self) -> None:
         resting = "claude@h:d"
         metadata = {"session_id": session_id(resting, "sd")}

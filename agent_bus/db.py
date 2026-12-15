@@ -582,8 +582,7 @@ class AgentBusDB:
             lifetime.add(conn, msg_id, conversation, now)
             if is_group:
                 topics.snapshot_recipients(conn, msg_id, target, sender_key, now)
-                if from_agent == USER and expects_reply:
-                    topics.snapshot_absent(conn, msg_id, target, now)
+                topics.snapshot_absent(conn, msg_id, target, sender_key, now)
             if from_agent == USER:
                 conn.executemany(
                     "INSERT OR IGNORE INTO user_seen (message_id, seen_at) VALUES (?, ?)",

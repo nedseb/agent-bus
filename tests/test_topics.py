@@ -304,6 +304,29 @@ class TopicDeliveryTest(TopicTestCase):
         self.assertEqual(self.bodies("b"), [])
         self.assertEqual(len(self.db.list_messages(topic="wiki")), 2)
 
+    def test_returning_session_learns_what_it_missed_to_every_session(self) -> None:
+        self.db.send_message("a", "all", "before")  # received
+        self.absent("b", 25)
+        self.db.send_message("a", "all", "one")
+        self.db.send_message("a", "all", "two")
+        self.db.send_message("a", "#wiki", "three")
+        self.db.send_message("b", "all", "its own")  # sent by a client that does not touch
+        self.db.touch_agent("b")
+        self.assertEqual(self.db.take_missed("b"), {"all": 2, "wiki": 1})
+        self.assertEqual(self.bodies("b"), ["before"])
+        self.execute("UPDATE messages SET created_at = created_at - ?", 26 * 3600)  # sent before its return
+        self.absent("b", 25)
+        self.db.send_message("a", "all", "four")
+        self.db.touch_agent("b")
+        self.assertEqual(self.db.take_missed("b"), {"all": 1}, "a second absence counts only its own messages")
+
+    def test_older_messages_to_every_session_are_not_missed(self) -> None:
+        self.absent("b", 25)
+        self.db.send_message("a", "all", "sent by an older version")
+        self.execute("DELETE FROM message_absent")
+        self.db.touch_agent("b")
+        self.assertEqual(self.db.take_missed("b"), {})
+
     def test_delivered_messages_are_not_missed(self) -> None:
         self.db.send_message("a", "#wiki", "before")
         self.absent("b", 25)
@@ -692,6 +715,13 @@ class MessageTextTest(TopicServerTestCase):
         self.assertEqual(missed_line({"wiki": 2}), self.MISSED)
         self.assertEqual(missed_line({}), "")
         self.assertEqual(len(missed_line({"wiki": 2, "cours": 1}).splitlines()), 2)
+        self.assertEqual(
+            missed_line({"all": 3, "wiki": 2}).splitlines(),
+            [
+                self.MISSED,
+                "[agent-bus] You missed 3 message(s) to every session while you were away. Use bus_history to read them.",
+            ],
+        )
 
     def test_hook_and_watch_show_request(self) -> None:
         self.db.send_message("codex@h:b", "#wiki", "x", expects_reply="one")

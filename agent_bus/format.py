@@ -102,15 +102,16 @@ def approval_hint(messages: list[dict[str, Any]]) -> str:
 
 
 def missed_line(missed: dict[str, int]) -> str:
-    """Return one line per topic for the messages that a session will not receive, and one for those sent to it."""
+    """Return one line per topic for the messages that a session will not receive, then for those to every session,
+    then for those sent to it."""
+    texts = {
+        "all": "to every session while you were away. Use bus_history to read them.",
+        "": "sent to you or to everyone, in conversations that are now archived. Use bus_history to read them.",
+    }
     return "\n".join(
         f"[agent-bus] You missed {count} message(s) "
-        + (
-            f'in #{topic} while you were away. Use bus_history with topic="{topic}" to read them.'
-            if topic
-            else "sent to you or to everyone, in conversations that are now archived. Use bus_history to read them."
-        )
-        for topic, count in missed.items()
+        + texts.get(topic, f'in #{topic} while you were away. Use bus_history with topic="{topic}" to read them.')
+        for topic, count in sorted(missed.items(), key=lambda item: (item[0] in texts, item[0] == ""))
     )
 
 
