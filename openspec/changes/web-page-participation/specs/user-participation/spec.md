@@ -15,6 +15,10 @@ and its machine's wake daemon contacted the bus in the last minute.
 - **WHEN** an announced session is working when the question is sent
 - **THEN** it reads the question during its turn and is not woken later
 
+#### Scenario: Window closed
+- **WHEN** an idle Claude Code session whose window is closed is announced, and the user sends the question with a wake-up
+- **THEN** it is woken, and the page says that it answers in the background
+
 #### Scenario: Machine without a wake daemon
 - **WHEN** the wake daemon of a machine has not contacted the bus for a minute
 - **THEN** the page lists the sessions of this machine among those it cannot wake

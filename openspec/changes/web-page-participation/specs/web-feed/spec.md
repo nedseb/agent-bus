@@ -20,6 +20,10 @@ the user settles it, or until its conversation is archived. Requests between age
 - **THEN** the conversation is active again and the question is in progress until the user settles it, but the bus no longer
   delivers the question to those that have not read it
 
+#### Scenario: Settling one question
+- **WHEN** a conversation holds two open questions of the user, and the user marks one as settled
+- **THEN** only this one stops waiting
+
 #### Scenario: Settled before being read
 - **WHEN** the user settles a question that two recipients have not read
 - **THEN** its details say, for these two, that it was settled before they read it
@@ -30,4 +34,9 @@ it because they were absent, with their folder, task and last activity. Sessions
 
 #### Scenario: The owner is absent
 - **WHEN** the user asks every session a question while three known sessions have been absent for two days
-- **THEN** the question says that three absent sessions did not receive it, and lists them
+- **THEN** the question says that three absent sessions did not receive it, and lists them, without offering to send it to
+  them
+
+#### Scenario: Open window at rest for two days
+- **WHEN** a session has made no contact for two days, but its window is open
+- **THEN** it receives the question, and is not listed among the absent ones

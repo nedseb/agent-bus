@@ -1,7 +1,7 @@
 # Proposal
 
-Answers the rest of issue [#31](https://github.com/nedseb/agent-bus/issues/31), after `web-page-writing`. What the use of
-these two teaches may change this proposal before it is applied.
+Answers the rest of issue [#31](https://github.com/nedseb/agent-bus/issues/31), after `web-page-writing`. Read again with the
+user on 2026-12-15, after addresses, archiving and presence were delivered.
 
 ## Why
 
@@ -10,12 +10,15 @@ not receive it, nor correct the topic of a session.
 
 ## What Changes
 
-- A question of the user stays open until they say that it is settled, or until its conversation is archived: "Not mine" is
-  a reply, not a solution.
-- "Remind" presents a question again, without a duplicate. The page first says which sessions it can wake and which it
-  cannot, with the reason.
+- A question of the user stays open until they mark it as settled, or until its conversation is archived: "Not mine" is
+  a reply, not a solution. Each question has its own "Settled" button; "Stop waiting" still acts on a whole conversation.
+- Before a question is sent, the page says which sessions it can wake and which it cannot, with the reason. It wakes only
+  those. A session whose window is closed can be woken: it answers in the background, and the page says so.
+- "Remind" presents a question again, without a duplicate, to the same kind of list.
 - The page lists the absent sessions that did not receive a question: the owner of the PR may be one of them.
 - The user can place a session in a topic or remove it. The agent is told.
+
+Three deliveries, in this order: questions that stay open and absent sessions; waking and reminding; topics.
 
 **Out of scope**
 
