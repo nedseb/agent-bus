@@ -255,6 +255,46 @@ class ChannelTest(test_topics.TopicServerTestCase):
         server.handle_request({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params})
         self.assertEqual(self.links(), [(WINDOW, "aaaaaaaa")])
 
+    def test_the_short_list_says_what_it_leaves_out(self) -> None:
+        """An agent chose a session of another folder, because the one of its own folder was left out."""
+        self.hook("UserPromptSubmit", "aaaaaaaa")
+        self.db.touch_agent("antigravity@h:bbbbbbbb", "antigravity", "h", "R105", {"session_id": "bbbbbbbb"})
+        with self.db.transaction() as conn:
+            conn.execute("UPDATE agents SET last_seen = last_seen - 20 * 60 WHERE session_key = 'bbbbbbbb'")
+        server = SessionServer("claude", "aaaaaaaa", self.config)
+        params = {"name": "bus_list_agents", "arguments": {"online_only": True}}
+        reply = server.handle_request({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params})
+        assert reply is not None
+        text = reply["result"]["content"][0]["text"]
+        self.assertNotIn("bbbbbbbb", text)
+        self.assertIn("1 other session is left out", text)
+        self.assertIn("online_only", text)
+        params = {"name": "bus_list_agents", "arguments": {}}
+        reply = server.handle_request({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": params})
+        assert reply is not None
+        self.assertNotIn("left out", reply["result"]["content"][0]["text"])
+
+    def test_the_short_list_is_empty_but_sessions_are_left_out(self) -> None:
+        self.db.touch_agent("antigravity@h:bbbbbbbb", "antigravity", "h", "R105", {"session_id": "bbbbbbbb"})
+        with self.db.transaction() as conn:
+            conn.execute("UPDATE agents SET last_seen = last_seen - 20 * 60")
+        server = MCPBusServer("claude", config_path=str(self.config))
+        params = {"name": "bus_list_agents", "arguments": {"online_only": True}}
+        reply = server.handle_request({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params})
+        assert reply is not None
+        text = reply["result"]["content"][0]["text"]
+        self.assertNotIn("No session is open or contacted", text)
+        self.assertIn("No session is known to be open.", text)
+        self.assertIn("1 other session is left out", text)
+
+    def test_agents_are_told_how_to_choose_a_recipient(self) -> None:
+        reply = SessionServer("claude", "aaaaaaaa", self.config).handle_request(
+            {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+        )
+        assert reply is not None
+        (send,) = [tool for tool in reply["result"]["tools"] if tool["name"] == "bus_send_message"]
+        self.assertIn("same folder or topic", send["inputSchema"]["properties"]["to"]["description"])
+
     def test_the_watcher_does_not_name_its_process(self) -> None:
         """It can still listen for the old conversation after `/clear`."""
         self.bus.watch_messages("claude@h:aaaaaaaa", client_type="claude", hostname="h", session_id="aaaaaaaa")

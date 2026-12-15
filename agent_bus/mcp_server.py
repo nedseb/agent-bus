@@ -118,7 +118,9 @@ TOOLS: list[dict[str, Any]] = [
                 "to": {
                     "type": "string",
                     "description": (
-                        "agent_id (from bus_list_agents), `#topic` (everyone in it), or `all`. Prefer a topic to `all`. "
+                        "agent_id (from bus_list_agents), `#topic` (everyone in it), or `all`. Prefer a topic to `all`. Choose a session of the "
+                        "same folder or topic as the work; if none matches, ask your user rather than a session of "
+                        "another project. "
                         "`user` is your user, who reads the web page: to answer what they wrote there, or for a "
                         "question that can wait. It never gives an approval: ask for it in your own window."
                     ),
@@ -412,11 +414,18 @@ class MCPBusServer:
 
             if name == "bus_list_agents":
                 online_only = bool(args.get("online_only", False))
-                agents = self.client.list_agents(online_only=online_only)
+                agents = self.client.list_agents()
+                left_out = sum(not a.get("online") for a in agents) if online_only else 0
+                if online_only:
+                    agents = [a for a in agents if a.get("online")]
                 own = next((a["agent_id"] for a in agents if self._is_caller(a)), self.agent_id)
                 lines = [f"Your ID: `{own}`" if own else self._not_identified(), ""]
                 if not agents:
-                    lines.append("No session is open or contacted the bus in the last 24 hours.")
+                    lines.append(
+                        "No session is known to be open."
+                        if left_out
+                        else "No session is open or contacted the bus in the last 24 hours."
+                    )
                 for a in agents:
                     state = state_text(a) + (", waits for its user" if a.get("waits_for_user") else "")
                     task_part = f" — {a['task']}" if a.get("task") else ""
@@ -426,6 +435,13 @@ class MCPBusServer:
                     lines.append(
                         f"- `{a['agent_id']}`{title_part} ({a['client_type']}@{a['hostname']}, {state}){repo_part}{topic_part}{task_part} (last seen {_fmt_ts(a['last_seen'])})"
                     )
+                if left_out:
+                    lines += [
+                        "",
+                        f"{left_out} other session{' is' if left_out == 1 else 's are'} left out: the bus does not know "
+                        "that they are open, but a conversation opened again shows up only at its first contact. Call "
+                        "bus_list_agents without online_only to see them.",
+                    ]
                 return self._text("\n".join(lines))
 
             if name == "bus_send_message":
