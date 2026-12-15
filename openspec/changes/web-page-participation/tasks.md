@@ -6,7 +6,7 @@ request, reviewed by another agent.
 ## 1. Questions that stay open, and absent sessions
 
 - [ ] 1.1 Keep a question of the user open until it is settled or archived, with the number of replies; verify "Not mine", a reply after settling, and that requests between agents do not change
-- [ ] 1.2 "Settled" on each open question of the user, beside "Stop waiting"; verify that it closes this question only, and in a browser
+- [ ] 1.2 "Settled" on each open question of the user, beside "Stop waiting"; verify that it closes this question only, that its details say who had not read it, and in a browser
 - [ ] 1.3 Store the absent sessions of a question to a group, and list them under it; verify an open window at rest for two days, that they are erased with the question, and that a session that comes back stays listed without receiving it
 
 ## 2. Waking and reminding
@@ -23,6 +23,8 @@ request, reviewed by another agent.
 - [ ] 3.2 Choice between agent, placed and removed for each session in the page; verify in a browser, then from an agent that tries to undo it
 
 ## 4. End
+
+In each group, a new route of `/web/` is refused without sign-in, with the token alone and from another origin.
 
 - [ ] 4.1 Full scenario on an isolated bus: "Who owns PR #123?" from the page, "Not mine", a reminder, "Mine", then settled
 - [ ] 4.2 Every new text in French and English; README and `GLOSSARY.md`

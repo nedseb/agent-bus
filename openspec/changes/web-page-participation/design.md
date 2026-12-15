@@ -55,10 +55,13 @@ others. A direct question uses the same path with a single recipient. The number
 same answer.
 
 The server remembers in memory when the wake daemon of each machine last asked for work. After a restart it knows again
-within seconds. `topics.wakeable` gains this condition and keeps its own list of supported clients.
+within seconds. A session is wakeable under the rule that exists (`SessionState.wake`: idle, or interrupted
+during its work, without a watcher, within 24 hours), and, for the clients that the wake daemon wakes, if this daemon
+contacted the bus in the last minute. Copilot in VS Code is woken by its extension, for a direct message only.
 
-Whether the window of a session is open does not decide: Claude Code and Codex answer in the background when their window
-is closed. The page says so beside such a session, as it already says that an open window does not show the exchange.
+Whether the window of a session is open does not decide. Claude Code and Copilot CLI answer in the background, in a
+separate process: the page says so beside such a session, open window or not, as it already does. Codex runs the turn in
+the program that holds its conversation.
 The limit stays 24 hours without contact. The reasons are: at work, listening, client that cannot be woken, client woken
 only for a direct message, no wake daemon on its machine, absent. Claims, retries and
 the limit of three simultaneous wake-ups do not change.

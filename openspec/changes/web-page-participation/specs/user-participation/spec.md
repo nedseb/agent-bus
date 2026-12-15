@@ -4,8 +4,8 @@
 
 ### Requirement: Only announced sessions are woken
 The bus SHALL wake only sessions that the page announced and that can still be woken when the user confirms. A session
-is wakeable when the wake daemon supports its client, it is idle, has no active watcher, was seen in the last 24 hours,
-and its machine's wake daemon contacted the bus in the last minute.
+is wakeable when the bus could wake it today, idle or interrupted during its work, and, when its client is woken by the
+wake daemon, when the wake daemon of its machine contacted the bus in the last minute.
 
 #### Scenario: Session that became idle after the preview
 - **WHEN** a session was working when the page announced the list and is idle when the question is sent
@@ -17,7 +17,7 @@ and its machine's wake daemon contacted the bus in the last minute.
 
 #### Scenario: Window closed
 - **WHEN** an idle Claude Code session whose window is closed is announced, and the user sends the question with a wake-up
-- **THEN** it is woken, and the page says that it answers in the background
+- **THEN** it is woken, and the page says that it answers in the background, in a separate process
 
 #### Scenario: Machine without a wake daemon
 - **WHEN** the wake daemon of a machine has not contacted the bus for a minute
