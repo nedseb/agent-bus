@@ -13,7 +13,7 @@ import unicodedata
 from typing import Any
 
 from . import presence
-from .session_state import REACHABLE_SECONDS, SessionState
+from .session_state import REACHABLE_SECONDS
 
 LISTED_SECONDS = 30 * 86400.0  # a topic without active member stays listed this long after its last message
 MAX_NAME_LENGTH = 40
@@ -255,13 +255,6 @@ def absent_of(conn: sqlite3.Connection, message_id: int) -> list[dict[str, Any]]
             "last_seen": row["last_seen"],
         }
     return sorted(found.values(), key=lambda a: str(a["agent"]))
-
-
-def wakeable(conn: sqlite3.Connection, message_target: str, sender_key: str, now: float) -> list[str]:
-    """Return the recipients of a group message that the wake daemon can wake now: idle, without a watcher."""
-    names = set(recipients(conn, message_target, sender_key, now).values())
-    rows = conn.execute("SELECT * FROM agents ORDER BY agent_id").fetchall()
-    return [str(r["agent_id"]) for r in rows if r["agent_id"] in names and SessionState.of(r, now).wake == "group"]
 
 
 def message_topic(conn: sqlite3.Connection, explicit: str, reply_to: int | None, sender_key: str, target: str) -> str:

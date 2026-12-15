@@ -7,7 +7,7 @@ import sqlite3
 import threading
 import time
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from typing import Any
@@ -504,21 +504,20 @@ class AgentBusDB:
         topic: str = "",
         expects_reply: str = "",
         awaiting_user: bool = False,
-        wake_idle: bool = False,
+        wake_keys: Collection[str] = (),
     ) -> dict[str, Any]:
         """Store a message for an agent, for a topic (`#name`) or for everyone (`all`).
 
         `expects_reply` makes it a request: 'one' (one reply is enough) or 'everyone'. `awaiting_user`
         marks a reply that does not answer yet, because its author waits for the user's approval.
-        `wake_idle` wakes the idle recipients of a topic or of 'all': it is for the user, never for agents.
+        `wake_keys` are the session keys of recipients to wake, that `waking` announced to the user: it is for the
+        user, never for agents. A key that is not a recipient is ignored.
         """
         now = time.time()
         target = _normalize_target(to_agent)
         is_group = target == "all" or target.startswith("#")
         if wake and is_group:
             raise ValueError("wake=true is not allowed for topics and broadcasts ('all'); specify a target agent_id.")
-        if wake_idle and not is_group:
-            raise ValueError("wake_idle is for topics and 'all'; use wake for a single agent.")
         if expects_reply not in EXPECTS:
             raise ValueError("expects_reply must be 'one' or 'everyone' (or empty).")
         if expects_reply and not is_group:
@@ -559,6 +558,8 @@ class AgentBusDB:
                 ),
             )
             msg_id = cur.lastrowid or 0
+            if not is_group and topics.agent_key(conn, target) in wake_keys:
+                conn.execute("UPDATE messages SET wake = 1 WHERE id = ?", (msg_id,))
             lifetime.add(conn, msg_id, conversation, now)
             if is_group:
                 topics.snapshot_recipients(conn, msg_id, target, sender_key, now)
@@ -568,10 +569,10 @@ class AgentBusDB:
                     "INSERT OR IGNORE INTO user_seen (message_id, seen_at) VALUES (?, ?)",
                     [(seen, now) for seen in (msg_id, reply_to) if seen is not None],
                 )
-            if wake_idle:
+            if is_group:
                 conn.executemany(
-                    "UPDATE message_recipients SET wake = 1 WHERE message_id = ? AND agent_id = ?",
-                    [(msg_id, name) for name in topics.wakeable(conn, target, sender_key, now)],
+                    "UPDATE message_recipients SET wake = 1 WHERE message_id = ? AND session_key = ?",
+                    [(msg_id, key) for key in wake_keys],
                 )
             row = conn.execute("SELECT * FROM messages WHERE id = ?", (msg_id,)).fetchone()
         return self._row_to_message(row)
@@ -608,7 +609,7 @@ class AgentBusDB:
 
         Safeguards:
         - Wakes on direct messages sent with wake=1, and on group messages only for the recipients
-          marked when the user sent them (`wake_idle`). A session is woken under its latest name only.
+          marked when the user sent them (`wake_keys`). A session is woken under its latest name only.
         - Never wakes sessions older than `max_idle_age_seconds` (default 24h).
         - Targets `status='idle'` (after `grace_seconds`) or `status='busy'` (after `busy_ttl_seconds`).
         """
@@ -658,6 +659,8 @@ class AgentBusDB:
         with self._lock, self._connect() as conn:
             key = topics.agent_key(conn, agent_id)
             for mid in message_ids:
+                if lifetime.settled(conn, int(mid)):
+                    continue  # the user settled it after the daemon selected it
                 cur = conn.execute(
                     """
                     INSERT INTO message_reads (message_id, agent_id, read_at, state, expires_at, session_key)

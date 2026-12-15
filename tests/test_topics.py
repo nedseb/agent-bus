@@ -21,7 +21,7 @@ from agent_bus.format import APPROVAL_HINT, message_lines, missed_line
 from agent_bus.hook import run_hook
 from agent_bus.mcp_server import TOOLS, MCPBusServer
 from agent_bus.server import AgentBusHTTPServer
-from agent_bus.topics import UnknownTopic, normalize_topic, wakeable
+from agent_bus.topics import UnknownTopic, normalize_topic
 from agent_bus.wake_daemon import DEFAULT_ALLOWED_TOOLS
 from agent_bus.wake_text import build_wake_prompt, queued_message_ids
 from agent_bus.watch import format_messages, watch_once
@@ -499,9 +499,8 @@ class GroupWakeTest(TopicTestCase):
             self.session(agent_id, f"s-{agent_id}", repo="wiki", status=status)
         self.db.touch_agent("claude@h:watched", metadata_update={"watching_at": time.time()})
 
-    def wakeable(self, target: str) -> list[str]:
-        with self.db._connect() as conn:
-            return wakeable(conn, target, session_id("claude@h:sender"), time.time())
+    def keys(self, *agents: str) -> list[str]:
+        return [session_id(agent, f"s-{agent}") for agent in agents]
 
     def pending(self) -> list[str]:
         return sorted(p["agent"]["agent_id"] for p in self.db.fetch_wake_pending("h", grace_seconds=0.0))
@@ -510,18 +509,16 @@ class GroupWakeTest(TopicTestCase):
         return int(self.db.send_message("claude@h:sender", target, "x", **options)["id"])
 
     def test_only_announced_sessions_are_woken(self) -> None:
-        for target in ("#wiki", "all"):
-            self.assertEqual(self.wakeable(target), ["claude@h:idle", "codex@h:idle"])
-        self.send(expects_reply="one", wake_idle=True)
+        self.send(expects_reply="one", wake_keys=self.keys("claude@h:idle", "codex@h:idle"))
         self.session("claude@h:busy", status="idle")  # becomes idle afterwards
         self.assertEqual(self.pending(), ["claude@h:idle", "codex@h:idle"])
 
     def test_everyone_can_be_woken(self) -> None:
-        self.send("all", wake_idle=True)
+        self.send("all", wake_keys=self.keys("claude@h:idle", "codex@h:idle"))
         self.assertEqual(self.pending(), ["claude@h:idle", "codex@h:idle"])
 
     def test_group_wake_is_claimed_once(self) -> None:
-        q = self.send(wake_idle=True)
+        q = self.send(wake_keys=self.keys("claude@h:idle", "codex@h:idle"))
         self.assertEqual(self.db.claim_messages("claude@h:idle", [q])[1], [q])
         self.assertEqual(self.db.claim_messages("claude@h:idle", [q])[1], [])
         self.assertEqual(self.pending(), ["codex@h:idle"])
@@ -532,9 +529,9 @@ class GroupWakeTest(TopicTestCase):
         self.send(expects_reply="everyone")
         self.assertEqual(self.pending(), [])
 
-    def test_wake_idle_is_for_groups(self) -> None:
-        with self.assertRaises(ValueError):
-            self.send("codex@h:idle", wake_idle=True)
+    def test_a_key_that_is_not_a_recipient_is_ignored(self) -> None:
+        self.send(wake_keys=[*self.keys("claude@h:sender"), "nobody"])
+        self.assertEqual(self.pending(), [])
 
 
 class TopicServerTestCase(TopicTestCase):
@@ -615,7 +612,7 @@ class TopicHttpTest(TopicServerTestCase):
     def test_agents_cannot_wake_a_group(self) -> None:
         with self.assertRaises(AgentBusError):
             self.bus.send_message("claude@h:a", "#wiki", "x", wake=True)
-        body = {"from_agent": "claude@h:a", "to_agent": "#wiki", "body": "x", "wake_idle": True}
+        body = {"from_agent": "claude@h:a", "to_agent": "#wiki", "body": "x", "wake_idle": True, "wake_keys": ["s"]}
         self.bus._request("POST", "/api/messages", body=body)
         self.assertEqual(self.bus.fetch_wake_pending("h", grace_seconds=0.0), [])
 

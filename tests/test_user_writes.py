@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
 from agent_bus import format, hook, mcp_server, wake_text, watch
+from tests.sessions import session_id
 from tests.test_conversations import HOUR, ConversationTestCase
 from tests.test_web import TOKEN, Reply
 
@@ -112,7 +114,9 @@ class WakeTest(WritingTestCase):
         self.written("codex@h:b")
         self.written("#wiki")
         self.assertEqual(self.pending(), [])
-        woken = [self.written("codex@h:b", wake=True), self.written("#wiki", wake=True)]
+        self.server.daemons.heard("h", "codex", time.time())
+        key = [session_id("codex@h:b", "sb")]
+        woken = [self.written("codex@h:b", wake=key), self.written("#wiki", wake=key)]
         self.assertEqual(self.pending(), woken)
 
     def test_sessions_say_how_they_wake(self) -> None:
@@ -153,8 +157,11 @@ class CloseTest(WritingTestCase):
         self.assertEqual(self.groups(), {"running": [other], "recent": [first]})
 
     def test_a_closed_question_of_the_user_is_not_delivered(self) -> None:
-        question = self.written("codex@h:b", expects_reply="one", wake=True)
-        group = self.written("#wiki", expects_reply="one", wake=True)
+        self.server.daemons.heard("h", "codex", time.time())
+        key = [session_id("codex@h:b", "sb")]
+        question = self.written("codex@h:b", expects_reply="one", wake=key)
+        group = self.written("#wiki", expects_reply="one", wake=key)
+        self.assertEqual(len(self.db.fetch_wake_pending("h", grace_seconds=0)[0]["messages"]), 2)
         request = self.ask()
         for message in (question, group, request):
             self.close(message)

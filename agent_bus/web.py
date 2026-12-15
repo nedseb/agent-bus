@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from . import feed, lifetime, topics, user_waits
+from . import address, feed, lifetime, topics, user_waits, waking
 from .db import AgentBusDB
 from .lifetime import EXPECTS
 from .user import USER, is_user
@@ -86,8 +86,9 @@ def _number(value: object) -> int:
 class WebPage:
     """Answers the requests of browsers. Links live in memory, signed-in browsers in the database."""
 
-    def __init__(self, db: AgentBusDB, port: int) -> None:
+    def __init__(self, db: AgentBusDB, port: int, daemons: waking.Daemons | None = None) -> None:
         self.db = db
+        self.daemons = daemons or waking.Daemons()
         self.cookie = f"agent_bus_{port}"  # cookies ignore ports: two buses on a machine need two names
         self._links: dict[str, float] = {}
         self._lock = threading.Lock()
@@ -144,7 +145,30 @@ class WebPage:
                 response = Response(HTTPStatus.NOT_MODIFIED)
             response.headers["ETag"] = tag
             return response
+        if path == "/web/recipients":
+            to = query.get("to", [""])[0]
+            reply_to = _number(query["reply_to"][0]) if "reply_to" in query else None
+            found = self._recipients(to, reply_to)
+            return _json({"recipients": [r.as_dict() for r in found], "nobody": not found})
         raise Refused(HTTPStatus.NOT_FOUND, "not_found")
+
+    def _recipients(self, to: str, reply_to: int | None) -> list[waking.Recipient]:
+        """Return who a message of the user to `to` reaches, or refuse as sending would."""
+        if not to:
+            raise Refused(HTTPStatus.BAD_REQUEST, "bad_request")
+        if is_user(to):
+            raise Refused(HTTPStatus.NOT_FOUND, "unknown_recipient")
+        try:
+            with self.db.reading() as conn:
+                return waking.recipients(conn, to, time.time(), self.daemons, reply_to)
+        except topics.UnknownTopic:
+            raise Refused(HTTPStatus.NOT_FOUND, "unknown_topic") from None
+        except address.SharedAddress:
+            raise Refused(HTTPStatus.CONFLICT, "ambiguous_recipient") from None
+        except address.UnknownAddress:
+            raise Refused(HTTPStatus.NOT_FOUND, "unknown_recipient") from None
+        except ValueError:
+            raise Refused(HTTPStatus.BAD_REQUEST, "bad_request") from None
 
     def _post(self, path: str, body: dict[str, Any], headers: Message) -> Response:
         self._check_origin(headers)
@@ -207,16 +231,13 @@ class WebPage:
                 and conn.execute("SELECT 1 FROM messages WHERE id = ?", (reply_to,)).fetchone() is None
             ):
                 raise Refused(HTTPStatus.BAD_REQUEST, "bad_request")
-        wake = body.get("wake") is True
+        wake = body.get("wake")
+        if wake not in (None, False) and not isinstance(wake, list):
+            raise Refused(HTTPStatus.BAD_REQUEST, "bad_request")  # a page from before the announced keys
+        keys = waking.wakeable_keys(self._recipients(to, reply_to), wake) if wake else set()
         try:
             message = self.db.send_message(
-                USER,
-                to,
-                text.strip(),
-                reply_to=reply_to,
-                expects_reply=expects or "",
-                wake=wake and not is_group,
-                wake_idle=wake and is_group,
+                USER, to, text.strip(), reply_to=reply_to, expects_reply=expects or "", wake_keys=keys
             )
         except topics.UnknownTopic:
             raise Refused(HTTPStatus.NOT_FOUND, "unknown_topic") from None

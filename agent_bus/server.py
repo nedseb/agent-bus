@@ -23,6 +23,7 @@ from .titles import TITLE_HEADER
 from .topics import UnknownTopic
 from .user import refuse_reserved
 from .user_waits import USER_WROTE_HEADER, parse_seconds
+from .waking import Daemons
 from .web import Response, WebPage
 
 MAX_BODY_BYTES = 1_048_576  # 1 MiB
@@ -40,7 +41,8 @@ class AgentBusHTTPServer(ThreadingHTTPServer):
         self.db = db
         self.token = token
         super().__init__(server_address, AgentBusHandler)
-        self.web = WebPage(db, int(self.server_address[1]))
+        self.daemons = Daemons()
+        self.web = WebPage(db, int(self.server_address[1]), self.daemons)
 
 
 class AgentBusHandler(BaseHTTPRequestHandler):
@@ -251,6 +253,8 @@ class AgentBusHandler(BaseHTTPRequestHandler):
             except ValueError:
                 max_idle_age = 86400.0
             wake_client = qs.get("client_type", [""])[0].strip() or None
+            if wake_client:
+                self.server.daemons.heard(hostname, wake_client, time.time())
             pending = self.server.db.fetch_wake_pending(
                 hostname=hostname,
                 grace_seconds=grace,

@@ -341,6 +341,14 @@ def settle(conn: sqlite3.Connection, message_id: int, now: float) -> bool:
     return cur.rowcount > 0
 
 
+def settled(conn: sqlite3.Connection, message_id: int) -> bool:
+    """Whether the user settled this question of theirs: it is no longer for anyone, as `_TAKEN` says."""
+    row = conn.execute(
+        "SELECT 1 FROM messages WHERE id = ? AND from_key = ? AND closed_at IS NOT NULL", (message_id, USER)
+    ).fetchone()
+    return row is not None
+
+
 def close_request(conn: sqlite3.Connection, message_id: int, now: float) -> bool:
     """Stop waiting for replies to a request. Return False if there is no such request."""
     cur = conn.execute("UPDATE messages SET closed_at = ? WHERE id = ? AND expects_reply != ''", (now, message_id))
