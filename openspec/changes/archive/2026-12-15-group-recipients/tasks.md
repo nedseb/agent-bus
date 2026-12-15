@@ -14,4 +14,4 @@ Each behavior starts with a test that fails without it. `make ci` is green at th
 
 ## 3. End
 
-- [ ] 3.1 README and `GLOSSARY.md`; archive the change as the last commit of the pull request
+- [x] 3.1 README and `GLOSSARY.md`; archive the change as the last commit of the pull request
