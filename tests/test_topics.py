@@ -275,6 +275,22 @@ class TopicDeliveryTest(TopicTestCase):
         self.db.send_message("a", "#wiki", "anyone?")
         self.assertEqual(len(self.db.list_messages(topic="wiki")), 1)
 
+    def test_message_to_every_session_is_for_its_recipients_only(self) -> None:
+        self.absent("b", 25)
+        request = self.db.send_message("a", "all", "who reviews?", expects_reply="one")["id"]
+        self.db.touch_agent("b")
+        self.session("n", "s-n", repo="")  # first contact after the message
+        self.assertEqual([self.bodies(x) for x in ("a", "b", "c", "n")], [[], [], ["who reviews?"], []])
+        self.assertEqual([r["agent_id"] for r in self.db.list_messages()[0]["status"]["recipients"]], ["c"])
+        self.assertEqual(self.db.list_messages()[0]["id"], request)
+
+    def test_message_to_every_session_follows_a_new_key(self) -> None:
+        self.session("x")  # its name is its key until the bus learns its session
+        self.db.send_message("a", "all", "hello")
+        self.session("x", "s-x")
+        self.assertEqual(self.bodies("x"), ["hello"])
+        self.assertEqual(self.bodies("x"), [])
+
     def test_returning_session_learns_what_it_missed(self) -> None:
         self.absent("b", 25)
         self.db.send_message("a", "#wiki", "one")
@@ -287,6 +303,29 @@ class TopicDeliveryTest(TopicTestCase):
         self.assertEqual(self.db.take_missed("b"), {})
         self.assertEqual(self.bodies("b"), [])
         self.assertEqual(len(self.db.list_messages(topic="wiki")), 2)
+
+    def test_returning_session_learns_what_it_missed_to_every_session(self) -> None:
+        self.db.send_message("a", "all", "before")  # received
+        self.absent("b", 25)
+        self.db.send_message("a", "all", "one")
+        self.db.send_message("a", "all", "two")
+        self.db.send_message("a", "#wiki", "three")
+        self.db.send_message("b", "all", "its own")  # sent by a client that does not touch
+        self.db.touch_agent("b")
+        self.assertEqual(self.db.take_missed("b"), {"all": 2, "wiki": 1})
+        self.assertEqual(self.bodies("b"), ["before"])
+        self.execute("UPDATE messages SET created_at = created_at - ?", 26 * 3600)  # sent before its return
+        self.absent("b", 25)
+        self.db.send_message("a", "all", "four")
+        self.db.touch_agent("b")
+        self.assertEqual(self.db.take_missed("b"), {"all": 1}, "a second absence counts only its own messages")
+
+    def test_older_messages_to_every_session_are_not_missed(self) -> None:
+        self.absent("b", 25)
+        self.db.send_message("a", "all", "sent by an older version")
+        self.execute("DELETE FROM message_absent")
+        self.db.touch_agent("b")
+        self.assertEqual(self.db.take_missed("b"), {})
 
     def test_delivered_messages_are_not_missed(self) -> None:
         self.db.send_message("a", "#wiki", "before")
@@ -368,10 +407,19 @@ class RequestStatusTest(TopicTestCase):
         self.send("b", "a", reply_to=q)
         self.assertEqual(self.state(q), "answered")
 
-    def test_everyone_with_no_recipient_is_not_answered(self) -> None:
+    def test_a_request_with_no_recipient_waits_for_nobody(self) -> None:
         for expects in ("one", "everyone"):
             status = self.status(self.send("a", "#empty", expects_reply=expects))
-            self.assertEqual((status["state"], status["total"]), ("unread", 0))
+            self.assertEqual((status["state"], status["total"]), ("nobody", 0))
+        self.assertEqual(self.state(self.send("a", "#empty")), "read", "a piece of information keeps its state")
+
+    def test_a_reply_from_outside_does_not_count(self) -> None:
+        self.execute("UPDATE agents SET last_seen = ? WHERE agent_id = 'e'", time.time() - 25 * 3600)
+        q = self.send("a", "#cours", expects_reply="one")
+        self.send("e", "a", reply_to=q)  # e read it in the history
+        status = self.status(q)
+        self.assertEqual((status["state"], status["answered"], status["total"]), ("nobody", 0, 0))
+        self.assertEqual(self.db.list_messages()[-1]["reply_to"], q, "the reply is kept")
 
     def test_everyone_to_one_session_is_a_plain_request(self) -> None:
         self.assertEqual(self.db.send_message("a", "b", "x", expects_reply="everyone")["expects_reply"], "one")
@@ -676,6 +724,13 @@ class MessageTextTest(TopicServerTestCase):
         self.assertEqual(missed_line({"wiki": 2}), self.MISSED)
         self.assertEqual(missed_line({}), "")
         self.assertEqual(len(missed_line({"wiki": 2, "cours": 1}).splitlines()), 2)
+        self.assertEqual(
+            missed_line({"all": 3, "wiki": 2}).splitlines(),
+            [
+                self.MISSED,
+                "[agent-bus] You missed 3 message(s) to every session while you were away. Use bus_history to read them.",
+            ],
+        )
 
     def test_hook_and_watch_show_request(self) -> None:
         self.db.send_message("codex@h:b", "#wiki", "x", expects_reply="one")
@@ -804,6 +859,9 @@ class TopicToolsTest(TopicServerTestCase):
         self.assertIn("[waiting for a user's approval: 1/2 answered]", self.call(self.a, "bus_history"))
         self.call(c, "bus_send_message", to="claude@h:a", body="free", reply_to=1)
         self.assertIn("[answered]", self.call(self.a, "bus_history"))
+        self.call(self.a, "bus_join_topic", topic="alone", create=True)
+        self.call(self.a, "bus_send_message", to="#alone", body="Anyone?", expects_reply="everyone")
+        self.assertIn("[nobody received it] (", self.call(self.a, "bus_history", topic="alone"))
 
     def test_boolean_expects_reply(self) -> None:
         for value, stored in ((True, "one"), (False, ""), ("no", ""), ("one", "one"), (None, "")):

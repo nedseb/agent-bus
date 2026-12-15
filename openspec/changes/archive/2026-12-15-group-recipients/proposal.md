@@ -1,6 +1,8 @@
 # Proposal
 
-Issue [#114](https://github.com/nedseb/agent-bus/issues/114), found by the architecture review of 2026-12-15.
+Issue [#114](https://github.com/nedseb/agent-bus/issues/114), found by the architecture review of 2026-12-15. Out of
+scope: who receives a direct message, and the page that stops computing recipients itself, which comes with the second
+delivery of `web-page-participation`.
 
 ## Why
 

@@ -150,6 +150,7 @@ def identify(conn: sqlite3.Connection, agent_id: str, old: str, new: str) -> Non
         ("messages", "from_key"),
         ("messages", "to_key"),
         ("message_recipients", "session_key"),
+        ("message_absent", "session_key"),
         ("session_titles", "session_key"),
         ("user_waits", "session_key"),
     ):
@@ -210,13 +211,13 @@ def snapshot_recipients(conn: sqlite3.Connection, message_id: int, target: str, 
     return len(found)
 
 
-def snapshot_absent(conn: sqlite3.Connection, message_id: int, target: str, now: float) -> None:
-    """Remember the absent sessions that `#topic` or `all` would reach: they do not receive the message."""
+def snapshot_absent(conn: sqlite3.Connection, message_id: int, target: str, sender_key: str, now: float) -> None:
+    """Remember the absent sessions, but the sender, that `#topic` or `all` would reach: they do not receive it."""
     signs = presence.read(conn, now)
     latest: dict[str, sqlite3.Row] = {}
     for row in conn.execute("SELECT * FROM agents ORDER BY last_seen, registered_at").fetchall():
         latest[str(row["session_key"])] = row
-    absent = {key for key, row in latest.items() if not signs.state(row).reachable}
+    absent = {key for key, row in latest.items() if not signs.state(row).reachable} - {sender_key}
     if target != "all":
         rows = conn.execute(
             "SELECT session_key FROM topic_members WHERE topic = ? AND state = 'member'", (target.removeprefix("#"),)
@@ -270,8 +271,12 @@ def message_topic(conn: sqlite3.Connection, explicit: str, reply_to: int | None,
     return shared.pop() if len(shared) == 1 else ""
 
 
+# The key under which the missed messages to every session are counted: no topic can have this name.
+EVERY_SESSION = "all"
+
+
 def note_absence(conn: sqlite3.Connection, agent_id: str, now: float) -> None:
-    """Count, per topic, the messages a returning session was away for too long to receive.
+    """Count, per topic and for every session, the messages a returning session was away for too long to receive.
 
     Call it before its contact is recorded. The counts are kept until a client takes them.
     """
@@ -293,6 +298,17 @@ def note_absence(conn: sqlite3.Connection, agent_id: str, now: float) -> None:
         ON CONFLICT(session_key, topic) DO UPDATE SET missed = missed + excluded.missed
         """,
         (session_key, row["seen"]),
+    )
+    conn.execute(
+        """
+        INSERT INTO missed_notices (session_key, topic, missed)
+        SELECT x.session_key, ?, COUNT(*)
+        FROM messages m JOIN message_absent x ON x.message_id = m.id AND x.session_key = ?
+        WHERE m.to_agent = 'all' AND m.created_at > ?
+        GROUP BY x.session_key
+        ON CONFLICT(session_key, topic) DO UPDATE SET missed = missed + excluded.missed
+        """,
+        (EVERY_SESSION, session_key, row["seen"]),
     )
 
 

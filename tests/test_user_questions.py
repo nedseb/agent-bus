@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from tests.sessions import session_id
 from tests.test_conversations import HOUR
 from tests.test_user_writes import WritingTestCase
 from tests.test_web import Reply
@@ -96,17 +97,36 @@ class AbsentTest(SettleTestCase):
         self.assertEqual([a["agent"] for a in self.absent(question)], [GONE])
         self.assertNotIn(question, self.inbox(GONE))
 
+    def test_they_follow_a_session_that_gets_its_key(self) -> None:
+        unnamed = "codex@h:e"
+        self.db.touch_agent(unnamed, "codex", "h", "docs")  # its name is its key until the bus learns its session
+        self.execute("UPDATE agents SET last_seen = last_seen - ? WHERE agent_id = ?", 2 * DAY, unnamed)
+        question = self.written("all", expects_reply="one")
+        self.db.touch_agent(unnamed, "codex", "h", "docs", {"session_id": session_id(unnamed, "se")})
+        self.assertEqual([a["agent"] for a in self.absent(question)], [GONE, unnamed])
+
+    def test_a_question_that_nobody_received_waits_for_nobody(self) -> None:
+        self.db.join_topic(GONE, "alone", create=True)
+        question = self.written("#alone", expects_reply="one")
+        self.assertEqual(self.status(question), "nobody")
+        self.assertEqual([a["agent"] for a in self.absent(question)], [GONE])
+        self.assertNotIn("running", self.groups())
+
     def test_an_open_window_at_rest_is_not_absent(self) -> None:
         resting = "claude@h:d"
-        self.db.touch_agent(resting, "claude", "h", "docs", {"session_id": "sd"}, process="h/claude/pid_1_1")
+        metadata = {"session_id": session_id(resting, "sd")}
+        self.db.touch_agent(resting, "claude", "h", "docs", metadata, process="h/claude/pid_1_1")
         self.db.sign_of_life("h/claude/pid_1_1")
         self.execute("UPDATE agents SET last_seen = last_seen - ? WHERE agent_id = ?", 2 * DAY, resting)
         question = self.written("all", expects_reply="one")
         self.assertEqual([a["agent"] for a in self.absent(question)], [GONE])
         self.assertIn(question, self.inbox(resting))
 
-    def test_only_questions_of_the_user_to_a_group_name_them(self) -> None:
-        for message in (self.written("all"), self.written("codex@h:b", expects_reply="one"), self.ask(target="all")):
+    def test_only_requests_to_a_group_name_them(self) -> None:
+        request = self.ask(target="all")
+        self.assertEqual([a["agent"] for a in self.absent(request)], [GONE])
+        told = self.send("claude@h:a", "all", "For your information.")
+        for message in (self.written("all"), self.written("codex@h:b", expects_reply="one"), told):
             self.assertNotIn("absent", self.message(message, message))
 
     def test_they_are_erased_with_the_question(self) -> None:

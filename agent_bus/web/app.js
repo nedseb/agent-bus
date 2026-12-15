@@ -434,13 +434,14 @@ function messageElement(message, { subject, people, crowd, next, beside, links, 
       h("div", { class: "text" }, blocks(format(whole ? message.body : short))),
       short !== null && h("button", { type: "button", "aria-expanded": String(whole), onclick: toggle }, t(whole ? "showLess" : "showMore")),
       message.undelivered && h("p", { class: "unread" }, t("notRead"), resend && h("button", { type: "button", onclick: resend }, t("sendAgain"))),
+      message.status.state === "nobody" && !message.undelivered && h("p", { class: "unread" }, t("nobody")),
       message.absent?.length > 0 && absentElement(message.absent),
       settle && h("p", { class: "unread" }, h("button", { type: "button", title: t("settleHelp"), onclick: settle }, t("settle"))),
     ),
   );
 }
 
-/** List the absent sessions that did not receive a question of the user. */
+/** List the absent sessions that did not receive a request to a group. */
 function absentElement(absent) {
   const line = ({ agent, repo, task, last_seen }) => {
     const name = textOf(agent);
@@ -469,7 +470,7 @@ function detailsElement({ id, messages, people }) {
       people.filter((other) => other !== USER).map((other) => [h("h3", {}, textOf(other)), facts(...agentFacts(other))]),
       messages.map((message) => [
         h("h3", {}, t("readingOf", { name: textOf(message.from), time: when(message.created_at, true) })),
-        h("ul", {}, message.status.recipients.length ? message.status.recipients.map((r) => h("li", {}, reading(message, r))) : h("li", {}, t("nobody"))),
+        h("ul", {}, message.status.recipients.length ? message.status.recipients.map((r) => h("li", {}, reading(message, r))) : h("li", {}, t("nobodyGot"))),
       ]),
     );
   });

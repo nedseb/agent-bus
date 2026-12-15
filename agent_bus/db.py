@@ -23,13 +23,13 @@ def _session_id(raw_metadata: str | None) -> str:
     return str(load_metadata(raw_metadata).get("session_id") or "")
 
 
-# Already read, or reserved by a wake-up in progress, by the session `:key` using the name `:agent`.
-# A direct message has a single reader. A topic message is tracked per session only, because a name may
+# Already read, or reserved by a wake-up in progress, by the session `:key`.
+# A direct message has a single reader. A message to a group is tracked per session only, because a name may
 # have belonged to another session that received it too. A question that the user closed is no longer for anyone.
 _TAKEN = """(EXISTS (
     SELECT 1 FROM message_reads o
     WHERE o.message_id = m.id
-      AND (o.session_key = :key OR m.to_key != '' OR (o.agent_id = :agent AND m.to_agent = 'all'))
+      AND (o.session_key = :key OR m.to_key != '')
       AND (o.state = 'read' OR o.expires_at > :now)
 ) OR (m.from_key = 'user' AND m.closed_at IS NOT NULL))"""
 
@@ -38,11 +38,8 @@ _TAKEN = """(EXISTS (
 # when the message was sent: another session may have had it since.
 _FOR_SESSION = "(m.to_key = :key OR (m.to_agent = :agent AND m.to_key = :agent))"
 
-# The same, and the messages to groups. A session gets the messages to all sent since its first contact, except the
-# questions of the user that it missed because it was absent: the page names it instead.
+# The same, and the messages to a topic or to every session: they are for the sessions they reached when they were sent.
 _ADDRESSED = f"""({_FOR_SESSION}
-    OR (m.to_agent = 'all' AND m.from_agent != :agent AND m.from_key != :key AND m.created_at >= :registered_at
-        AND NOT EXISTS (SELECT 1 FROM message_absent x WHERE x.message_id = m.id AND x.session_key = :key))
     OR m.id IN (SELECT message_id FROM message_recipients WHERE session_key = :key))"""
 
 
@@ -585,8 +582,7 @@ class AgentBusDB:
             lifetime.add(conn, msg_id, conversation, now)
             if is_group:
                 topics.snapshot_recipients(conn, msg_id, target, sender_key, now)
-                if from_agent == USER and expects_reply:
-                    topics.snapshot_absent(conn, msg_id, target, now)
+                topics.snapshot_absent(conn, msg_id, target, sender_key, now)
             if from_agent == USER:
                 conn.executemany(
                     "INSERT OR IGNORE INTO user_seen (message_id, seen_at) VALUES (?, ?)",
@@ -876,12 +872,10 @@ class AgentBusDB:
     @staticmethod
     def _reader(conn: sqlite3.Connection, agent_id: str, now: float) -> dict[str, Any]:
         """Return the parameters of the conditions on the messages of a session."""
-        row = conn.execute("SELECT registered_at FROM agents WHERE agent_id = ?", (agent_id,)).fetchone()
         return {
             "agent": agent_id,
             "key": topics.agent_key(conn, agent_id),
             "now": now,
-            "registered_at": float(row["registered_at"]) if row else 0.0,
             "active": lifetime.active_list(conn, now),
         }
 

@@ -272,11 +272,13 @@ def _topic_names(topics: list[str]) -> str:
 def _request_tag(message: dict[str, Any]) -> str:
     """Return the state of a request, e.g. ` [waiting: 2/3 answered]`."""
     status = message["status"]
-    state = {"unread": "not read yet", "needs_user": "waiting for a user's approval"}.get(
-        status["state"], status["state"]
-    )
+    state = {
+        "unread": "not read yet",
+        "needs_user": "waiting for a user's approval",
+        "nobody": "nobody received it",
+    }.get(status["state"], status["state"])
     detail = ""
-    if state not in ("answered", "closed"):
+    if status["state"] not in ("answered", "closed", "nobody"):
         if message["expects_reply"] == "everyone":
             detail = f": {status['answered']}/{status['total']} answered"
         elif status["total"] > 1:

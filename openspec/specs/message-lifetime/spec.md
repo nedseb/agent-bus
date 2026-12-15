@@ -99,7 +99,7 @@ contact, but not while it is open, nor while one of its conversations remains.
 
 #### Scenario: Back after a weekend
 - **WHEN** a session that had joined `#review` is resumed after three days
-- **THEN** it still follows `#review`, and one line says how many messages of this topic it missed
+- **THEN** it still follows `#review`, and it is told how many messages of this topic, and to every session, it missed
 
 #### Scenario: Open session at rest since Friday
 - **WHEN** a Claude Code session stayed open all the weekend without any contact
@@ -155,3 +155,28 @@ of the server, or keep everything.
 #### Scenario: Keeping everything
 - **WHEN** the user sets `history_days` to `0`
 - **THEN** nothing is erased, and conversations are still archived
+
+### Requirement: A message to a group is for the sessions reached when it is sent
+The bus SHALL deliver a message to a topic or to every session only to the sessions that it reached when it was sent. A
+session absent then MUST NOT receive it, even if it comes back. A session that contacts the bus for the first time later
+MUST NOT receive it either.
+
+#### Scenario: Absent when a message to every session was sent
+- **WHEN** a session absent for 25 hours comes back an hour after a request to every session
+- **THEN** it does not receive the request, as for a request to one of its topics
+
+#### Scenario: New session
+- **WHEN** a session contacts the bus for the first time after a message to every session
+- **THEN** it does not receive it
+
+### Requirement: Only recipients count for a request
+The state of a request to a group SHALL count only its recipients. A reply from another session MUST be shown in the
+conversation without changing the count. A request that no session received MUST say so, and nobody is waited for.
+
+#### Scenario: Reply from a session that did not receive it
+- **WHEN** a session that was absent replies to a request to every session that it read in the history
+- **THEN** its reply is in the conversation, and the count of replies does not change
+
+#### Scenario: Request that nobody received
+- **WHEN** an agent sends a request to a topic whose only other member is absent
+- **THEN** the request says that nobody received it, and is not in progress
