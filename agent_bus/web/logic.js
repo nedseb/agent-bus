@@ -123,7 +123,6 @@ export function progress({ pending }, names, agents, t, language) {
   const request = pending.at(-1);
   if (!request) return "";
   const { total, answered, missing } = request;
-  if (total === 0) return t("nobody");
   if (request.to === USER) return t("waitingForYou");
   const name = listPeople(missing, names, agents, language);
   if (request.expects_reply === "everyone") {

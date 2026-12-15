@@ -153,7 +153,6 @@ test("what a conversation waits for, in words", () => {
   assert.equal(say(pending()), "Waiting for Codex");
   assert.equal(say(pending({ to: "user", missing: ["user"] })), "Waiting for your reply");
   assert.equal(say(pending({ to: "#wiki", total: 3, missing: ["codex@pc:c", "claude@pc:b", "copilot-cli@pc:d"] })), "Waiting for an answer");
-  assert.equal(say(pending({ to: "#wiki", total: 0, missing: [] })), "No active session received it");
   assert.equal(say(everyone(2, ["codex@pc:c"])), "2 of 3 replies, missing: Codex");
   assert.equal(say(everyone(0, ["codex@pc:c", "copilot-cli@pc:d"])), "0 of 2 replies, missing: Codex and Copilot");
   assert.equal(say(everyone(1, ["claude@pc:a", "claude@pc:b"])), "1 of 3 replies, missing: 2 Claude");

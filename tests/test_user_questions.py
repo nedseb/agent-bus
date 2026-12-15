@@ -122,8 +122,11 @@ class AbsentTest(SettleTestCase):
         self.assertEqual([a["agent"] for a in self.absent(question)], [GONE])
         self.assertIn(question, self.inbox(resting))
 
-    def test_only_questions_of_the_user_to_a_group_name_them(self) -> None:
-        for message in (self.written("all"), self.written("codex@h:b", expects_reply="one"), self.ask(target="all")):
+    def test_only_requests_to_a_group_name_them(self) -> None:
+        request = self.ask(target="all")
+        self.assertEqual([a["agent"] for a in self.absent(request)], [GONE])
+        told = self.send("claude@h:a", "all", "For your information.")
+        for message in (self.written("all"), self.written("codex@h:b", expects_reply="one"), told):
             self.assertNotIn("absent", self.message(message, message))
 
     def test_they_are_erased_with_the_question(self) -> None:

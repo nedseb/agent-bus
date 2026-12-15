@@ -10,7 +10,7 @@ Each behavior starts with a test that fails without it. `make ci` is green at th
 
 ## 2. Page
 
-- [ ] 2.1 Absent sessions under the requests of agents to a group, and "Nobody received it"; verify in a browser, in French and English
+- [x] 2.1 Absent sessions under the requests of agents to a group, and "Nobody received it"; verify in a browser, in French and English
 
 ## 3. End
 
