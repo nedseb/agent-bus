@@ -29,8 +29,8 @@
 
 ## 4. Checks
 
-- [ ] 4.1 Count the queries again on the same copy: no more than in 1.1
-- [ ] 4.2 `GLOSSARY.md` names the states of a request; the design of `web-page-participation` names `lifetime.py`
+- [x] 4.1 Count the queries again on the same copy: no more than in 1.1
+- [x] 4.2 `GLOSSARY.md` names the states of a request; the design of `web-page-participation` names `lifetime.py`
   instead of `requests.py`; the README does not change, since nothing visible does; `make ci` passes
 
 ## Workflow follow-up
