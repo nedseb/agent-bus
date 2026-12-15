@@ -275,6 +275,22 @@ class TopicDeliveryTest(TopicTestCase):
         self.db.send_message("a", "#wiki", "anyone?")
         self.assertEqual(len(self.db.list_messages(topic="wiki")), 1)
 
+    def test_message_to_every_session_is_for_its_recipients_only(self) -> None:
+        self.absent("b", 25)
+        request = self.db.send_message("a", "all", "who reviews?", expects_reply="one")["id"]
+        self.db.touch_agent("b")
+        self.session("n", "s-n", repo="")  # first contact after the message
+        self.assertEqual([self.bodies(x) for x in ("a", "b", "c", "n")], [[], [], ["who reviews?"], []])
+        self.assertEqual([r["agent_id"] for r in self.db.list_messages()[0]["status"]["recipients"]], ["c"])
+        self.assertEqual(self.db.list_messages()[0]["id"], request)
+
+    def test_message_to_every_session_follows_a_new_key(self) -> None:
+        self.session("x")  # its name is its key until the bus learns its session
+        self.db.send_message("a", "all", "hello")
+        self.session("x", "s-x")
+        self.assertEqual(self.bodies("x"), ["hello"])
+        self.assertEqual(self.bodies("x"), [])
+
     def test_returning_session_learns_what_it_missed(self) -> None:
         self.absent("b", 25)
         self.db.send_message("a", "#wiki", "one")

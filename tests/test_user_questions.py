@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from tests.sessions import session_id
 from tests.test_conversations import HOUR
 from tests.test_user_writes import WritingTestCase
 from tests.test_web import Reply
@@ -98,7 +99,8 @@ class AbsentTest(SettleTestCase):
 
     def test_an_open_window_at_rest_is_not_absent(self) -> None:
         resting = "claude@h:d"
-        self.db.touch_agent(resting, "claude", "h", "docs", {"session_id": "sd"}, process="h/claude/pid_1_1")
+        metadata = {"session_id": session_id(resting, "sd")}
+        self.db.touch_agent(resting, "claude", "h", "docs", metadata, process="h/claude/pid_1_1")
         self.db.sign_of_life("h/claude/pid_1_1")
         self.execute("UPDATE agents SET last_seen = last_seen - ? WHERE agent_id = ?", 2 * DAY, resting)
         question = self.written("all", expects_reply="one")
