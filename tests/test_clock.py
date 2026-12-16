@@ -8,7 +8,7 @@ from pathlib import Path
 
 from agent_bus.db import AgentBusDB
 from agent_bus.topics import UnknownTopic
-from tests.clock import Clock, pass_time
+from tests.clock import Clock, away, pass_time
 from tests.test_topics import TopicServerTestCase
 
 HOUR = 3600.0
@@ -38,6 +38,14 @@ class BaseClockTest(unittest.TestCase):
         self.assertEqual(self.names(), [A])
         self.db.send_message(A, "all", "hello")
         self.assertEqual(self.db.fetch_inbox(B), [])
+
+    def test_away_keeps_every_other_session(self) -> None:
+        away(self.db, self.clock, B)
+        self.assertEqual(self.names(), [A])
+
+    def test_away_refuses_a_session_that_the_base_does_not_know(self) -> None:
+        with self.assertRaises(ValueError):
+            away(self.db, self.clock, "codex@h:typo")
 
     def test_a_session_kept_alive_is_never_absent(self) -> None:
         pass_time(self.clock, 25 * HOUR, lambda: self.db.touch_agent(A), lambda: self.db.touch_agent(B))

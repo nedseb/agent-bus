@@ -411,8 +411,9 @@ class TestAgentBus(unittest.TestCase):
             [],
         )
         # The wake daemon and the page agree on when a silent session was interrupted: after 15 minutes
-        for silent, woken in ((14 * 60, 0), (60 + 5, 1)):
-            self.clock.advance(silent)
+        start = self.clock()
+        for silent, woken in ((14 * 60, 0), (15 * 60 + 5, 1)):
+            self.clock.advance(silent - (self.clock() - start))
             pending = client.fetch_wake_pending(hostname=host, grace_seconds=0.0)
             self.assertEqual(len(pending), woken)
         self.assertEqual(len(pending), 1)

@@ -42,6 +42,15 @@ def pass_time(clock: Clock, seconds: float, *signs: Callable[[], object]) -> Non
 def away(
     db: AgentBusDB, clock: Clock, *agents: str, hours: float = 25.0, signs: Iterable[Callable[[], object]] = ()
 ) -> None:
-    """Let `hours` pass while the sessions not named stay, and the other `signs` of life are given all along."""
+    """Let `hours` pass while the sessions not named stay, and the other `signs` of life are given all along.
+
+    Every session that the base lists, but those named, gives a contact after each step: a session at work or known
+    only by its window becomes a recent contact. A name that the base does not know is refused, since it would leave
+    the session that the test meant alive.
+    """
+    with db.reading() as conn:
+        known = {row["agent_id"] for row in conn.execute("SELECT agent_id FROM agents")}
+    if unknown := sorted(set(agents) - known):
+        raise ValueError(f"unknown sessions: {unknown}")
     staying = [a["agent_id"] for a in db.list_agents() if a["agent_id"] not in agents]
     pass_time(clock, hours * 3600, *(functools.partial(db.touch_agent, a) for a in staying), *signs)

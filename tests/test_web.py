@@ -184,8 +184,9 @@ class SignInTest(WebTestCase):
 
     def test_a_browser_stays_signed_in_for_30_days(self) -> None:
         cookie = self.sign_in()
-        for days, status in ((29.9, 200), (0.2, 401)):
-            self.clock.advance(days * DAY)
+        start = self.clock()
+        for days, status in ((29.9, 200), (30.1, 401)):
+            self.clock.advance(start + days * DAY - self.clock())
             self.assertEqual(self.request("GET", "/web/state", cookie=cookie).status, status)
 
     def test_cookie_attributes(self) -> None:
