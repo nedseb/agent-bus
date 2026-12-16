@@ -16,7 +16,7 @@
 
 ## 2. The page
 
-- [ ] 2.1 `app.js` groups the sessions by `in_use`; `announced` reads `background`; `progress` and `stops` read
+- [x] 2.1 `app.js` groups the sessions by `in_use`; `announced` reads `background`; `progress` and `stops` read
   `waits_for`, and keep their checks on `missing`; the rules they replace are removed; verify with
   `tests/web/logic.test.mjs`, whose data gain the new facts and whose expected texts do not change, and with a search:
   `isActive` is gone, `client_open` is no longer paired with `reachable`, and `progress` and `stops` no longer read
@@ -26,7 +26,7 @@
 
 ## 3. Checks
 
-- [ ] 3.1 `GLOSSARY.md` gains **In use**: "Said of a session that is online, or whose client is open while it is
+- [x] 3.1 `GLOSSARY.md` gains **In use**: "Said of a session that is online, or whose client is open while it is
   reachable: the page lists it among the sessions in use, the others in the offline group. _Avoid_: Active, online";
   **Online** refers to it; the README does not change, since nothing visible does; `make ci` passes
 

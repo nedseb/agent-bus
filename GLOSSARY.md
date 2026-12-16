@@ -36,7 +36,13 @@ _Avoid_: Open
 
 **Online**:
 Said of a session that is open or, unless its client is closed, whose last contact is less than 15 minutes old.
+The page lists more sessions: see **In use**.
 _Avoid_: Active, connected
+
+**In use**:
+Said of a session that is online, or whose client is open while it is reachable: the page lists it among the sessions
+in use, the others in the offline group.
+_Avoid_: Active, online
 
 **Reachable**:
 Said of a session that is open, or whose last contact is less than 24 hours old: messages to a topic or to everyone are for it too.

@@ -122,14 +122,14 @@ export function who({ to, people, count }, names, agents, t, language) {
 export function progress({ pending }, names, agents, t, language) {
   const request = pending.at(-1);
   if (!request) return "";
-  const { total, answered, missing } = request;
-  if (request.to === USER) return t("waitingForYou");
+  const { total, answered, missing, waits_for: waitsFor } = request;
+  if (waitsFor === "user") return t("waitingForYou");
   const name = listPeople(missing, names, agents, language);
-  if (request.expects_reply === "everyone") {
+  if (waitsFor === "everyone") {
     return name ? t("repliesMissing", { answered, total, name }) : t("replies", { answered, total });
   }
   if (!name) return "";
-  return isGroup(request.to) ? t("waitingAnswer") : t("waitingFor", { name });
+  return waitsFor === "anyone" ? t("waitingAnswer") : t("waitingFor", { name });
 }
 
 /** Return the stops of a conversation: how many replies came, and { agent, text } for each one still missing. */
@@ -139,11 +139,11 @@ export function stops({ pending }, names, agents, t) {
   const missing = new Map();
   for (const request of pending) {
     if (!request.missing.length) continue;
-    if (request.expects_reply !== "everyone" && isGroup(request.to)) {
+    if (request.waits_for === "anyone") {
       missing.set("anyone", { agent: null, text: t("replyExpected") });
       continue;
     }
-    if (request.to === USER) {
+    if (request.waits_for === "user") {
       missing.set(USER, { agent: USER, text: t("replyExpectedFromYou") });
       continue;
     }
@@ -154,7 +154,7 @@ export function stops({ pending }, names, agents, t) {
   }
   const all = [...missing.values()];
   return {
-    answered: last.expects_reply === "everyone" ? last.answered : 1,
+    answered: last.waits_for === "everyone" ? last.answered : 1,
     missing: all.length > MAX_STOPS ? [{ agent: null, text: t("repliesExpected", { n: all.length }) }] : all,
   };
 }
@@ -309,7 +309,7 @@ export function announced(answer, to, data, t) {
   const wakeable = answer.recipients.filter((r) => r.wake);
   const woken = wakeable.map((r) => r.agent);
   const kept = answer.recipients.filter((r) => !r.wake).map(({ agent, reason }) => ({ agent, reason: t(`reason_${reason}`) }));
-  const background = wakeable.some((r) => r.background);
+  const { background } = answer;
   if (isGroup(to)) {
     const text = answer.recipients.length ? t("received", { n: answer.recipients.length }) : t("receivedByNobody");
     return { text, wake: wakeable.length ? t("wakeGroup", { n: wakeable.length }) : "", background, woken, kept };

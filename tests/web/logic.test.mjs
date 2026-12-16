@@ -141,16 +141,18 @@ test("who takes part in a conversation, in words", () => {
   assert.equal(say({ to: "#wiki", count: 2 }), "Claude to the group wiki, 2 messages");
 });
 
-const pending = (fields) => ({ request: 1, to: "codex@pc:c", expects_reply: "one", answered: 0, total: 1, missing: ["codex@pc:c"], ...fields });
+const pending = (fields) => ({ request: 1, to: "codex@pc:c", expects_reply: "one", answered: 0, total: 1, missing: ["codex@pc:c"], waits_for: "recipient", ...fields });
 const everyone = (answered, missing, total = answered + missing.length) =>
-  pending({ to: "#wiki", expects_reply: "everyone", answered, total, missing });
+  pending({ to: "#wiki", expects_reply: "everyone", answered, total, missing, waits_for: "everyone" });
+const anyone = (fields) => pending({ to: "#wiki", waits_for: "anyone", ...fields });
 
 test("what a conversation waits for, in words", () => {
   const say = (...list) => progress(conversation({ pending: list }), names, agents, t, "en");
   assert.equal(say(), "");
   assert.equal(say(pending()), "Waiting for Codex");
-  assert.equal(say(pending({ to: "user", missing: ["user"] })), "Waiting for your reply");
-  assert.equal(say(pending({ to: "#wiki", total: 3, missing: ["codex@pc:c", "claude@pc:b", "copilot-cli@pc:d"] })), "Waiting for an answer");
+  assert.equal(say(pending({ to: "user", missing: ["user"], waits_for: "user" })), "Waiting for your reply");
+  assert.equal(say(anyone({ total: 3, missing: ["codex@pc:c", "claude@pc:b", "copilot-cli@pc:d"] })), "Waiting for an answer");
+  assert.equal(say(pending({ waits_for: "anyone" })), "Waiting for an answer", "the server says who must reply");
   assert.equal(say(everyone(2, ["codex@pc:c"])), "2 of 3 replies, missing: Codex");
   assert.equal(say(everyone(0, ["codex@pc:c", "copilot-cli@pc:d"])), "0 of 2 replies, missing: Codex and Copilot");
   assert.equal(say(everyone(1, ["claude@pc:a", "claude@pc:b"])), "1 of 3 replies, missing: 2 Claude");
@@ -165,14 +167,16 @@ test("each missing reply has its stop", () => {
   assert.deepEqual(of(), { answered: 0, missing: [] });
   assert.deepEqual(of(pending()), { answered: 1, missing: [{ agent: "codex@pc:c", text: "Reply expected from Codex" }] }); // the question itself
   assert.deepEqual(of(everyone(2, ["codex@pc:c"])), { answered: 2, missing: [{ agent: "codex@pc:c", text: "Reply expected from Codex" }] });
-  assert.deepEqual(texts(pending({ to: "#wiki", total: 2, missing: ["codex@pc:c", "claude@pc:b"] })), ["A reply is expected"]);
+  assert.deepEqual(texts(anyone({ total: 2, missing: ["codex@pc:c", "claude@pc:b"] })), ["A reply is expected"]);
+  assert.deepEqual(texts(pending({ waits_for: "anyone" })), ["A reply is expected"], "the server says who must reply");
+  assert.deepEqual(of(pending({ expects_reply: "everyone", answered: 3 })).answered, 1, "the server says it is not for everyone");
   assert.deepEqual(texts(everyone(0, ["claude@pc:a", "claude@pc:b"])), ["Reply expected from Claude (web page)", "Reply expected from Claude (measures)"]);
   const many = Array.from({ length: 7 }, (_, i) => `codex@pc:${i}`);
   assert.deepEqual(of(everyone(1, many.slice(0, 5))).missing.length, 5);
   assert.deepEqual(of(everyone(0, many)), { answered: 0, missing: [{ agent: null, text: "7 replies expected" }] });
   assert.deepEqual(texts(pending({ to: "#wiki", total: 0, missing: [] })), []); // nobody received it
   assert.deepEqual(texts(pending(), everyone(0, ["codex@pc:c"])), ["Reply expected from Codex"]); // one stop per person
-  assert.deepEqual(of(pending({ to: "user", missing: ["user"] })).missing, [{ agent: "user", text: "Your reply is expected" }]);
+  assert.deepEqual(of(pending({ to: "user", missing: ["user"], waits_for: "user" })).missing, [{ agent: "user", text: "Your reply is expected" }]);
 });
 
 test("a subject is shown again only when it changes", () => {
@@ -328,7 +332,10 @@ test("the user can send again what nobody read", () => {
 
 test("the page says when a message will be read, and what the server can wake", () => {
   const one = (agent, wake, reason = "", background = false) => ({ key: `k-${agent}`, agent, wake, reason, background });
-  const say = (to, ...recipients) => announced({ recipients, nobody: !recipients.length }, to, bus, t);
+  const say = (to, ...recipients) => {
+    const background = recipients.some((r) => r.wake && r.background);
+    return announced({ recipients, nobody: !recipients.length, background }, to, bus, t);
+  };
   assert.deepEqual(Object.values(say("claude@pc:a", one("claude@pc:a", "", "working"))).slice(0, 2), [t("readWorking"), ""]);
   assert.deepEqual(Object.values(say("codex@pc:c", one("codex@pc:c", "yes"))).slice(0, 2), [t("readAway"), "Wake it now"]);
   assert.equal(say("vscode@pc:e", one("vscode@pc:e", "maybe")).wake, t("wakeMaybe"));
@@ -336,6 +343,8 @@ test("the page says when a message will be read, and what the server can wake", 
   const group = say("#wiki", one("claude@pc:b", "", "watching"), one("codex@pc:c", "yes", "", true), one("vscode@pc:e", "", "direct_only"));
   assert.deepEqual([group.text, group.wake, group.background], ["3 sessions will receive it.", "Wake the one that can be woken", true]);
   assert.deepEqual(group.woken, ["codex@pc:c"]);
+  const told = announced({ recipients: [one("codex@pc:c", "yes", "", true)], nobody: false, background: false }, "#wiki", bus, t);
+  assert.equal(told.background, false, "the server says whether a wake-up runs in the background");
   assert.deepEqual(group.kept, [
     { agent: "claude@pc:b", reason: t("reason_watching") },
     { agent: "vscode@pc:e", reason: t("reason_direct_only") },
