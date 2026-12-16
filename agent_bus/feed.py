@@ -119,6 +119,7 @@ def _session(
         "topics": topics.member_topics(conn, key),
         "last": last,
         "reachable": state.reachable,  # not absent
+        "in_use": state.in_use,  # listed among the sessions in use, not in the offline group
         "wake": state.wake,
         # A session at work, or its watcher, calls all the time: this would change without anything to show
         "last_seen": seen // 60 * 60 if state.activity not in ("working", "watching") else None,

@@ -2,14 +2,14 @@
 
 ## 1. The facts on the server
 
-- [ ] 1.1 `SessionState.in_use` and `in_use` for each session of `/web/state`; verify with tests that fail without it
+- [x] 1.1 `SessionState.in_use` and `in_use` for each session of `/web/state`; verify with tests that fail without it
   that a session at work, watching, idle or unreported is in use, an offline one is not, and one whose client is open
   is in use while it is reachable and not once it is absent
-- [ ] 1.2 `background` in the answer of `/web/recipients`; verify with tests that fail without it that it is true when
+- [x] 1.2 `background` in the answer of `/web/recipients`; verify with tests that fail without it that it is true when
   a session that can be woken would run in the background, false when only sessions that cannot be woken would, and
   false when nobody is reached, for a message being written and for a reminder; the test of `test_waking.py` that
   compares a whole answer gains `background`
-- [ ] 1.3 `waits_for` for each waiting request; verify with tests that fail without it the four values: a question to
+- [x] 1.3 `waits_for` for each waiting request; verify with tests that fail without it the four values: a question to
   the user, a request to a group that one reply answers, a request that everyone of a topic must answer, and a request
   to one session; and that a request sent to one session or to the user with `everyone` is stored as `one`; the test
   of `test_conversations.py` that compares a whole waiting request gains `waits_for`

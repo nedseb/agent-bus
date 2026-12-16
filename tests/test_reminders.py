@@ -238,6 +238,14 @@ class WakeTest(ReminderTestCase):
         self.assertEqual(self.pending(), [("codex@h:c", unread, True)])
         self.assertEqual(self.pending(reminders=False), [("codex@h:c", unread, False)])
 
+    def test_the_preview_says_whether_a_wake_up_runs_in_the_background(self) -> None:
+        self.add("claude@h:idle")
+        question = self.written("claude@h:idle", expects_reply="one")
+        preview = f"/web/recipients?remind={question}"
+        self.assertFalse(self.request("GET", preview, cookie=self.cookie).json["background"])
+        self.server.daemons.heard("h", "claude", self.clock(), reminders=True)
+        self.assertTrue(self.request("GET", preview, cookie=self.cookie).json["background"])
+
     def test_the_preview_says_who_cannot_be_woken_by_a_reminder(self) -> None:
         self.add("copilot-vscode@h:v")
         question = self.written("copilot-vscode@h:v", expects_reply="one")

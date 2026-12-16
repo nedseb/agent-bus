@@ -153,7 +153,9 @@ class WebPage:
                 to = query.get("to", [""])[0]
                 reply_to = _number(query["reply_to"][0]) if "reply_to" in query else None
                 found = self._recipients(to, reply_to)
-            return _json({"recipients": [r.as_dict() for r in found], "nobody": not found})
+            # Whether a wake-up runs a turn that the open window of a session does not show
+            background = any(r.background for r in found if r.wake)
+            return _json({"recipients": [r.as_dict() for r in found], "nobody": not found, "background": background})
         raise Refused(HTTPStatus.NOT_FOUND, "not_found")
 
     def _concerned(self, message: int) -> list[waking.Recipient]:

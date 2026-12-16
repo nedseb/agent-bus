@@ -62,6 +62,12 @@ class SessionState:
         return self.activity not in ("client_open", "offline")
 
     @property
+    def in_use(self) -> bool:
+        """Whether the page lists the session among those in use: an open client says little of a conversation, and
+        one that is silent for a day is no longer in use."""
+        return self.online or (self.activity == "client_open" and self.reachable)
+
+    @property
     def reachable(self) -> bool:
         """Whether agents can write to this session, and messages to a topic or to everyone are for it too."""
         return self.presence == "open" or self.silent <= REACHABLE_SECONDS

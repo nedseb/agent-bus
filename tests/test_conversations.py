@@ -153,9 +153,31 @@ class GroupsTest(ConversationTestCase):
                     "answered": 1,
                     "total": 3,
                     "missing": ["claude@h:d"],
+                    "waits_for": "everyone",
                 }
             ],
         )
+
+    def test_who_a_waiting_request_waits_for(self) -> None:
+        cases = [
+            ("codex@h:b", "user", "one", "user"),
+            ("claude@h:a", "#wiki", "one", "anyone"),
+            ("claude@h:a", "all", "one", "anyone"),
+            ("claude@h:a", "#wiki", "everyone", "everyone"),
+            ("claude@h:a", "codex@h:b", "one", "recipient"),
+        ]
+        for sender, target, expects, waits_for in cases:
+            with self.subTest(target=target, expects=expects):
+                request = self.ask(sender, target, expects_reply=expects)
+                (found,) = [c for c in self.show()["conversations"] if c["id"] == request]
+                self.assertEqual([p["waits_for"] for p in found["pending"]], [waits_for])
+
+    def test_everyone_is_one_for_a_single_recipient(self) -> None:
+        for target in ("codex@h:b", "user"):
+            with self.subTest(target=target):
+                self.assertEqual(
+                    self.db.send_message("claude@h:a", target, "x", expects_reply="everyone")["expects_reply"], "one"
+                )
 
     def test_a_late_reply_brings_its_conversation_up(self) -> None:
         old = self.send("claude@h:a", "codex@h:b")

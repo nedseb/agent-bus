@@ -128,7 +128,15 @@ class RecipientsTest(RecipientsTestCase):
     def test_a_target_that_reaches_nobody(self) -> None:
         self.db.join_topic("claude@h:a", "empty", create=True)
         self.db.leave_topic("claude@h:a", "empty")
-        self.assertEqual(self.announce("#empty"), {"recipients": [], "nobody": True})
+        self.assertEqual(self.announce("#empty"), {"recipients": [], "nobody": True, "background": False})
+
+    def test_whether_a_wake_up_runs_in_the_background(self) -> None:
+        self.add("claude@h:idle")
+        self.add("claude@h:busy", status="busy")
+        self.assertTrue(self.announce("claude@h:idle")["background"])
+        self.assertFalse(self.announce("codex@h:b")["background"], "Codex shows the turn in its window")
+        self.assertFalse(self.announce("claude@h:busy")["background"], "a session at work cannot be woken")
+        self.assertTrue(self.announce("#wiki")["background"])
 
     def test_a_reply_goes_to_its_author_even_under_a_shared_name(self) -> None:
         one, two = "aaaa1111-0000-4000-8000-000000000001", "aaaa1111-0000-5000-8000-000000000002"

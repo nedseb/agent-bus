@@ -411,6 +411,7 @@ class FeedTest(WebTestCase):
                 "claude@h:off": "offline",
             },
         )
+        self.assertEqual([name for name, s in sessions.items() if not s["in_use"]], ["claude@h:off"])
         self.assertEqual(sessions["antigravity@h:c"]["topics"], [])
         self.assertEqual(sessions["codex@h:b"]["topics"], ["wiki"])
         first = self.execute("SELECT registered_at FROM agents WHERE agent_id = 'claude@h:a'")[0][0]
