@@ -10,6 +10,7 @@ import urllib.request
 from typing import Any, TypedDict, Unpack
 
 from .config import load_config
+from .operations import SEND
 from .session_state import ONLINE_SECONDS
 from .titles import TITLE_HEADER
 from .user_waits import USER_WROTE_HEADER
@@ -236,22 +237,18 @@ class AgentBusClient:
         expects_reply: str = "",
         awaiting_user: bool = False,
     ) -> dict[str, Any]:
-        payload: dict[str, Any] = {
-            "from_agent": from_agent,
-            "to_agent": to_agent,
+        values = {
+            "to": to_agent,
             "body": body,
             "subject": subject,
-            "wake": bool(wake),
-            "client_type": client_type,
-            "hostname": hostname,
-            "repo": repo,
+            "reply_to": reply_to,
+            "wake": wake,
             "topic": topic,
             "expects_reply": expects_reply,
             "awaiting_user": awaiting_user,
         }
-        if reply_to is not None:
-            payload["reply_to"] = reply_to
-        res = self._request("POST", "/api/messages", body=payload)
+        sender = {"from_agent": from_agent, "client_type": client_type, "hostname": hostname, "repo": repo}
+        res = self._request("POST", SEND.route, body={**sender, **SEND.payload(values)})
         msg = res.get("message", res)
         if isinstance(msg, dict) and res.get("warning"):
             msg = dict(msg)
