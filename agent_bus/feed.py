@@ -7,7 +7,6 @@ answer lets the server reply "not modified".
 from __future__ import annotations
 
 import sqlite3
-import time
 from collections.abc import Iterable
 from typing import Any
 
@@ -173,14 +172,13 @@ def _messages_to_user(found: Iterable[Conversation]) -> list[dict[str, Any]]:
 
 
 def state(
-    conn: sqlite3.Connection, view: View, opened: int | None, limit: int, archived: bool = True
+    conn: sqlite3.Connection, view: View, opened: int | None, limit: int, now: float, archived: bool = True
 ) -> dict[str, Any]:
     """Return everything the page shows: the conversations of a view, and the messages of the `opened` one.
 
     Finished conversations are limited in number; those where something is expected are all there.
     Without `archived`, the archived conversations are only counted.
     """
-    now = time.time()
     agents, sessions = _sessions(conn, now)
     reading = lifetime.Reading(conn, now)
     found = conversations.every(conn, now, reading)

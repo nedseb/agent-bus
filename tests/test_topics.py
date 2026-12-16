@@ -25,6 +25,7 @@ from agent_bus.topics import UnknownTopic, normalize_topic
 from agent_bus.wake_daemon import DEFAULT_ALLOWED_TOOLS
 from agent_bus.wake_text import build_wake_prompt, queued_message_ids
 from agent_bus.watch import format_messages, watch_once
+from tests.clock import Clock
 from tests.sessions import SessionServer, session_id
 
 DAY = 86400.0
@@ -75,11 +76,14 @@ CREATE TABLE wake_notes (
 class TopicTestCase(unittest.TestCase):
     """A temporary database, and short helpers to act as several sessions."""
 
+    START: float | None = None  # when the clock starts: the computer's time by default
+
     def setUp(self) -> None:
         tmpdir = tempfile.TemporaryDirectory()
         self.addCleanup(tmpdir.cleanup)
         self.base = Path(tmpdir.name)
-        self.db = AgentBusDB(self.base / "bus.db")
+        self.clock = Clock(self.START)
+        self.db = AgentBusDB(self.base / "bus.db", clock=self.clock)
 
     def session(self, agent_id: str, sid: str = "", repo: str = "steamicc", status: str = "") -> None:
         client_type = agent_id.split("@", 1)[0]
@@ -175,12 +179,11 @@ class TopicMembershipTest(TopicTestCase):
         self.session("claude@h:1", "s1")
         self.db.join_topic("claude@h:1", "wiki", create=True)
         self.assertIn("wiki", [t["name"] for t in self.db.list_topics()])
-        later = time.time() + 31 * DAY
-        with mock.patch("agent_bus.db.time.time", return_value=later):
-            self.session("claude@h:2", "s2", repo="cours")
-            self.assertEqual([t["name"] for t in self.db.list_topics()], ["cours"])
-            self.assertEqual(self.db.join_topic("claude@h:2", "wiki"), ["wiki"])
-            self.assertEqual(self.members("wiki"), ["claude@h:2"])
+        self.clock.advance(31 * DAY)
+        self.session("claude@h:2", "s2", repo="cours")
+        self.assertEqual([t["name"] for t in self.db.list_topics()], ["cours"])
+        self.assertEqual(self.db.join_topic("claude@h:2", "wiki"), ["wiki"])
+        self.assertEqual(self.members("wiki"), ["claude@h:2"])
 
     def test_two_sessions_create_the_same_topic(self) -> None:
         self.session("claude@h:1", "s1")
@@ -539,7 +542,7 @@ class TopicServerTestCase(TopicTestCase):
 
     def setUp(self) -> None:
         super().setUp()
-        httpd = AgentBusHTTPServer(("127.0.0.1", 0), db=self.db, token="test-token")
+        httpd = self.httpd = AgentBusHTTPServer(("127.0.0.1", 0), db=self.db, token="test-token")
         thread = threading.Thread(target=httpd.serve_forever, daemon=True)
         thread.start()
         self.addCleanup(thread.join, 2.0)

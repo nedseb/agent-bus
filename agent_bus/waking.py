@@ -68,7 +68,7 @@ def recipients(
     """
     group = to == "all" or to.startswith("#")
     if group:
-        target = to if to == "all" else f"#{topics.require_topic(conn, to)}"
+        target = to if to == "all" else f"#{topics.require_topic(conn, to, now)}"
         keys = list(topics.recipients(conn, target, topics.agent_key(conn, USER), now))
     else:
         keys = [topics.agent_key(conn, address.find_recipient(conn, to, now, reply_to))]

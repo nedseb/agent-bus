@@ -53,6 +53,8 @@ class WaitTestCase(test_web.WebTestCase):
         return [wait["question"] for wait in self.waiting()["waits"]]
 
     def hook(self, client: str, event: str, agent: str = "", **payload: Any) -> None:
+        """Run a hook a second after the step before it."""
+        self.clock.advance(1)
         payload = {"hook_event_name": event, "session_id": SID, **payload}
         run_hook(payload, client_type=client, config_path=str(self.config))
 

@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import re
 import sqlite3
-import time
 import unicodedata
 from typing import Any
 
@@ -51,11 +50,11 @@ def agent_key(conn: sqlite3.Connection, agent_id: str) -> str:
     return str(row["session_key"]) if row else agent_id
 
 
-def require_topic(conn: sqlite3.Connection, name: str) -> str:
+def require_topic(conn: sqlite3.Connection, name: str, now: float) -> str:
     """Return the canonical name of an existing topic, or raise UnknownTopic."""
     topic = normalize_topic(name)
     if conn.execute("SELECT 1 FROM topics WHERE name = ?", (topic,)).fetchone() is None:
-        raise UnknownTopic(topic, [str(t["name"]) for t in list_topics(conn, time.time())])
+        raise UnknownTopic(topic, [str(t["name"]) for t in list_topics(conn, now)])
     return topic
 
 
@@ -115,13 +114,13 @@ def join(conn: sqlite3.Connection, session_key: str, name: str, create: bool, no
         return
     if create:
         _create(conn, topic, now)
-    require_topic(conn, topic)
+    require_topic(conn, topic, now)
     _set(conn, session_key, topic, "member", "agent", now)
     _leave_folder(conn, session_key, topic, now)
 
 
 def leave(conn: sqlite3.Connection, session_key: str, name: str, now: float) -> None:
-    topic = require_topic(conn, name)
+    topic = require_topic(conn, name, now)
     choice = _user_choice(conn, session_key, topic)
     if choice == "member":
         raise ValueError(f"The user placed this session in #{topic}.")
@@ -258,12 +257,14 @@ def absent_of(conn: sqlite3.Connection, message_id: int) -> list[dict[str, Any]]
     return sorted(found.values(), key=lambda a: str(a["agent"]))
 
 
-def message_topic(conn: sqlite3.Connection, explicit: str, reply_to: int | None, sender_key: str, target: str) -> str:
+def message_topic(
+    conn: sqlite3.Connection, explicit: str, reply_to: int | None, sender_key: str, target: str, now: float
+) -> str:
     """Return the topic a message is filed under, or ''. It never decides who receives the message."""
     if target.startswith("#"):
         return target[1:]
     if explicit:
-        return require_topic(conn, explicit)
+        return require_topic(conn, explicit, now)
     if reply_to is not None:
         parent = conn.execute("SELECT topic FROM messages WHERE id = ?", (reply_to,)).fetchone()
         if parent and parent["topic"]:

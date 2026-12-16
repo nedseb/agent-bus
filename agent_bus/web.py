@@ -10,7 +10,6 @@ import hashlib
 import json
 import secrets
 import threading
-import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from email.message import Message
@@ -99,7 +98,7 @@ class WebPage:
 
     def create_link(self) -> str:
         """Return a code that signs one browser in."""
-        code, now = secrets.token_urlsafe(32), time.time()
+        code, now = secrets.token_urlsafe(32), self.db.clock()
         with self._lock:
             self._links = {key: expiry for key, expiry in self._links.items() if expiry >= now}
             self._links[_hash(code)] = now + LINK_SECONDS
@@ -107,7 +106,7 @@ class WebPage:
 
     def sign_out_all(self) -> int:
         with self.db.transaction() as conn:
-            conn.execute("DELETE FROM web_sessions WHERE expires_at < ?", (time.time(),))
+            conn.execute("DELETE FROM web_sessions WHERE expires_at < ?", (self.db.clock(),))
             return conn.execute("DELETE FROM web_sessions").rowcount
 
     # Called by browsers
@@ -141,7 +140,7 @@ class WebPage:
             limit = _number(query["limit"][0]) if "limit" in query else feed.FINISHED
             archived = _number(query["archived"][0]) != 0 if "archived" in query else True
             with self.db.reading() as conn:
-                response = _json(feed.state(conn, view, opened, limit, archived))
+                response = _json(feed.state(conn, view, opened, limit, self.db.clock(), archived))
             tag = f'"{hashlib.sha256(response.body).hexdigest()[:32]}"'
             if headers.get("If-None-Match") == tag:
                 response = Response(HTTPStatus.NOT_MODIFIED)
@@ -160,7 +159,7 @@ class WebPage:
     def _concerned(self, message: int) -> list[waking.Recipient]:
         try:
             with self.db.reading() as conn:
-                return waking.for_reminder(conn, message, time.time(), self.daemons)
+                return waking.for_reminder(conn, message, self.db.clock(), self.daemons)
         except lifetime.NotRemindable as exc:
             raise Refused(HTTPStatus.NOT_FOUND if exc.code == "not_found" else HTTPStatus.CONFLICT, exc.code) from None
 
@@ -170,7 +169,7 @@ class WebPage:
         if type(number) is not int or not isinstance(sessions, list) or not isinstance(wake, list):
             raise Refused(HTTPStatus.BAD_REQUEST, "bad_request")
         found = self._concerned(number)
-        now = time.time()
+        now = self.db.clock()
         with self._lock:
             self._reminded = {key: at for key, at in self._reminded.items() if now - at < REMIND_SECONDS}
             if number in self._reminded:
@@ -196,7 +195,7 @@ class WebPage:
             raise Refused(HTTPStatus.NOT_FOUND, "unknown_recipient")
         try:
             with self.db.reading() as conn:
-                return waking.recipients(conn, to, time.time(), self.daemons, reply_to)
+                return waking.recipients(conn, to, self.db.clock(), self.daemons, reply_to)
         except topics.UnknownTopic:
             raise Refused(HTTPStatus.NOT_FOUND, "unknown_topic") from None
         except address.SharedAddress:
@@ -218,7 +217,7 @@ class WebPage:
         if path == "/web/seen":
             view, last = self._view(body.get("view")), _number(body.get("last"))
             with self.db.transaction() as conn:
-                feed.mark_seen(conn, view, last, time.time(), archived=body.get("archived") is not False)
+                feed.mark_seen(conn, view, last, self.db.clock(), archived=body.get("archived") is not False)
             return _json({})
         if path == "/web/hide":
             wait, reply = body.get("wait"), body.get("reply")
@@ -243,7 +242,7 @@ class WebPage:
             if type(number) is not int:
                 raise Refused(HTTPStatus.BAD_REQUEST, "bad_request")
             with self.db.transaction() as conn:
-                lifetime.close_conversation(conn, number, time.time())
+                lifetime.close_conversation(conn, number, self.db.clock())
             return _json({})
         raise Refused(HTTPStatus.NOT_FOUND, "not_found")
 
@@ -305,7 +304,7 @@ class WebPage:
             raise Refused(HTTPStatus.BAD_REQUEST, "bad_request")
         try:
             with self.db.reading() as conn:
-                return kind, topics.require_topic(conn, value)
+                return kind, topics.require_topic(conn, value, self.db.clock())
         except topics.UnknownTopic:
             raise Refused(HTTPStatus.NOT_FOUND, "unknown_topic") from None
         except ValueError:
@@ -329,12 +328,12 @@ class WebPage:
             secret = _hash(cookie.value)
             with self.db.reading() as conn:
                 row = conn.execute("SELECT expires_at FROM web_sessions WHERE secret_hash = ?", (secret,)).fetchone()
-            if row is not None and float(row["expires_at"]) >= time.time():
+            if row is not None and float(row["expires_at"]) >= self.db.clock():
                 return secret
         raise Refused(HTTPStatus.UNAUTHORIZED, "signed_out")
 
     def _login(self, code: str, headers: Message) -> Response:
-        now = time.time()
+        now = self.db.clock()
         with self._lock:
             expiry = self._links.pop(_hash(code), 0.0)
         if expiry < now:

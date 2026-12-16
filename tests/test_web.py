@@ -20,6 +20,7 @@ from agent_bus import open_page
 from agent_bus.client import AgentBusClient
 from agent_bus.db import AgentBusDB
 from agent_bus.server import AgentBusHTTPServer
+from tests.clock import Clock
 from tests.sessions import session_id
 
 DAY = 86400.0
@@ -46,7 +47,8 @@ class WebTestCase(unittest.TestCase):
         tmpdir = tempfile.TemporaryDirectory()
         self.addCleanup(tmpdir.cleanup)
         self.base = Path(tmpdir.name)
-        self.db = AgentBusDB(self.base / "bus.db")
+        self.clock = Clock()
+        self.db = AgentBusDB(self.base / "bus.db", clock=self.clock)
         self.log = io.StringIO()
         redirect = contextlib.redirect_stderr(self.log)
         redirect.__enter__()
@@ -68,7 +70,7 @@ class WebTestCase(unittest.TestCase):
     def restart(self) -> None:
         self.server.shutdown()
         self.server.server_close()
-        self.db = AgentBusDB(self.base / "bus.db")
+        self.db = AgentBusDB(self.base / "bus.db", clock=self.clock)
         self.start(self.port)
 
     def request(
@@ -166,8 +168,8 @@ class SignInTest(WebTestCase):
     def test_a_link_expires_after_five_minutes(self) -> None:
         for delay, status in ((299, 200), (301, 403)):
             code = self.code()
-            with mock.patch("agent_bus.web.time.time", return_value=time.time() + delay):
-                self.assertEqual(self.request("POST", "/web/login", {"code": code}).status, status)
+            self.clock.advance(delay)
+            self.assertEqual(self.request("POST", "/web/login", {"code": code}).status, status)
 
     def test_a_restart_cancels_links_and_keeps_browsers(self) -> None:
         cookie, code = self.sign_in(), self.code()
@@ -177,9 +179,9 @@ class SignInTest(WebTestCase):
 
     def test_a_browser_stays_signed_in_for_30_days(self) -> None:
         cookie = self.sign_in()
-        for days, status in ((29.9, 200), (30.1, 401)):
-            with mock.patch("agent_bus.web.time.time", return_value=time.time() + days * DAY):
-                self.assertEqual(self.request("GET", "/web/state", cookie=cookie).status, status)
+        for days, status in ((29.9, 200), (0.2, 401)):
+            self.clock.advance(days * DAY)
+            self.assertEqual(self.request("GET", "/web/state", cookie=cookie).status, status)
 
     def test_cookie_attributes(self) -> None:
         local = self.request("POST", "/web/login", {"code": self.code()}).headers["Set-Cookie"]

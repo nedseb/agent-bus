@@ -2,16 +2,16 @@
 
 ## 1. The clock
 
-- [ ] 1.1 `tests/clock.py` with `Clock` (`__call__`, `advance`); `AgentBusDB` takes `clock=time.time` and calls it
+- [x] 1.1 `tests/clock.py` with `Clock` (`__call__`, `advance`); `AgentBusDB` takes `clock=time.time` and calls it
   wherever it read `time.time()`; verify with tests that fail without it that a session recorded by the base has the
   clock's time as its last contact, and is absent, no longer receiving a message sent to `all`, once the clock moves
   25 hours, with no SQL
-- [ ] 1.2 `server.py` and `web.py` read the base's clock; `require_topic` and `feed.state` receive `now` from their
+- [x] 1.2 `server.py` and `web.py` read the base's clock; `require_topic` and `feed.state` receive `now` from their
   callers; verify with tests that fail without it that a link to the page expires and a signed-in browser is signed
   out when the base's clock moves, that `watching_at` takes the base's clock after a watch request, that a wake daemon
   heard by the server is no longer counted once the clock moves 61 seconds, and that the error for an unknown topic
   lists the topics read at the base's clock
-- [ ] 1.3 The helper that moves the clock by more than a day in steps shorter than `REACHABLE_SECONDS`, with the signs
+- [x] 1.3 The helper that moves the clock by more than a day in steps shorter than `REACHABLE_SECONDS`, with the signs
   of life it is given; verify with a test that fails without it that a session kept alive through 25 hours is never
   absent and notes no missed message
 

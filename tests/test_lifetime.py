@@ -22,6 +22,7 @@ from agent_bus.identity import short_hostname
 from agent_bus.server import erase_regularly
 from agent_bus.user import USER
 from tests import test_topics
+from tests.clock import Clock
 from tests.sessions import SessionServer
 
 A, B, C = "claude@h:aaaaaaaa", "claude@h:bbbbbbbb", "claude@h:cccccccc"
@@ -33,15 +34,20 @@ DAY = 86400.0
 class LifetimeTest(unittest.TestCase):
     """The clock starts on a Friday evening; `later` moves it."""
 
+    @property
+    def now(self) -> float:
+        return self.clock()
+
+    @now.setter
+    def now(self, value: float) -> None:
+        self.clock.advance(value - self.clock())
+
     def setUp(self) -> None:
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.path = Path(folder.name) / "bus.db"
-        self.now = FRIDAY
-        clock = mock.patch("time.time", side_effect=lambda: self.now)
-        clock.start()
-        self.addCleanup(clock.stop)
-        self.db = AgentBusDB(self.path)
+        self.clock = Clock(FRIDAY)
+        self.db = AgentBusDB(self.path, clock=self.clock)
         for name in (A, B, C):
             self.contact(name)
         self.now += 1
@@ -68,7 +74,7 @@ class LifetimeTest(unittest.TestCase):
 
     def state(self, number: int) -> Any:
         with self.db.reading() as conn:
-            return feed.state(conn, ("all", ""), number, 50)
+            return feed.state(conn, ("all", ""), number, 50, self.now)
 
     def group(self, number: int) -> str:
         found = self.state(number)["open"]
@@ -523,7 +529,7 @@ class UpdateTest(LifetimeTest):
             conn.execute("DELETE FROM conversations")
             conn.execute("UPDATE messages SET conversation = 0, told = 0")
         conn.close()
-        self.db = AgentBusDB(self.path)
+        self.db = AgentBusDB(self.path, clock=self.clock)
 
     def test_messages_get_their_conversation(self) -> None:
         first = self.send(A, B)
@@ -547,7 +553,7 @@ class UpdateTest(LifetimeTest):
     def test_second_start_changes_nothing(self) -> None:
         number = self.send(A, B)
         self.later(25)
-        self.db = AgentBusDB(self.path)
+        self.db = AgentBusDB(self.path, clock=self.clock)
         self.assertEqual([m["id"] for m in self.db.take_unread(A)], [number])
 
 

@@ -8,7 +8,6 @@ import json
 import sqlite3
 import sys
 import threading
-import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
@@ -211,7 +210,7 @@ class AgentBusHandler(BaseHTTPRequestHandler):
             if cwd:
                 meta_update["cwd"] = cwd
             if qs.get("watching", ["0"])[0] in ("1", "true", "yes"):
-                meta_update["watching_at"] = time.time()
+                meta_update["watching_at"] = self.server.db.clock()
             touch = qs.get("touch", ["1"])[0] not in ("0", "false", "no")
             if touch:
                 agent_id = self._contact(agent_id, {name: values[0] for name, values in qs.items()}, meta_update)
@@ -256,7 +255,7 @@ class AgentBusHandler(BaseHTTPRequestHandler):
             wake_client = qs.get("client_type", [""])[0].strip() or None
             reminders = qs.get("reminders", ["0"])[0] in ("1", "true", "yes")
             if wake_client:
-                self.server.daemons.heard(hostname, wake_client, time.time(), reminders=reminders)
+                self.server.daemons.heard(hostname, wake_client, self.server.db.clock(), reminders=reminders)
             pending = self.server.db.fetch_wake_pending(
                 hostname=hostname,
                 grace_seconds=grace,

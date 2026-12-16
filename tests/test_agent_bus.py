@@ -34,6 +34,7 @@ from agent_bus.watch import (
     _watcher_pid_file,
     watch_once,
 )
+from tests.clock import Clock
 from tests.sessions import SessionServer
 
 
@@ -47,7 +48,8 @@ class TestAgentBus(unittest.TestCase):
         self.base = Path(self.tmpdir.name)
         self.db_path = self.base / "bus.db"
         self.token = "test-secret-token-1234567890"
-        self.db = AgentBusDB(self.db_path)
+        self.clock = Clock()
+        self.db = AgentBusDB(self.db_path, clock=self.clock)
         self.httpd = AgentBusHTTPServer(("127.0.0.1", 0), db=self.db, token=self.token)
         self.port = self.httpd.server_address[1]
         self.url = f"http://127.0.0.1:{self.port}"
@@ -753,11 +755,11 @@ class TestAgentBus(unittest.TestCase):
         ids = [self.db.send_message(from_agent="a", to_agent="b", body=str(n))["id"] for n in range(2)]
         self.assertEqual(self.db.claim_messages("b", ids[:1])[1], ids[:1])
         self.assertEqual(self.db.claim_messages("b", ids)[1], ids[1:])
-        with mock.patch("agent_bus.db.time.time", return_value=time.time() + 3600):
-            self.assertEqual(self.db.claim_messages("b", ids)[1], ids)
+        self.clock.advance(3600)
+        self.assertEqual(self.db.claim_messages("b", ids)[1], ids)
         self.db.mark_read("b", ids)
-        with mock.patch("agent_bus.db.time.time", return_value=time.time() + 7200):
-            self.assertEqual(self.db.claim_messages("b", ids)[1], [])
+        self.clock.advance(3600)
+        self.assertEqual(self.db.claim_messages("b", ids)[1], [])
 
     def test_failed_wake_only_keeps_answered_messages(self) -> None:
         def send(sender: str, to: str, **extra: int) -> int:

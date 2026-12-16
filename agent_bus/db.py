@@ -7,7 +7,7 @@ import sqlite3
 import threading
 import time
 from collections import Counter
-from collections.abc import Collection, Iterator
+from collections.abc import Callable, Collection, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from typing import Any
@@ -36,7 +36,9 @@ def _normalize_target(to_agent: str) -> str:
 class AgentBusDB:
     """Thread-safe SQLite store for agents, messages, and per-agent read receipts."""
 
-    def __init__(self, db_path: str | Path) -> None:
+    def __init__(self, db_path: str | Path, clock: Callable[[], float] = time.time) -> None:
+        """`clock` gives the time in seconds: the bus's server, its page and its rules read it through the base."""
+        self.clock = clock
         self.db_path = Path(db_path).expanduser()
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
@@ -279,7 +281,7 @@ class AgentBusDB:
             conn.execute("CREATE INDEX IF NOT EXISTS idx_messages_topic ON messages(topic, created_at)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(conversation)")
             address.give_addresses(conn)
-            lifetime.file_existing(conn, time.time())
+            lifetime.file_existing(conn, self.clock())
 
     def register_agent(
         self,
@@ -293,7 +295,7 @@ class AgentBusDB:
         process: str = "",
     ) -> dict[str, Any]:
         """Save the folder and the task of a session, and return what the bus knows of it."""
-        now = time.time()
+        now = self.clock()
         with self._lock, self._connect() as conn:
             name = self._touch(conn, now, agent_id, client_type, hostname, repo, metadata, status)
             if task:
@@ -323,7 +325,7 @@ class AgentBusDB:
         empty `title` makes the bus forget the title of the session. `user_wrote` says how many seconds ago the
         user wrote to it: what it was waiting for then ends. `process` is the one of its client, if it is known.
         """
-        now = time.time()
+        now = self.clock()
         with self._lock, self._connect() as conn:
             name = self._touch(conn, now, agent_id, client_type, hostname, repo, metadata_update, status)
             key = topics.agent_key(conn, name)
@@ -344,12 +346,12 @@ class AgentBusDB:
     def sign_of_life(self, process: str) -> None:
         """Record that a client runs. It is not a contact of its sessions."""
         with self._lock, self._connect() as conn:
-            presence.sign(conn, process, time.time())
+            presence.sign(conn, process, self.clock())
 
     def link_session(self, process: str, session_id: str) -> None:
         """Record the conversation that a client shows, which the bus may not know yet."""
         with self._lock, self._connect() as conn:
-            presence.link(conn, process, session_id, time.time())
+            presence.link(conn, process, session_id, self.clock())
 
     def own_address(self, agent_id: str, session_id: str = "") -> str:
         """Return the address of a session that calls, without recording a contact."""
@@ -407,7 +409,7 @@ class AgentBusDB:
     def set_user_wait(self, agent_id: str, question: str) -> None:
         """Report the decision of its user that blocks a known session, or end the report with an empty question."""
         with self._lock, self._connect() as conn:
-            key, now = topics.agent_key(conn, agent_id), time.time()
+            key, now = topics.agent_key(conn, agent_id), self.clock()
             with lifetime.answer_of_user(conn, key, now):
                 if question:
                     user_waits.report(conn, key, agent_id, question, now)
@@ -416,7 +418,7 @@ class AgentBusDB:
 
     def list_agents(self, online_only: bool = False) -> list[dict[str, Any]]:
         """List the sessions that are not absent, each one under its address, with the title of its conversation."""
-        now = time.time()
+        now = self.clock()
         with self._lock, self._connect() as conn:
             names: dict[str, sqlite3.Row] = {}
             for row in conn.execute("SELECT * FROM agents ORDER BY last_seen DESC, registered_at DESC").fetchall():
@@ -440,26 +442,26 @@ class AgentBusDB:
 
     def list_topics(self) -> list[dict[str, Any]]:
         with self._lock, self._connect() as conn:
-            return topics.list_topics(conn, time.time())
+            return topics.list_topics(conn, self.clock())
 
     def join_topic(self, agent_id: str, topic: str, create: bool = False) -> list[str]:
         """Follow a topic and return those now followed; raise UnknownTopic unless it exists or `create` is set."""
         with self._lock, self._connect() as conn:
             key = topics.agent_key(conn, agent_id)
-            topics.join(conn, key, topic, create, time.time())
+            topics.join(conn, key, topic, create, self.clock())
             return topics.member_topics(conn, key)
 
     def leave_topic(self, agent_id: str, topic: str) -> list[str]:
         with self._lock, self._connect() as conn:
             key = topics.agent_key(conn, agent_id)
-            topics.leave(conn, key, topic, time.time())
+            topics.leave(conn, key, topic, self.clock())
             return topics.member_topics(conn, key)
 
     def set_topic_by_user(self, agent_id: str, topic: str, member: bool | None) -> list[str]:
         """Place (True) or remove (False) a session for the user; None lets the agent decide again."""
         with self._lock, self._connect() as conn:
             key = topics.agent_key(conn, agent_id)
-            topics.set_by_user(conn, key, topic, member, time.time())
+            topics.set_by_user(conn, key, topic, member, self.clock())
             return topics.member_topics(conn, key)
 
     def check_recipient_warning(self, to_agent: str, from_agent: str = "", reply_to: int | None = None) -> str:
@@ -467,7 +469,7 @@ class AgentBusDB:
 
         What does not exist is left to `send_message`, which refuses it.
         """
-        now = time.time()
+        now = self.clock()
         try:
             target = _normalize_target(to_agent)
         except ValueError:
@@ -482,7 +484,7 @@ class AgentBusDB:
         if target.startswith("#"):
             with self._lock, self._connect() as conn:
                 try:
-                    topics.require_topic(conn, target)
+                    topics.require_topic(conn, target, now)
                 except topics.UnknownTopic:
                     return ""
                 if topics.recipients(conn, target, topics.agent_key(conn, from_agent), now):
@@ -526,7 +528,7 @@ class AgentBusDB:
         `wake_keys` are the session keys of recipients to wake, that `waking` announced to the user: it is for the
         user, never for agents. A key that is not a recipient is ignored.
         """
-        now = time.time()
+        now = self.clock()
         target = _normalize_target(to_agent)
         is_group = target == "all" or target.startswith("#")
         if wake and is_group:
@@ -540,14 +542,14 @@ class AgentBusDB:
         wake_flag = 1 if wake else 0
         with self._lock, self._connect() as conn:
             if is_group and target != "all":
-                topics.require_topic(conn, target)
+                topics.require_topic(conn, target, now)
             elif not is_group and target != USER:
                 target = address.find_recipient(conn, target, now, reply_to)
             conversation = lifetime.conversation_of(conn, reply_to)
             if conversation is None and not is_group and USER not in (target, from_agent):
                 self._refuse_absent(conn, target, now)
             sender_key = topics.agent_key(conn, from_agent)
-            filed_under = topics.message_topic(conn, topic, reply_to, sender_key, target)
+            filed_under = topics.message_topic(conn, topic, reply_to, sender_key, target, now)
             cur = conn.execute(
                 """
                 INSERT INTO messages (
@@ -603,12 +605,12 @@ class AgentBusDB:
     def settle(self, message_id: int) -> bool:
         """Close a question of the user. Return False if there is no such question."""
         with self._lock, self._connect() as conn:
-            return lifetime.settle(conn, message_id, time.time())
+            return lifetime.settle(conn, message_id, self.clock())
 
     def close_request(self, message_id: int) -> bool:
         """Stop waiting for replies to a request. Return False if there is no such request."""
         with self._lock, self._connect() as conn:
-            return lifetime.close_request(conn, message_id, time.time())
+            return lifetime.close_request(conn, message_id, self.clock())
 
     def fetch_wake_pending(
         self,
@@ -630,7 +632,7 @@ class AgentBusDB:
         - Never wakes sessions older than `max_idle_age_seconds` (default 24h).
         - Targets `status='idle'` (after `grace_seconds`) or `status='busy'` (after `busy_ttl_seconds`).
         """
-        now = time.time()
+        now = self.clock()
         idle_cutoff = now - max(0.0, grace_seconds)
         with self._lock, self._connect() as conn:
             agent_rows = conn.execute(
@@ -675,7 +677,7 @@ class AgentBusDB:
 
         A message that is already read, or reserved by a claim that has not expired, is left out.
         """
-        now = time.time()
+        now = self.clock()
         expires = now + max(1.0, ttl_seconds)
         claimed: list[int] = []
         with self._lock, self._connect() as conn:
@@ -711,7 +713,7 @@ class AgentBusDB:
         to the same sender.
         """
         answered: list[int] = []
-        now = time.time()
+        now = self.clock()
         with self._lock, self._connect() as conn:
             if only_if_no_reply_since is not None:
                 for mid in message_ids:
@@ -744,14 +746,14 @@ class AgentBusDB:
     def mark_read(self, agent_id: str, message_ids: list[int]) -> int:
         if not message_ids:
             return 0
-        now = time.time()
+        now = self.clock()
         with self._lock, self._connect() as conn:
             self._write_reads(conn, agent_id, [int(mid) for mid in message_ids], now)
         return len(message_ids)
 
     def mark_reserved_read(self, agent_id: str, message_ids: list[int]) -> int:
         """Mark as read the messages that a wake-up reserved for this session, under any of its names."""
-        now = time.time()
+        now = self.clock()
         with self._lock, self._connect() as conn:
             key = topics.agent_key(conn, agent_id)
             count = 0
@@ -779,7 +781,7 @@ class AgentBusDB:
 
         A reminder that no longer waits for this session (`lifetime._REMINDED`) is left out.
         """
-        now = time.time()
+        now = self.clock()
         expires = now + max(1.0, ttl_seconds)
         claimed: list[int] = []
         with self._lock, self._connect() as conn:
@@ -813,7 +815,7 @@ class AgentBusDB:
     def remind(self, message_id: int, keys: set[str], wake_keys: set[str]) -> int:
         """Remind sessions of a question of the user; raise lifetime.NotRemindable when it cannot be."""
         with self._lock, self._connect() as conn:
-            return lifetime.remind(conn, message_id, keys, wake_keys, time.time())
+            return lifetime.remind(conn, message_id, keys, wake_keys, self.clock())
 
     @staticmethod
     def _write_reads(conn: sqlite3.Connection, agent_id: str, message_ids: list[int], now: float) -> None:
@@ -843,7 +845,7 @@ class AgentBusDB:
         since_ts: float,
     ) -> dict[str, Any]:
         """Record a summary of a background wake turn so the interactive session is notified next turn."""
-        now = time.time()
+        now = self.clock()
         with self._lock, self._connect() as conn:
             replies = conn.execute(
                 "SELECT id, to_agent, subject, body FROM messages WHERE from_agent = ? AND created_at >= ? ORDER BY id ASC",
@@ -892,7 +894,7 @@ class AgentBusDB:
         mark_read: bool = True,
         limit: int = 50,
     ) -> list[dict[str, Any]]:
-        now = time.time()
+        now = self.clock()
         with self._lock, self._connect() as conn:
             rows = lifetime.Reading(conn, now).inbox(agent_id, topics.agent_key(conn, agent_id), limit)
             if mark_read and rows:
@@ -911,7 +913,7 @@ class AgentBusDB:
 
         They were sent while it was away, or their conversation was archived before it read them.
         """
-        now = time.time()
+        now = self.clock()
         with self._lock, self._connect() as conn:
             key = topics.agent_key(conn, agent_id)
             rows = lifetime.Reading(conn, now).missed(agent_id, key)
@@ -930,7 +932,7 @@ class AgentBusDB:
 
     def take_unread(self, agent_id: str, keep: bool = False) -> list[dict[str, Any]]:
         """Return the messages of this session that were archived without a reader or the expected replies, only once."""
-        now = time.time()
+        now = self.clock()
         with self._lock, self._connect() as conn:
             reading = lifetime.Reading(conn, now)
             rows = reading.archived_untold(agent_id, topics.agent_key(conn, agent_id))
@@ -946,7 +948,7 @@ class AgentBusDB:
     def erase(self, days: float) -> None:
         """Erase the conversations and the sessions without any activity for `days`; 0 keeps everything."""
         with self._lock, self._connect() as conn:
-            lifetime.erase(conn, days, time.time())
+            lifetime.erase(conn, days, self.clock())
 
     def conversation(self, agent_id: str, message_id: int) -> dict[str, Any]:
         """Return the messages of the conversation of a message, archived or not."""
@@ -958,7 +960,7 @@ class AgentBusDB:
             rows = conn.execute("SELECT * FROM messages WHERE conversation = ? ORDER BY id", (number,)).fetchall()
             if not any(not row["to_key"] or key in (row["from_key"], row["to_key"]) for row in rows):
                 raise ValueError(f"You are not part of the conversation of message #{message_id}.")
-            reading = lifetime.Reading(conn, time.time())
+            reading = lifetime.Reading(conn, self.clock())
             return {
                 "conversation": number,
                 "archived": not reading.active(number),
@@ -1016,7 +1018,7 @@ class AgentBusDB:
                 """,
                 params,
             ).fetchall()
-            reading = lifetime.Reading(conn, time.time())
+            reading = lifetime.Reading(conn, self.clock())
             return [self._in_history(reading, r, params["agent"], params["key"]) for r in reversed(rows)]
 
     @staticmethod
