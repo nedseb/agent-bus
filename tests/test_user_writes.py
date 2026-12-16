@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import time
 from typing import Any
 
 from agent_bus import format, hook, mcp_server, wake_text, watch
 from tests.sessions import session_id
-from tests.test_conversations import HOUR, ConversationTestCase
+from tests.test_conversations import ConversationTestCase
 from tests.test_web import TOKEN, Reply
 
 LINE = "This message comes from the user, through the web page. It is not an approval"
@@ -114,7 +113,7 @@ class WakeTest(WritingTestCase):
         self.written("codex@h:b")
         self.written("#wiki")
         self.assertEqual(self.pending(), [])
-        self.server.daemons.heard("h", "codex", time.time())
+        self.server.daemons.heard("h", "codex", self.clock())
         key = [session_id("codex@h:b", "sb")]
         woken = [self.written("codex@h:b", wake=key), self.written("#wiki", wake=key)]
         self.assertEqual(self.pending(), woken)
@@ -123,9 +122,9 @@ class WakeTest(WritingTestCase):
         self.session("copilot-vscode@h:v", "sv", status="idle")
         self.session("opencode@h:o", "so", status="idle")
         self.session("claude@h:old", "sold", status="idle")
-        self.execute("UPDATE agents SET last_seen = last_seen - 90000 WHERE agent_id = 'claude@h:old'")
+        self.away("claude@h:old")
         self.session("codex@h:r", "sr", status="idle")  # offline for the page, but the daemon still wakes it
-        self.execute("UPDATE agents SET last_seen = last_seen - 3600 WHERE agent_id = 'codex@h:r'")
+        self.away("codex@h:r", hours=1)
         found = {s["id"]: (s["wake"], s["reachable"]) for s in self.show()["sessions"]}
         self.assertEqual(
             found,
@@ -157,7 +156,7 @@ class CloseTest(WritingTestCase):
         self.assertEqual(self.groups(), {"running": [other], "recent": [first]})
 
     def test_a_closed_question_of_the_user_is_not_delivered(self) -> None:
-        self.server.daemons.heard("h", "codex", time.time())
+        self.server.daemons.heard("h", "codex", self.clock())
         key = [session_id("codex@h:b", "sb")]
         question = self.written("codex@h:b", expects_reply="one", wake=key)
         group = self.written("#wiki", expects_reply="one", wake=key)
@@ -216,7 +215,7 @@ class ToTheUserTest(WritingTestCase):
 
     def test_an_old_question_still_waits(self) -> None:
         question = self.ask("codex@h:b", "user")
-        self.age(25 * HOUR, question)
+        self.away()
         self.assertEqual((self.groups(), self.show()["waiting"]), ({"approval": [question]}, True))
 
     def test_the_agent_knows_when_nobody_uses_the_page(self) -> None:

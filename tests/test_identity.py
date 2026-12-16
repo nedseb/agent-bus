@@ -27,6 +27,7 @@ from agent_bus.identity import record_conversation, session_address, window_conv
 from agent_bus.mcp_server import TOOLS, MCPBusServer
 from agent_bus.server import AgentBusHTTPServer
 from agent_bus.wake_text import build_wake_prompt
+from tests.clock import Clock
 from tests.sessions import SessionServer
 
 A = "aaaa1111-0000-4000-8000-000000000001"
@@ -39,7 +40,8 @@ class IdentityTestCase(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.dir = Path(tmp.name)
-        self.db = AgentBusDB(self.dir / "bus.db")
+        self.clock = Clock()
+        self.db = AgentBusDB(self.dir / "bus.db", clock=self.clock)
         httpd = AgentBusHTTPServer(("127.0.0.1", 0), db=self.db, token="secret-token-of-the-tests")
         threading.Thread(target=httpd.serve_forever, daemon=True).start()
         self.addCleanup(httpd.server_close)
@@ -79,9 +81,6 @@ class IdentityTestCase(unittest.TestCase):
 
     def send(self, to: str, body: str = "hello", reply_to: int | None = None) -> dict[str, Any]:
         return self.db.send_message("someone@x", to, body, reply_to=reply_to)
-
-    def age(self, seconds: float) -> None:
-        self.execute("UPDATE agents SET last_seen = last_seen - ?", seconds)
 
     def execute(self, sql: str, *values: object) -> list[Any]:
         conn = sqlite3.connect(self.dir / "bus.db")
@@ -315,7 +314,7 @@ class SharedAddressTest(IdentityTestCase):
                 self.assertIn("the answer", json.dumps(self.hook("claude", session)))
 
     def test_only_active_sessions_are_proposed(self) -> None:
-        self.age(2 * 86400)
+        self.clock.advance(2 * 86400)
         for session in (f"{self.ONE}-b", f"{self.TWO}-c"):
             self.hook("claude", session)
         with self.assertRaises(SharedAddress) as refused:
@@ -323,7 +322,7 @@ class SharedAddressTest(IdentityTestCase):
         self.assertEqual(len(str(refused.exception).splitlines()), 3)
 
     def test_an_absent_session_does_not_count(self) -> None:
-        self.age(2 * 86400)
+        self.clock.advance(2 * 86400)
         self.hook("claude", self.ONE)
         self.send(self.shared, "hello")
         self.assertIn("hello", json.dumps(self.hook("claude", self.ONE)))
@@ -346,7 +345,9 @@ class UpdateTest(IdentityTestCase):
         self.execute("UPDATE topic_members SET session_key = ? WHERE session_key = ?", session, name)
 
     def update(self) -> None:
-        self.db = AgentBusDB(self.dir / "bus.db")
+        """Start the new version a second after what the test did before."""
+        self.clock.advance(1)
+        self.db = AgentBusDB(self.dir / "bus.db", clock=self.clock)
 
     def test_two_codex_conversations_of_the_same_minute(self) -> None:
         self.hook("codex", self.FIRST)
@@ -362,7 +363,7 @@ class UpdateTest(IdentityTestCase):
         self.assertEqual(list(self.agents()), [address])
         self.assertEqual(self.send("reviewer")["to_agent"], address)
         self.assertIn("hello", json.dumps(self.hook("codex", self.FIRST)))
-        self.execute("UPDATE agents SET last_seen = last_seen - 90000 WHERE agent_id = 'reviewer'")
+        self.clock.advance(90000)
         self.hook("codex", self.FIRST)  # its session is there, the name is over
         with self.assertRaises(UnknownAddress):
             self.send("reviewer")
@@ -383,11 +384,11 @@ class UpdateTest(IdentityTestCase):
     def test_a_session_that_had_its_automatic_name_first(self) -> None:
         address = session_address("codex", self.FIRST)
         self.hook("codex", self.FIRST)
-        self.age(100)
+        self.clock.advance(100)
         self.old_name("reviewer", "codex", self.FIRST)
         self.execute("UPDATE agents SET task = 'Links', status = 'idle' WHERE agent_id = 'reviewer'")
         sent = {"id": 1, "from_agent": "a", "body": "x"}
-        self.db.record_wake_note("reviewer", [sent], time.time() - 1)
+        self.db.record_wake_note("reviewer", [sent], self.clock() - 1)
         self.update()
         (agent,) = self.db.list_agents()
         self.assertEqual((agent["agent_id"], agent["task"], agent["status"]), (address, "Links", "idle"))
@@ -402,7 +403,7 @@ class UpdateTest(IdentityTestCase):
     def test_a_session_learns_what_it_did_in_the_background_before_the_update(self) -> None:
         self.old_name("reviewer", "codex", self.FIRST)
         sent = self.send("reviewer", "before the update")
-        self.db.record_wake_note("reviewer", [sent], time.time() - 1)
+        self.db.record_wake_note("reviewer", [sent], self.clock() - 1)
         self.update()
         self.assertIn("Background activity", json.dumps(self.hook("codex", self.FIRST)))
 
@@ -505,11 +506,10 @@ class SubagentTest(IdentityTestCase):
         self.antigravity("PreInvocation", conversationId=A, rootConversationId=A)
         for event, status in (("Stop", "busy"), ("PreInvocation", "busy")):
             with self.subTest(event=event):
-                with self.db._connect() as conn:
-                    conn.execute("UPDATE agents SET last_seen = last_seen - 1000")
+                self.clock.advance(1000)
                 self.antigravity(event, **self.ROOT)
                 self.assertEqual(self.agents()[name]["status"], status)
-                self.assertGreater(self.agents()[name]["last_seen"], time.time() - 60)
+                self.assertGreater(self.agents()[name]["last_seen"], self.clock() - 60)
 
 
 class FilesTest(IdentityTestCase):

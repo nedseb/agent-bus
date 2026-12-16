@@ -22,6 +22,7 @@ from agent_bus.identity import short_hostname
 from agent_bus.server import erase_regularly
 from agent_bus.user import USER
 from tests import test_topics
+from tests.clock import Clock
 from tests.sessions import SessionServer
 
 A, B, C = "claude@h:aaaaaaaa", "claude@h:bbbbbbbb", "claude@h:cccccccc"
@@ -33,15 +34,20 @@ DAY = 86400.0
 class LifetimeTest(unittest.TestCase):
     """The clock starts on a Friday evening; `later` moves it."""
 
+    @property
+    def now(self) -> float:
+        return self.clock()
+
+    @now.setter
+    def now(self, value: float) -> None:
+        self.clock.advance(value - self.clock())
+
     def setUp(self) -> None:
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.path = Path(folder.name) / "bus.db"
-        self.now = FRIDAY
-        clock = mock.patch("time.time", side_effect=lambda: self.now)
-        clock.start()
-        self.addCleanup(clock.stop)
-        self.db = AgentBusDB(self.path)
+        self.clock = Clock(FRIDAY)
+        self.db = AgentBusDB(self.path, clock=self.clock)
         for name in (A, B, C):
             self.contact(name)
         self.now += 1
@@ -68,7 +74,7 @@ class LifetimeTest(unittest.TestCase):
 
     def state(self, number: int) -> Any:
         with self.db.reading() as conn:
-            return feed.state(conn, ("all", ""), number, 50)
+            return feed.state(conn, ("all", ""), number, 50, self.now)
 
     def group(self, number: int) -> str:
         found = self.state(number)["open"]
@@ -523,7 +529,7 @@ class UpdateTest(LifetimeTest):
             conn.execute("DELETE FROM conversations")
             conn.execute("UPDATE messages SET conversation = 0, told = 0")
         conn.close()
-        self.db = AgentBusDB(self.path)
+        self.db = AgentBusDB(self.path, clock=self.clock)
 
     def test_messages_get_their_conversation(self) -> None:
         first = self.send(A, B)
@@ -547,7 +553,7 @@ class UpdateTest(LifetimeTest):
     def test_second_start_changes_nothing(self) -> None:
         number = self.send(A, B)
         self.later(25)
-        self.db = AgentBusDB(self.path)
+        self.db = AgentBusDB(self.path, clock=self.clock)
         self.assertEqual([m["id"] for m in self.db.take_unread(A)], [number])
 
 
@@ -572,10 +578,6 @@ class ChannelTest(test_topics.TopicServerTestCase):
     def address(self, letter: str) -> str:
         return f"claude@{short_hostname()}:{letter * 8}"
 
-    def age(self, hours: float) -> None:
-        with self.db.transaction() as conn:
-            conn.execute("UPDATE conversations SET last_at = last_at - ?", (hours * HOUR,))
-
     def hook(self, letter: str) -> str:
         out = run_hook(
             {"session_id": letter * 8, "hook_event_name": "UserPromptSubmit", "cwd": str(self.base)},
@@ -585,19 +587,19 @@ class ChannelTest(test_topics.TopicServerTestCase):
         return str(out.get("hookSpecificOutput", {}).get("additionalContext", ""))
 
     def test_the_hook_tells_both_once(self) -> None:
-        self.age(25)
+        self.away()
         self.assertIn("You missed 1 message(s) sent to you", self.hook("b"))
         self.assertIn(f"your message #{self.number} to `{self.address('b')}` was not read", self.hook("a"))
         self.assertEqual((self.hook("a"), self.hook("b")), ("", ""))
 
     def test_the_watcher_is_not_woken_for_a_message_that_was_not_read(self) -> None:
-        self.age(25)
+        self.away()
         self.assertNotIn("unread", self.bus.watch_messages(self.address("a")))
         self.assertIn("was not read", self.call(self.a, "bus_check_inbox"))
         self.assertNotIn("was not read", self.call(self.a, "bus_check_inbox"))
 
     def test_looking_at_the_inbox_keeps_the_notice(self) -> None:
-        self.age(25)
+        self.away()
         for mark_read in (False, False, True):
             self.assertIn("was not read", self.call(self.a, "bus_check_inbox", mark_read=mark_read))
 
@@ -614,22 +616,21 @@ class ChannelTest(test_topics.TopicServerTestCase):
 
     def test_history_of_a_conversation(self) -> None:
         self.assertIn("1 message(s).", self.call(self.b, "bus_history", conversation_of=self.number))
-        self.age(25)
+        self.away()
         text = self.call(self.b, "bus_history", conversation_of=self.number)
         self.assertIn("archived: a reply makes it active", text)
         self.assertIn("Review?", text)
         self.assertIn("[unread] [archived]", self.call(self.b, "bus_history"))
 
     def test_reply_to_an_archived_conversation(self) -> None:
-        self.age(25)
+        self.away()
         self.call(self.b, "bus_send_message", to=self.address("a"), body="Done", reply_to=self.number)
         self.assertIn(f"conversation_of={self.number}", self.hook("a"))
 
     def test_refusals_say_why(self) -> None:
-        with self.db.transaction() as conn:
-            conn.execute("UPDATE agents SET last_seen = last_seen - ? WHERE agent_id = ?", (2 * DAY, self.address("b")))
+        self.away(self.address("b"), hours=48)
         self.assertIn("absent, last seen on", self.call(self.a, "bus_send_message", to=self.address("b"), body="x"))
-        self.age(31 * 24)
+        self.away(hours=31 * 24)
         self.db.erase(30)
         answer = self.call(self.a, "bus_send_message", to="all", body="x", reply_to=self.number)
         self.assertIn("was erased", answer)

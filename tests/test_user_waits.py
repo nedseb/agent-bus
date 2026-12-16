@@ -53,14 +53,10 @@ class WaitTestCase(test_web.WebTestCase):
         return [wait["question"] for wait in self.waiting()["waits"]]
 
     def hook(self, client: str, event: str, agent: str = "", **payload: Any) -> None:
+        """Run a hook a second after the step before it."""
+        self.clock.advance(1)
         payload = {"hook_event_name": event, "session_id": SID, **payload}
         run_hook(payload, client_type=client, config_path=str(self.config))
-
-    def age(self, seconds: float) -> None:
-        self.execute("UPDATE user_waits SET created_at = created_at - ?", seconds)
-        self.execute("UPDATE agents SET last_seen = last_seen - ?", seconds)
-        self.execute("UPDATE messages SET created_at = created_at - ?", seconds)
-        self.execute("UPDATE conversations SET last_at = last_at - ?", seconds)
 
 
 class ReportTest(WaitTestCase):
@@ -78,14 +74,14 @@ class ReportTest(WaitTestCase):
 
     def test_the_same_question_again_is_the_same_wait(self) -> None:
         self.report()
-        self.age(60)
+        self.clock.advance(60)
         before = self.waiting()["waits"]
         self.report()
         self.assertEqual(self.waiting()["waits"], before)
 
     def test_the_oldest_wait_comes_first(self) -> None:
         self.report("First")
-        self.age(60)
+        self.clock.advance(60)
         self.report("Second", "claude@h:b")
         self.assertEqual(self.questions(), ["First", "Second"])
 
@@ -110,7 +106,7 @@ class ReportTest(WaitTestCase):
     def test_a_wait_outlives_the_activity_of_its_session(self) -> None:
         self.report()
         for seconds in (3600, 3 * 86400):
-            self.age(seconds)
+            self.clock.advance(seconds)
             self.assertEqual((self.state(self.cookie)["waiting"], self.questions()), (True, ["May I merge?"]))
 
     def test_other_agents_see_the_block_and_not_the_question(self) -> None:
@@ -141,7 +137,7 @@ class ReportTest(WaitTestCase):
         self.db.join_topic(self.agent, "steamicc")
         ask = self.bus.send_message("claude@h:b", "#steamicc", "Ready?", expects_reply="everyone")["id"]
         self.bus.send_message(self.agent, "claude@h:b", "I ask", reply_to=ask, awaiting_user=True)
-        self.age(90000)
+        self.clock.advance(90000)
         self.bus.send_message("antigravity@h:c", "claude@h:b", "Yes", reply_to=ask)
         self.db.touch_agent(self.agent)
         for blocked in ([self.agent], []):
@@ -179,7 +175,7 @@ class EndTest(WaitTestCase):
 
     def test_claude_says_who_wrote(self) -> None:
         self.report()
-        self.age(60)
+        self.clock.advance(60)
         asked = entry("Please merge", ago=120)
         self.claude(asked)
         self.claude(asked, entry("<task-notification>", "task-notification"))
@@ -193,7 +189,7 @@ class EndTest(WaitTestCase):
 
     def test_claude_at_the_end_of_a_turn(self) -> None:
         self.report()
-        self.age(60)
+        self.clock.advance(60)
         self.claude(entry("yes", ago=5), event="Stop")
         self.assertEqual(self.questions(), [])
 

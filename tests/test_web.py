@@ -10,8 +10,8 @@ import re
 import sqlite3
 import tempfile
 import threading
-import time
 import unittest
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -20,6 +20,8 @@ from agent_bus import open_page
 from agent_bus.client import AgentBusClient
 from agent_bus.db import AgentBusDB
 from agent_bus.server import AgentBusHTTPServer
+from tests import clock
+from tests.clock import Clock
 from tests.sessions import session_id
 
 DAY = 86400.0
@@ -46,7 +48,8 @@ class WebTestCase(unittest.TestCase):
         tmpdir = tempfile.TemporaryDirectory()
         self.addCleanup(tmpdir.cleanup)
         self.base = Path(tmpdir.name)
-        self.db = AgentBusDB(self.base / "bus.db")
+        self.clock = Clock()
+        self.db = AgentBusDB(self.base / "bus.db", clock=self.clock)
         self.log = io.StringIO()
         redirect = contextlib.redirect_stderr(self.log)
         redirect.__enter__()
@@ -65,10 +68,14 @@ class WebTestCase(unittest.TestCase):
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
 
+    def away(self, *agents: str, hours: float = 25.0, signs: Iterable[Callable[[], object]] = ()) -> None:
+        """Let `hours` pass while the sessions not named stay, and the other `signs` of life are given."""
+        clock.away(self.db, self.clock, *agents, hours=hours, signs=signs)
+
     def restart(self) -> None:
         self.server.shutdown()
         self.server.server_close()
-        self.db = AgentBusDB(self.base / "bus.db")
+        self.db = AgentBusDB(self.base / "bus.db", clock=self.clock)
         self.start(self.port)
 
     def request(
@@ -166,8 +173,8 @@ class SignInTest(WebTestCase):
     def test_a_link_expires_after_five_minutes(self) -> None:
         for delay, status in ((299, 200), (301, 403)):
             code = self.code()
-            with mock.patch("agent_bus.web.time.time", return_value=time.time() + delay):
-                self.assertEqual(self.request("POST", "/web/login", {"code": code}).status, status)
+            self.clock.advance(delay)
+            self.assertEqual(self.request("POST", "/web/login", {"code": code}).status, status)
 
     def test_a_restart_cancels_links_and_keeps_browsers(self) -> None:
         cookie, code = self.sign_in(), self.code()
@@ -177,9 +184,10 @@ class SignInTest(WebTestCase):
 
     def test_a_browser_stays_signed_in_for_30_days(self) -> None:
         cookie = self.sign_in()
+        start = self.clock()
         for days, status in ((29.9, 200), (30.1, 401)):
-            with mock.patch("agent_bus.web.time.time", return_value=time.time() + days * DAY):
-                self.assertEqual(self.request("GET", "/web/state", cookie=cookie).status, status)
+            self.clock.advance(start + days * DAY - self.clock())
+            self.assertEqual(self.request("GET", "/web/state", cookie=cookie).status, status)
 
     def test_cookie_attributes(self) -> None:
         local = self.request("POST", "/web/login", {"code": self.code()}).headers["Set-Cookie"]
@@ -381,14 +389,15 @@ class FeedTest(WebTestCase):
         return int(self.db.send_message(sender, target, body, **fields)["id"])
 
     def test_sessions_and_their_state(self) -> None:
+        self.session("claude@h:old", "sg")
+        self.away("claude@h:old", hours=29 * 24)
+        self.session("claude@h:off", "sf")
+        self.away("claude@h:old", "claude@h:off", hours=2 * 24)
+        self.cookie = self.sign_in()  # the browser of setUp was signed out after 30 days
         self.session("antigravity@h:c", "sc", repo="")
         self.session("claude@h:busy", "sd", status="busy")
         self.session("claude@h:watch", "se", status="idle")
-        self.db.touch_agent("claude@h:watch", metadata_update={"watching_at": time.time()})
-        self.session("claude@h:off", "sf")
-        self.session("claude@h:old", "sg")
-        self.execute("UPDATE agents SET last_seen = ? WHERE agent_id = 'claude@h:off'", time.time() - 2 * DAY)
-        self.execute("UPDATE agents SET last_seen = ? WHERE agent_id = 'claude@h:old'", time.time() - 31 * DAY)
+        self.db.touch_agent("claude@h:watch", metadata_update={"watching_at": self.clock()})
         state = self.state(self.cookie)
         sessions = {s["id"]: s for s in state["sessions"]}
         self.assertEqual(
