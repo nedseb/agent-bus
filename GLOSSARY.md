@@ -135,3 +135,11 @@ What a tool is, written once: its name, its help, its route, and its fields with
 and their help. The tool's schema, the reading of its arguments by the tool server and by the bus server, and the
 client's payload come from it. Only `bus_send_message` has one.
 _Avoid_: Schema (only one thing derived from it), spec
+
+### Time
+
+**Clock of the bus**:
+Where the bus server reads the time: a function given to the base, the computer's time by default. The server, the
+page and the rules read it through the base, so that tests age the bus by moving a fake clock forward, never by
+changing dates in the tables.
+_Avoid_: Now (a value read from it), timer

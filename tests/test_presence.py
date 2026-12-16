@@ -257,10 +257,9 @@ class ChannelTest(test_topics.TopicServerTestCase):
 
     def test_the_short_list_says_what_it_leaves_out(self) -> None:
         """An agent chose a session of another folder, because the one of its own folder was left out."""
-        self.hook("UserPromptSubmit", "aaaaaaaa")
         self.db.touch_agent("antigravity@h:bbbbbbbb", "antigravity", "h", "R105", {"session_id": "bbbbbbbb"})
-        with self.db.transaction() as conn:
-            conn.execute("UPDATE agents SET last_seen = last_seen - 20 * 60 WHERE session_key = 'bbbbbbbb'")
+        self.clock.advance(20 * MINUTE)
+        self.hook("UserPromptSubmit", "aaaaaaaa")
         server = SessionServer("claude", "aaaaaaaa", self.config)
         params = {"name": "bus_list_agents", "arguments": {"online_only": True}}
         reply = server.handle_request({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params})
@@ -276,8 +275,7 @@ class ChannelTest(test_topics.TopicServerTestCase):
 
     def test_the_short_list_is_empty_but_sessions_are_left_out(self) -> None:
         self.db.touch_agent("antigravity@h:bbbbbbbb", "antigravity", "h", "R105", {"session_id": "bbbbbbbb"})
-        with self.db.transaction() as conn:
-            conn.execute("UPDATE agents SET last_seen = last_seen - 20 * 60")
+        self.clock.advance(20 * MINUTE)
         server = MCPBusServer("claude", config_path=str(self.config))
         params = {"name": "bus_list_agents", "arguments": {"online_only": True}}
         reply = server.handle_request({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params})

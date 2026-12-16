@@ -79,7 +79,7 @@ class AbsentTest(SettleTestCase):
         super().setUp()
         self.session(GONE, "sc", repo="docs", task="Old task")
         self.db.join_topic(GONE, "wiki", create=True)
-        self.execute("UPDATE agents SET last_seen = last_seen - ? WHERE agent_id = ?", 2 * DAY, GONE)
+        self.away(GONE, hours=48)
 
     def absent(self, question: int) -> list[dict[str, Any]]:
         return list(self.message(question, question).get("absent", []))
@@ -100,7 +100,7 @@ class AbsentTest(SettleTestCase):
     def test_they_follow_a_session_that_gets_its_key(self) -> None:
         unnamed = "codex@h:e"
         self.db.touch_agent(unnamed, "codex", "h", "docs")  # its name is its key until the bus learns its session
-        self.execute("UPDATE agents SET last_seen = last_seen - ? WHERE agent_id = ?", 2 * DAY, unnamed)
+        self.away(unnamed, GONE, hours=48)
         question = self.written("all", expects_reply="one")
         self.db.touch_agent(unnamed, "codex", "h", "docs", {"session_id": session_id(unnamed, "se")})
         self.assertEqual([a["agent"] for a in self.absent(question)], [GONE, unnamed])
@@ -117,7 +117,7 @@ class AbsentTest(SettleTestCase):
         metadata = {"session_id": session_id(resting, "sd")}
         self.db.touch_agent(resting, "claude", "h", "docs", metadata, process="h/claude/pid_1_1")
         self.db.sign_of_life("h/claude/pid_1_1")
-        self.execute("UPDATE agents SET last_seen = last_seen - ? WHERE agent_id = ?", 2 * DAY, resting)
+        self.away(resting, GONE, hours=48, signs=[lambda: self.db.sign_of_life("h/claude/pid_1_1")])
         question = self.written("all", expects_reply="one")
         self.assertEqual([a["agent"] for a in self.absent(question)], [GONE])
         self.assertIn(question, self.inbox(resting))
@@ -131,7 +131,6 @@ class AbsentTest(SettleTestCase):
 
     def test_they_are_erased_with_the_question(self) -> None:
         self.written("all", expects_reply="one")
-        self.execute("UPDATE messages SET created_at = created_at - ?", 31 * DAY)
-        self.execute("UPDATE conversations SET last_at = last_at - ?", 31 * DAY)
+        self.clock.advance(31 * DAY)
         self.db.erase(30)
         self.assertEqual(self.execute("SELECT COUNT(*) FROM message_absent"), [(0,)])

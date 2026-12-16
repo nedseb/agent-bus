@@ -25,6 +25,7 @@ from agent_bus.topics import UnknownTopic, normalize_topic
 from agent_bus.wake_daemon import DEFAULT_ALLOWED_TOOLS
 from agent_bus.wake_text import build_wake_prompt, queued_message_ids
 from agent_bus.watch import format_messages, watch_once
+from tests import clock
 from tests.clock import Clock
 from tests.sessions import SessionServer, session_id
 
@@ -84,6 +85,10 @@ class TopicTestCase(unittest.TestCase):
         self.base = Path(tmpdir.name)
         self.clock = Clock(self.START)
         self.db = AgentBusDB(self.base / "bus.db", clock=self.clock)
+
+    def away(self, *agents: str, hours: float = 25.0) -> None:
+        """Let `hours` pass while the sessions not named stay: they give signs of life all along."""
+        clock.away(self.db, self.clock, *agents, hours=hours)
 
     def session(self, agent_id: str, sid: str = "", repo: str = "steamicc", status: str = "") -> None:
         client_type = agent_id.split("@", 1)[0]
@@ -194,7 +199,7 @@ class TopicMembershipTest(TopicTestCase):
 
     def test_opens_a_1_1_3_database(self) -> None:
         path = self.base / "old.db"
-        now = time.time()
+        now = self.clock()
         conn = sqlite3.connect(path)
         with conn:
             conn.executescript(SCHEMA_1_1_3)
@@ -211,7 +216,7 @@ class TopicMembershipTest(TopicTestCase):
             )
         conn.close()
         for _ in range(2):  # opening twice must be harmless
-            db = AgentBusDB(path)
+            db = AgentBusDB(path, clock=self.clock)
         self.assertEqual([m["body"] for m in db.fetch_inbox("claude@h:1")], ["hello"])
         conn = sqlite3.connect(path)
         keys = dict(conn.execute("SELECT agent_id, session_key FROM agents").fetchall())
@@ -227,9 +232,6 @@ class TopicDeliveryTest(TopicTestCase):
         for agent_id, topic in (("a", "wiki"), ("b", "wiki"), ("c", "cours")):
             self.session(agent_id, f"s-{agent_id}", repo="")
             self.db.join_topic(agent_id, topic, create=True)
-
-    def absent(self, agent_id: str, hours: float) -> None:
-        self.execute("UPDATE agents SET last_seen = ? WHERE agent_id = ?", time.time() - hours * 3600, agent_id)
 
     def test_topic_message_reaches_members_only(self) -> None:
         msg = self.db.send_message("a", " #Wiki ", "hello")
@@ -272,14 +274,14 @@ class TopicDeliveryTest(TopicTestCase):
     def test_empty_topic_warns(self) -> None:
         warning = "Nobody is active in #wiki: no session will receive this message."
         self.assertEqual(self.db.check_recipient_warning("#Wiki", from_agent="a"), "")
-        self.absent("b", 25)
+        self.away("b")
         self.assertEqual(self.db.check_recipient_warning("#Wiki", from_agent="a"), warning)
         self.assertEqual(self.db.check_recipient_warning("#wki", from_agent="a"), "")  # refused when sent
         self.db.send_message("a", "#wiki", "anyone?")
         self.assertEqual(len(self.db.list_messages(topic="wiki")), 1)
 
     def test_message_to_every_session_is_for_its_recipients_only(self) -> None:
-        self.absent("b", 25)
+        self.away("b")
         request = self.db.send_message("a", "all", "who reviews?", expects_reply="one")["id"]
         self.db.touch_agent("b")
         self.session("n", "s-n", repo="")  # first contact after the message
@@ -295,7 +297,7 @@ class TopicDeliveryTest(TopicTestCase):
         self.assertEqual(self.bodies("x"), [])
 
     def test_returning_session_learns_what_it_missed(self) -> None:
-        self.absent("b", 25)
+        self.away("b")
         self.db.send_message("a", "#wiki", "one")
         self.db.send_message("a", "#wiki", "two")
         for agent_id in ("a", "b"):
@@ -308,31 +310,33 @@ class TopicDeliveryTest(TopicTestCase):
         self.assertEqual(len(self.db.list_messages(topic="wiki")), 2)
 
     def test_returning_session_learns_what_it_missed_to_every_session(self) -> None:
-        self.db.send_message("a", "all", "before")  # received
-        self.absent("b", 25)
+        self.away("b", hours=23)
+        self.db.send_message("a", "all", "before")  # received, and too recent to be archived on its return
+        self.away("b", hours=2)
         self.db.send_message("a", "all", "one")
         self.db.send_message("a", "all", "two")
         self.db.send_message("a", "#wiki", "three")
         self.db.send_message("b", "all", "its own")  # sent by a client that does not touch
+        self.clock.advance(1)  # sent before its return
         self.db.touch_agent("b")
         self.assertEqual(self.db.take_missed("b"), {"all": 2, "wiki": 1})
         self.assertEqual(self.bodies("b"), ["before"])
-        self.execute("UPDATE messages SET created_at = created_at - ?", 26 * 3600)  # sent before its return
-        self.absent("b", 25)
+        self.away("b")
         self.db.send_message("a", "all", "four")
         self.db.touch_agent("b")
         self.assertEqual(self.db.take_missed("b"), {"all": 1}, "a second absence counts only its own messages")
 
     def test_older_messages_to_every_session_are_not_missed(self) -> None:
-        self.absent("b", 25)
+        self.away("b")
         self.db.send_message("a", "all", "sent by an older version")
         self.execute("DELETE FROM message_absent")
         self.db.touch_agent("b")
         self.assertEqual(self.db.take_missed("b"), {})
 
     def test_delivered_messages_are_not_missed(self) -> None:
-        self.db.send_message("a", "#wiki", "before")
-        self.absent("b", 25)
+        self.away("b", hours=23)
+        self.db.send_message("a", "#wiki", "before")  # still reachable, and too recent to be archived on its return
+        self.away("b", hours=2)
         self.db.send_message("a", "#wiki", "after")
         self.db.touch_agent("b")
         self.assertEqual(self.db.take_missed("b"), {"wiki": 1})
@@ -417,7 +421,7 @@ class RequestStatusTest(TopicTestCase):
         self.assertEqual(self.state(self.send("a", "#empty")), "read", "a piece of information keeps its state")
 
     def test_a_reply_from_outside_does_not_count(self) -> None:
-        self.execute("UPDATE agents SET last_seen = ? WHERE agent_id = 'e'", time.time() - 25 * 3600)
+        self.away("e")
         q = self.send("a", "#cours", expects_reply="one")
         self.send("e", "a", reply_to=q)  # e read it in the history
         status = self.status(q)
@@ -500,7 +504,7 @@ class GroupWakeTest(TopicTestCase):
             ("antigravity@h:idle", "idle"),
         ):
             self.session(agent_id, f"s-{agent_id}", repo="wiki", status=status)
-        self.db.touch_agent("claude@h:watched", metadata_update={"watching_at": time.time()})
+        self.db.touch_agent("claude@h:watched", metadata_update={"watching_at": self.clock()})
 
     def keys(self, *agents: str) -> list[str]:
         return [session_id(agent, f"s-{agent}") for agent in agents]
@@ -605,7 +609,7 @@ class TopicHttpTest(TopicServerTestCase):
                 call()
 
     def test_inbox_reports_missed_messages_once(self) -> None:
-        self.execute("UPDATE agents SET last_seen = ? WHERE agent_id = 'codex@h:b'", time.time() - 25 * 3600)
+        self.away("codex@h:b")
         self.bus.send_message("claude@h:a", "#wiki", "one")
         warned = self.bus.send_message("claude@h:a", "#wiki", "two")
         self.assertIn("Nobody is active in #wiki", warned["warning"])
@@ -772,7 +776,7 @@ class MessageTextTest(TopicServerTestCase):
         self.assertEqual({t["name"] for t in TOOLS} - allowed, {"bus_wait_for_message"})
 
     def miss_two_messages(self) -> None:
-        self.execute("UPDATE agents SET last_seen = ? WHERE agent_id = ?", time.time() - 25 * 3600, self.me)
+        self.away(self.me)
         self.db.send_message("codex@h:b", "#wiki", "one")
         self.db.send_message("codex@h:b", "#wiki", "two")
 
@@ -885,7 +889,7 @@ class TopicToolsTest(TopicServerTestCase):
         self.assertIn("No unread messages", self.call(self.a, "bus_check_inbox"))
 
     def test_inbox_reports_missed_messages(self) -> None:
-        self.execute("UPDATE agents SET last_seen = ? WHERE agent_id = 'codex@h:b'", time.time() - 25 * 3600)
+        self.away("codex@h:b")
         self.call(self.a, "bus_send_message", to="#steamicc", body="x")
         self.assertIn("You missed 1 message(s) in #steamicc", self.call(self.b, "bus_check_inbox"))
         self.assertIn("### #1 from", self.call(self.b, "bus_history", topic="#steamicc"))
@@ -904,9 +908,6 @@ class ReviewFindingsTest(TopicServerTestCase):
 
     def status(self, message_id: int) -> dict[str, Any]:
         return next(m["status"] for m in self.db.list_messages(limit=200) if m["id"] == message_id)
-
-    def away(self, agent_id: str) -> None:
-        self.execute("UPDATE agents SET last_seen = ? WHERE agent_id = ?", time.time() - 25 * 3600, agent_id)
 
     def test_reply_sent_before_the_request_does_not_answer_it(self) -> None:
         first = self.send("b", "a", reply_to=2)
@@ -939,7 +940,7 @@ class ReviewFindingsTest(TopicServerTestCase):
         self.send("a", "#wiki")
         self.bus.set_status("b", "idle")
         direct = self.send("a", "b")
-        self.bus.record_wake_note("b", [{"id": 1, "from_agent": "a", "subject": "s", "body": "x"}], time.time())
+        self.bus.record_wake_note("b", [{"id": 1, "from_agent": "a", "subject": "s", "body": "x"}], self.clock())
         return direct
 
     def test_offered_messages_stay_unread_but_notices_are_given_once(self) -> None:

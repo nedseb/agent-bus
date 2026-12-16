@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-import time
 from typing import Any
 
 from agent_bus import format, topics, waking
 from agent_bus.mcp_server import MCPBusServer
 from agent_bus.wake_daemon import WakeDaemon
 from tests.sessions import session_id
-from tests.test_conversations import HOUR
 from tests.test_waking import RecipientsTestCase
 
 
@@ -18,7 +16,11 @@ class ReminderTestCase(RecipientsTestCase):
         super().setUp()
         self.add("codex@h:c")
         self.add("codex@h:d")
-        self.server.daemons.heard("h", "codex", time.time(), reminders=True)
+
+    def daemons(self) -> None:
+        """The wake daemons of the machine ask for work, one of them handling reminders."""
+        super().daemons()
+        self.server.daemons.heard("h", "codex", self.clock(), reminders=True)
 
     def key(self, agent: str) -> str:
         sid = {"codex@h:b": "sb"}.get(agent, f"s-{agent}")
@@ -123,7 +125,7 @@ class RefusedTest(ReminderTestCase):
 
     def test_a_question_that_is_no_longer_delivered(self) -> None:
         question = self.written("#wiki", expects_reply="one")
-        self.age(25 * HOUR, question)
+        self.away()
         self.send("codex@h:b", "user", "Late", reply_to=question)
         self.assertEqual(self.remind(question, "codex@h:c").json, {"error": "not_delivered"})
 
@@ -166,7 +168,7 @@ class DroppedTest(ReminderTestCase):
         question = self.written("#wiki", expects_reply="everyone")
         self.inbox("codex@h:b")
         self.reminded(question, "codex@h:b")
-        self.age(25 * HOUR, question)
+        self.away()
         self.assertEqual(self.inbox("codex@h:b"), [])
 
     def test_with_its_session(self) -> None:
@@ -241,9 +243,9 @@ class WakeTest(ReminderTestCase):
         question = self.written("copilot-vscode@h:v", expects_reply="one")
         self.assertEqual(self.concerned(question), {"copilot-vscode@h:v": "no_reminder_wake"})
         self.server.daemons._heard.clear()
-        self.server.daemons.heard("h", "codex", time.time())  # a daemon of an older version only
+        self.server.daemons.heard("h", "codex", self.clock())  # a daemon of an older version only
         self.assertEqual(self.concerned(self.question)["codex@h:b"], "no_reminder_wake")
-        self.server.daemons.heard("h", "codex", time.time(), reminders=True)
+        self.server.daemons.heard("h", "codex", self.clock(), reminders=True)
         self.assertEqual(self.concerned(self.question)["codex@h:b"], "")
 
 

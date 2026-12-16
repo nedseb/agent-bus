@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import time
 from typing import Any
 
 from agent_bus import waking
 from agent_bus.address import build_address
+from tests import clock
 from tests.sessions import session_id
 from tests.test_conversations import ConversationTestCase
 from tests.test_web import TOKEN
@@ -47,8 +47,15 @@ class RecipientsTestCase(WakingTestCase):
     def setUp(self) -> None:
         super().setUp()
         self.execute("UPDATE agents SET hostname = 'h'")
+        self.daemons()
+
+    def daemons(self) -> None:
+        """The wake daemons of the machine ask for work."""
         for client in ("claude", "codex"):
-            self.server.daemons.heard("h", client, time.time())
+            self.server.daemons.heard("h", client, self.clock())
+
+    def away(self, *agents: str, hours: float = 25.0) -> None:
+        clock.away(self.db, self.clock, *agents, hours=hours, signs=[self.daemons])
 
     def add(self, agent_id: str, status: str = "idle", repo: str = "wiki", **meta: Any) -> None:
         self.session(agent_id, f"s-{agent_id}", repo=repo, status=status)
@@ -67,15 +74,15 @@ class RecipientsTestCase(WakingTestCase):
 
 class RecipientsTest(RecipientsTestCase):
     def test_one_reason_per_session_that_cannot_be_woken(self) -> None:
+        self.add("claude@h:gone")
+        self.away("claude@h:gone")
         self.add("claude@h:busy", status="busy")
-        self.add("claude@h:watched", watching_at=time.time())
+        self.add("claude@h:watched", watching_at=self.clock())
         self.add("opencode@h:o")
         self.add("copilot-vscode@h:v")
         self.add("claude@h:new")
         self.execute("UPDATE agents SET metadata = '{}' WHERE agent_id = 'claude@h:new'")
         self.add("copilot-cli@h:c")  # no wake daemon asks for Copilot CLI on this machine
-        self.add("claude@h:gone")
-        self.execute("UPDATE agents SET last_seen = last_seen - 90000 WHERE agent_id = 'claude@h:gone'")
         self.assertEqual(
             self.reasons("#wiki"),
             {
@@ -104,14 +111,14 @@ class RecipientsTest(RecipientsTestCase):
         self.add("claude@h:closed")
         self.db.sign_of_life("1/claude/9")
         self.db.link_session("1/claude/9", session_id("claude@h:closed", "s-claude@h:closed"))
-        self.execute("UPDATE client_processes SET signed_at = signed_at - 3600")
+        self.away(hours=1)  # the window gave no sign of life for an hour
         found = self.announce("claude@h:closed")["recipients"]
         self.assertEqual([(r["wake"], r["reason"], r["background"]) for r in found], [("yes", "", True)])
 
     def test_the_recipients_are_those_that_sending_stores(self) -> None:
         self.add("claude@h:idle")
         self.add("claude@h:away")
-        self.execute("UPDATE agents SET last_seen = last_seen - 90000 WHERE agent_id = 'claude@h:away'")
+        self.away("claude@h:away")
         announced = sorted(r["agent"] for r in self.announce("all")["recipients"])
         message = self.written("all")
         stored = sorted(r["agent_id"] for r in self.one(message)["status"]["recipients"])

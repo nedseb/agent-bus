@@ -411,10 +411,8 @@ class TestAgentBus(unittest.TestCase):
             [],
         )
         # The wake daemon and the page agree on when a silent session was interrupted: after 15 minutes
-        for silent, woken in ((14 * 60, 0), (15 * 60 + 5, 1)):
-            with contextlib.closing(sqlite3.connect(self.db_path)) as conn, conn:
-                conn.execute("UPDATE agents SET last_seen = ? WHERE agent_id = ?", (time.time() - silent, claude_id))
-                conn.execute("UPDATE messages SET created_at = created_at - 5")
+        for silent, woken in ((14 * 60, 0), (60 + 5, 1)):
+            self.clock.advance(silent)
             pending = client.fetch_wake_pending(hostname=host, grace_seconds=0.0)
             self.assertEqual(len(pending), woken)
         self.assertEqual(len(pending), 1)
@@ -523,7 +521,7 @@ class TestAgentBus(unittest.TestCase):
                 wake=True,
             )
 
-        # Idle session whose last_seen is 30 days old must NOT be woken
+        # Idle session silent for longer than the age that the daemon allows must NOT be woken
         sid = "old00001-0000-0000-0000-000000000000"
         old_id = session_address("claude", sid)
         run_hook(
@@ -536,11 +534,11 @@ class TestAgentBus(unittest.TestCase):
             body="Hello old session",
             wake=True,
         )
-        thirty_days_ago = time.time() - (30 * 86400)
-        with sqlite3.connect(str(self.db_path)) as conn:
-            conn.execute("UPDATE agents SET last_seen = ? WHERE agent_id = ?", (thirty_days_ago, old_id))
-        pending = client.fetch_wake_pending(hostname=host, grace_seconds=0.0, max_idle_age_seconds=86400.0)
+        self.clock.advance(2 * 3600)  # an older session would be absent, and the message archived
+        pending = client.fetch_wake_pending(hostname=host, grace_seconds=0.0, max_idle_age_seconds=3600.0)
         self.assertEqual(pending, [])
+        allowed = client.fetch_wake_pending(hostname=host, grace_seconds=0.0, max_idle_age_seconds=3 * 3600.0)
+        self.assertEqual([p["agent"]["agent_id"] for p in allowed], [old_id])
 
     def test_new_session_ignores_old_broadcasts(self) -> None:
         host = short_hostname()

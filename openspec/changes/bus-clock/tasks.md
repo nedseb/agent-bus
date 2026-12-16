@@ -17,23 +17,23 @@
 
 ## 2. The tests
 
-- [ ] 2.1 `LifetimeTest` uses a `Clock` in place of its patch of `time.time`, `self.now` reads it, and `test_presence.py`
+- [x] 2.1 `LifetimeTest` uses a `Clock` in place of its patch of `time.time`, `self.now` reads it, and `test_presence.py`
   keeps its helpers; the helpers that age the bus go: `age` of `test_lifetime.py`, `test_identity.py`,
   `test_user_waits.py` and `test_conversations.py`, and `absent`, `away` and `miss_two_messages` of `test_topics.py`;
   keep every assertion
-- [ ] 2.2 The other raw SQL updates of a date and the patches of `time.time` go from `test_agent_bus.py`,
+- [x] 2.2 The other raw SQL updates of a date and the patches of `time.time` go from `test_agent_bus.py`,
   `test_conversations.py`, `test_identity.py`, `test_lifetime.py`, `test_presence.py`, `test_topics.py`,
   `test_user_questions.py`, `test_user_waits.py`, `test_user_writes.py`, `test_waking.py` and `test_web.py`; every
   time that a test hands to the bus comes from the base's clock, `test_reminders.py` included; keep every assertion,
   except `test_the_oldest_approval_of_a_conversation_comes_first`, which keeps its SQL with a comment
-- [ ] 2.3 Verify that nothing else is left:
+- [x] 2.3 Verify that nothing else is left:
   `grep -nE "UPDATE \w+ SET .*(last_seen|created_at|last_at|signed_at|expires_at)" tests` gives only the test kept,
   `grep -nE "mock.patch\(.*time\.time" tests` gives nothing, and `grep -n "time.time()" tests` gives no time handed to
   the bus
 
 ## 3. Checks
 
-- [ ] 3.1 `GLOSSARY.md` names the clock of the bus; the README does not change, since nothing visible does; `make ci`
+- [x] 3.1 `GLOSSARY.md` names the clock of the bus; the README does not change, since nothing visible does; `make ci`
   passes, and the pull request lists the tests whose order of steps changed
 
 ## Workflow follow-up

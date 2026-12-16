@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import functools
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 
+from agent_bus.db import AgentBusDB
 from agent_bus.session_state import REACHABLE_SECONDS
 
 STEP = REACHABLE_SECONDS / 2  # shorter than the delay past which a session is absent
@@ -35,3 +37,11 @@ def pass_time(clock: Clock, seconds: float, *signs: Callable[[], object]) -> Non
         clock.advance(min(STEP, end - clock.now))
         for sign in signs:
             sign()
+
+
+def away(
+    db: AgentBusDB, clock: Clock, *agents: str, hours: float = 25.0, signs: Iterable[Callable[[], object]] = ()
+) -> None:
+    """Let `hours` pass while the sessions not named stay, and the other `signs` of life are given all along."""
+    staying = [a["agent_id"] for a in db.list_agents() if a["agent_id"] not in agents]
+    pass_time(clock, hours * 3600, *(functools.partial(db.touch_agent, a) for a in staying), *signs)

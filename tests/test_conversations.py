@@ -28,13 +28,6 @@ class ConversationTestCase(test_web.WebTestCase):
     def ask(self, sender: str = "claude@h:a", target: str = "codex@h:b", **fields: Any) -> int:
         return self.send(sender, target, **{"expects_reply": "one", **fields})
 
-    def age(self, seconds: float, *message_ids: int) -> None:
-        for message_id in message_ids:
-            self.execute("UPDATE messages SET created_at = created_at - ? WHERE id = ?", seconds, message_id)
-        self.execute(
-            "UPDATE conversations SET last_at = (SELECT MAX(created_at) FROM messages m WHERE conversation = conversations.id)"
-        )
-
     def show(self, view: str = "all", **fields: Any) -> dict[str, Any]:
         query = "".join(f"&{name}={value}" for name, value in fields.items())
         return self.state(self.cookie, f"{quote(view)}{query}")
@@ -109,8 +102,9 @@ class GroupsTest(ConversationTestCase):
         self.send("codex@h:b", "claude@h:a", reply_to=answered)
         closed = self.ask()
         self.db.close_request(closed)
-        for request, hours in ((late, 1), (early, 3)):
-            self.age(hours * HOUR, self.send("codex@h:b", "claude@h:a", reply_to=request, awaiting_user=True))
+        for request, hours in ((early, 2), (late, 1)):
+            self.send("codex@h:b", "claude@h:a", reply_to=request, awaiting_user=True)
+            self.away(hours=hours)
         self.assertEqual(
             self.groups(), {"approval": [early, late], "running": [running], "recent": [closed, answered, news]}
         )
@@ -130,7 +124,9 @@ class GroupsTest(ConversationTestCase):
         request = self.ask(target="#wiki", expects_reply="everyone")
         late = self.send("claude@h:c", "claude@h:a", reply_to=request, awaiting_user=True)
         early = self.send("codex@h:b", "claude@h:a", reply_to=request, awaiting_user=True)
-        self.age(HOUR, early)
+        # The only date moved in SQL: a reply older than the one sent before it shows that the order is by time, and
+        # a clock that only moves forward cannot give it
+        self.execute("UPDATE messages SET created_at = created_at - ? WHERE id = ?", HOUR, early)
         self.assertEqual([a["reply"] for a in self.one()["approvals"]], [early, late])
 
     def test_a_request_inside_a_conversation_counts_for_it(self) -> None:
@@ -162,16 +158,17 @@ class GroupsTest(ConversationTestCase):
         )
 
     def test_a_late_reply_brings_its_conversation_up(self) -> None:
-        old, recent = self.send("claude@h:a", "codex@h:b"), self.send("claude@h:a", "codex@h:b")
-        self.age(30 * HOUR, old)
-        self.age(1 * HOUR, recent)
+        old = self.send("claude@h:a", "codex@h:b")
+        self.away(hours=29)
+        recent = self.send("claude@h:a", "codex@h:b")
+        self.away(hours=1)
         self.assertEqual(self.groups(), {"recent": [recent, old]})
         self.send("codex@h:b", "claude@h:a", reply_to=old)
         self.assertEqual(self.ids(), [old, recent])
 
     def test_archived_requests_no_longer_wait_and_stay_open(self) -> None:
         old = self.ask()
-        self.age(25 * HOUR, old)
+        self.away()
         state = self.show()
         self.assertEqual([(c["group"], c["archived"]) for c in state["conversations"]], [("recent", True)])
         self.assertEqual(state["conversations"][0]["pending"], [])
@@ -180,7 +177,7 @@ class GroupsTest(ConversationTestCase):
     def test_an_old_request_of_an_active_conversation_still_waits(self) -> None:
         old = self.ask()
         reply = self.send("claude@h:a", "codex@h:b", reply_to=old)
-        self.age(25 * HOUR, old, reply)
+        self.away()
         self.send("claude@h:a", "codex@h:b", reply_to=reply)
         self.assertEqual((self.one()["group"], [p["request"] for p in self.one()["pending"]]), ("running", [old]))
 
@@ -200,8 +197,8 @@ class ArchivedTest(ConversationTestCase):
         super().setUp()
         self.old = self.send("claude@h:a", "codex@h:b")
         self.ask_user = self.ask("claude@h:a", "user")
+        self.away()
         self.new = self.send("claude@h:a", "codex@h:b")
-        self.age(25 * HOUR, self.old, self.ask_user)
 
     def test_archived_conversations_keep_their_place(self) -> None:
         state = self.show()
@@ -245,12 +242,12 @@ class ArchivedTest(ConversationTestCase):
         self.session("codex@h:d", repo="wiki")
         group = self.send("claude@h:a", "#wiki")
         self.db.fetch_inbox("codex@h:d")
-        self.age(25 * HOUR, group)
+        self.away()
         self.assertEqual(self.undelivered(group), [False])
 
     def test_old_message_to_the_user(self) -> None:
         told = self.send("claude@h:a", "user")
-        self.age(25 * HOUR, told)
+        self.away()
         self.assertEqual(self.undelivered(told), [False], "the page shows it to them")
 
 
@@ -297,7 +294,7 @@ class TabsTest(ConversationTestCase):
         self.db.set_user_wait("codex@h:b", "Merge?")
         self.assertEqual(self.show()["awaited"]["waits"][0]["topics"], ["wiki"])
         self.assertEqual({k: v[1] for k, v in self.tabs().items()}, {"steamicc": False, "wiki": True, "": True})
-        self.execute("UPDATE user_waits SET created_at = created_at - ?", 25 * HOUR)
+        self.away()
         self.assertEqual({k: v[1] for k, v in self.tabs().items()}, {"steamicc": False, "wiki": True, "": True})
 
     def test_a_reported_wait_gives_the_last_conversations_of_its_session(self) -> None:
@@ -423,10 +420,10 @@ class SessionsTest(ConversationTestCase):
         self.assertIsNone(self.sessions()["codex@h:b"]["last"])
 
     def test_since_when_a_session_rests(self) -> None:
-        self.execute("UPDATE agents SET last_seen = last_seen - 600 WHERE agent_id = 'codex@h:b'")
+        self.away("codex@h:b", hours=600 / HOUR)
         self.session("claude@h:busy", status="busy")
         self.session("claude@h:watch", status="idle")
-        self.db.touch_agent("claude@h:watch", metadata_update={"watching_at": time.time()})
+        self.db.touch_agent("claude@h:watch", metadata_update={"watching_at": self.clock()})
         found = self.sessions()
         seen = self.execute("SELECT last_seen FROM agents WHERE agent_id = 'codex@h:b'")[0][0]
         self.assertEqual(found["codex@h:b"]["last_seen"], seen // 60 * 60)
@@ -436,7 +433,7 @@ class SessionsTest(ConversationTestCase):
 
 class SpeedTest(ConversationTestCase):
     def test_10000_messages_stay_fast(self) -> None:
-        now = time.time()
+        now = self.clock()
         rows = []
         for i in range(1, 10001):
             group, reply = i % 5 == 1, i % 5 > 1

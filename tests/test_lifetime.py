@@ -578,10 +578,6 @@ class ChannelTest(test_topics.TopicServerTestCase):
     def address(self, letter: str) -> str:
         return f"claude@{short_hostname()}:{letter * 8}"
 
-    def age(self, hours: float) -> None:
-        with self.db.transaction() as conn:
-            conn.execute("UPDATE conversations SET last_at = last_at - ?", (hours * HOUR,))
-
     def hook(self, letter: str) -> str:
         out = run_hook(
             {"session_id": letter * 8, "hook_event_name": "UserPromptSubmit", "cwd": str(self.base)},
@@ -591,19 +587,19 @@ class ChannelTest(test_topics.TopicServerTestCase):
         return str(out.get("hookSpecificOutput", {}).get("additionalContext", ""))
 
     def test_the_hook_tells_both_once(self) -> None:
-        self.age(25)
+        self.away()
         self.assertIn("You missed 1 message(s) sent to you", self.hook("b"))
         self.assertIn(f"your message #{self.number} to `{self.address('b')}` was not read", self.hook("a"))
         self.assertEqual((self.hook("a"), self.hook("b")), ("", ""))
 
     def test_the_watcher_is_not_woken_for_a_message_that_was_not_read(self) -> None:
-        self.age(25)
+        self.away()
         self.assertNotIn("unread", self.bus.watch_messages(self.address("a")))
         self.assertIn("was not read", self.call(self.a, "bus_check_inbox"))
         self.assertNotIn("was not read", self.call(self.a, "bus_check_inbox"))
 
     def test_looking_at_the_inbox_keeps_the_notice(self) -> None:
-        self.age(25)
+        self.away()
         for mark_read in (False, False, True):
             self.assertIn("was not read", self.call(self.a, "bus_check_inbox", mark_read=mark_read))
 
@@ -620,22 +616,21 @@ class ChannelTest(test_topics.TopicServerTestCase):
 
     def test_history_of_a_conversation(self) -> None:
         self.assertIn("1 message(s).", self.call(self.b, "bus_history", conversation_of=self.number))
-        self.age(25)
+        self.away()
         text = self.call(self.b, "bus_history", conversation_of=self.number)
         self.assertIn("archived: a reply makes it active", text)
         self.assertIn("Review?", text)
         self.assertIn("[unread] [archived]", self.call(self.b, "bus_history"))
 
     def test_reply_to_an_archived_conversation(self) -> None:
-        self.age(25)
+        self.away()
         self.call(self.b, "bus_send_message", to=self.address("a"), body="Done", reply_to=self.number)
         self.assertIn(f"conversation_of={self.number}", self.hook("a"))
 
     def test_refusals_say_why(self) -> None:
-        with self.db.transaction() as conn:
-            conn.execute("UPDATE agents SET last_seen = last_seen - ? WHERE agent_id = ?", (2 * DAY, self.address("b")))
+        self.away(self.address("b"), hours=48)
         self.assertIn("absent, last seen on", self.call(self.a, "bus_send_message", to=self.address("b"), body="x"))
-        self.age(31 * 24)
+        self.away(hours=31 * 24)
         self.db.erase(30)
         answer = self.call(self.a, "bus_send_message", to="all", body="x", reply_to=self.number)
         self.assertIn("was erased", answer)
