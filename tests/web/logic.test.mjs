@@ -332,10 +332,7 @@ test("the user can send again what nobody read", () => {
 
 test("the page says when a message will be read, and what the server can wake", () => {
   const one = (agent, wake, reason = "", background = false) => ({ key: `k-${agent}`, agent, wake, reason, background });
-  const say = (to, ...recipients) => {
-    const background = recipients.some((r) => r.wake && r.background);
-    return announced({ recipients, nobody: !recipients.length, background }, to, bus, t);
-  };
+  const say = (to, ...recipients) => announced({ recipients, nobody: !recipients.length, background: true }, to, bus, t);
   assert.deepEqual(Object.values(say("claude@pc:a", one("claude@pc:a", "", "working"))).slice(0, 2), [t("readWorking"), ""]);
   assert.deepEqual(Object.values(say("codex@pc:c", one("codex@pc:c", "yes"))).slice(0, 2), [t("readAway"), "Wake it now"]);
   assert.equal(say("vscode@pc:e", one("vscode@pc:e", "maybe")).wake, t("wakeMaybe"));
@@ -343,8 +340,10 @@ test("the page says when a message will be read, and what the server can wake", 
   const group = say("#wiki", one("claude@pc:b", "", "watching"), one("codex@pc:c", "yes", "", true), one("vscode@pc:e", "", "direct_only"));
   assert.deepEqual([group.text, group.wake, group.background], ["3 sessions will receive it.", "Wake the one that can be woken", true]);
   assert.deepEqual(group.woken, ["codex@pc:c"]);
-  const told = announced({ recipients: [one("codex@pc:c", "yes", "", true)], nobody: false, background: false }, "#wiki", bus, t);
-  assert.equal(told.background, false, "the server says whether a wake-up runs in the background");
+  // The server says whether a wake-up runs in the background, whatever each recipient says
+  const answer = (background, recipient) => announced({ recipients: [recipient], nobody: false, background }, "#wiki", bus, t);
+  assert.equal(answer(false, one("codex@pc:c", "yes", "", true)).background, false);
+  assert.equal(answer(true, one("codex@pc:c", "yes", "", false)).background, true);
   assert.deepEqual(group.kept, [
     { agent: "claude@pc:b", reason: t("reason_watching") },
     { agent: "vscode@pc:e", reason: t("reason_direct_only") },
