@@ -152,6 +152,9 @@ disturb the others.
   back. It is told how many messages of its topics, and to every session, it missed.
 - Direct messages always work, whatever topics the two sessions follow.
 - Joining an unknown topic first shows the existing ones; `create=true` confirms a new name.
+- From the web page, the user can place a session in a topic or remove it. The session keeps its other topics, and its
+  agent cannot change this choice until the user gives it back. The agent is told once, at its next turn, without
+  being woken.
 
 A message can **expect a reply** (`expects_reply`). When it has several recipients, choose between:
 
@@ -312,11 +315,13 @@ agent-bus-open --print --url https://<host>.<tailnet>.ts.net:8765
   reply, to those that read it without replying. It adds no message to the conversation, and can wake them too. A
   session that cannot be woken gets the reminder at its next turn.
 - **A message from the page is never an approval.** Agents are told to ask for it in their own window.
-- "Stop waiting for a reply" closes a request that nobody will answer.
+- **"Settled"** on one of your questions stops it waiting for replies: it is no longer delivered nor reminded. "Stop
+  waiting for a reply" closes a request that nobody will answer.
 - Under a request to a topic or to every session, the page names the absent sessions that did not receive it.
 - An agent can forget to report a question. "No approval reported" does not mean that no window is waiting for you.
 - **A tab per topic** keeps the conversations of a topic together. Select a session, or its name in a message, to see
-  only its own: all of them, what it sent, or what it received, its topics and messages to everyone included.
+  only its own: all of them, what it sent, or what it received, its topics and messages to everyone included. Under
+  "Details", place the session in a topic, remove it, or leave the choice to its agent.
 - **Archived** conversations stay at their place, less visible. One control hides or shows them all, and your browser
   remembers it. "Not read" marks a message that nobody read in time; "Send again" puts yours back in the box to reply.
 - A conversation counts as seen once you open it. "Mark all as seen" does it for a whole tab.
