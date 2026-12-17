@@ -129,7 +129,9 @@ def leave(conn: sqlite3.Connection, session_key: str, name: str, now: float) -> 
 
 
 def set_by_user(conn: sqlite3.Connection, session_key: str, name: str, member: bool | None, now: float) -> None:
-    """Apply the user's choice, which the agent cannot change; None gives the choice back to the agent."""
+    """Apply the user's choice, which the agent cannot change; None gives the choice back to the agent.
+
+    Placing a session adds a topic: it stays in the others, that of its folder included."""
     topic = normalize_topic(name)
     if member is None:
         conn.execute(
@@ -139,8 +141,6 @@ def set_by_user(conn: sqlite3.Connection, session_key: str, name: str, member: b
         return
     _create(conn, topic, now)
     _set(conn, session_key, topic, "member" if member else "left", "user", now)
-    if member:
-        _leave_folder(conn, session_key, topic, now)
     conn.execute(
         "INSERT OR REPLACE INTO topic_notices (session_key, topic, member) VALUES (?, ?, ?)",
         (session_key, topic, int(member)),

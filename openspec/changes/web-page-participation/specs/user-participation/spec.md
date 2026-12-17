@@ -74,6 +74,10 @@ session. This notice MUST NOT wake it.
 - **WHEN** the user places an idle session in `# wiki`
 - **THEN** the session is not woken, and its next turn starts with a notice that the user placed it in `# wiki`
 
+#### Scenario: Placing adds a topic
+- **WHEN** the user places a session that follows the topic of its folder in `# wiki`
+- **THEN** it follows both
+
 #### Scenario: Session removed by the user
 - **WHEN** the user removes a session from `# wiki` and its agent tries to join it again
 - **THEN** the bus refuses and tells the agent that the user removed it

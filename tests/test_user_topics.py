@@ -136,3 +136,8 @@ class TopicChoiceTest(WritingTestCase):
         self.assertEqual(self.choose("codex@h:b", "wiki", "left", cookie="", token=TOKEN).status, 401)
         self.assertEqual(self.choose("codex@h:b", "wiki", "left", origin="http://evil.example").status, 403)
         self.assertEqual(self.execute("SELECT COUNT(*) FROM topic_notices"), [(0,)])
+
+    def test_placing_a_session_keeps_the_topic_of_its_folder(self) -> None:
+        self.assertEqual(self.session_of("codex@h:b")["topics"], ["wiki"])
+        self.choose("codex@h:b", "cours", "member")
+        self.assertEqual(self.session_of("codex@h:b")["topics"], ["cours", "wiki"])
