@@ -329,10 +329,9 @@ function topicsElement(key, choices) {
 /** Apply the choice of the user: the agent is told at its next turn, without being woken. */
 async function chooseTopic(event, session, topic) {
   const select = event.target;
-  select.disabled = true;
+  // Not disabled: it would lose the focus of the keyboard
   const done = await attempt(() => call("/web/topic", { session, topic, choice: select.value }));
-  select.disabled = false;
-  if (!done) select.value = topicChoices(data.sessions.find(({ id }) => data.agents[id].session === session), data.topics).find(({ name }) => name === topic).choice;
+  if (!done) select.value = [...select.options].find((option) => option.defaultSelected)?.value ?? "agent";
   poll();
 }
 

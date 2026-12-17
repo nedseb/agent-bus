@@ -138,6 +138,8 @@ def set_by_user(conn: sqlite3.Connection, session_key: str, name: str, member: b
             "UPDATE topic_members SET set_by = 'agent' WHERE session_key = ? AND topic = ? AND set_by = 'user'",
             (session_key, topic),
         )
+        # A notice not yet told would now be wrong: the agent decides again
+        conn.execute("DELETE FROM topic_notices WHERE session_key = ? AND topic = ?", (session_key, topic))
         return
     _create(conn, topic, now)
     _set(conn, session_key, topic, "member" if member else "left", "user", now)

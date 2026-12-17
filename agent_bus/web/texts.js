@@ -91,7 +91,7 @@ export const TEXTS = {
     follows: "follows {topics}",
     noTopic: "follows no topic",
     topicsChoice: "Topics",
-    topicsChoiceHelp: "Where you place or remove the session, it stays: its agent is told at its next turn, without being woken, and cannot change it.",
+    topicsChoiceHelp: "When you place or remove the session, it stays so: its agent is told at its next turn, without being woken, and cannot change it.",
     topicAgentIn: "Follows it (its agent decides)",
     topicAgentOut: "Does not follow it (its agent decides)",
     topicPlaced: "Placed by you",

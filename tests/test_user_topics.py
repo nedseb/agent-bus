@@ -47,6 +47,11 @@ class TopicNoticeTest(HookTestCase):
         self.assertEqual(self.hook(), "")
         self.assertIn("cours", self.topics(self.me))
 
+    def test_giving_the_choice_back_before_the_next_turn_tells_nothing(self) -> None:
+        self.place("cours", True)
+        self.place("cours", None)
+        self.assertEqual(self.hook(), "")
+
     def test_the_notice_does_not_wake_the_session(self) -> None:
         self.place("cours", True)
         self.assertEqual(self.db.fetch_inbox(self.me, mark_read=False), [])
@@ -109,7 +114,7 @@ class TopicChoiceTest(WritingTestCase):
         self.assertEqual(found["choices"], {"steamicc": "member", "wiki": "left"})
         self.assertEqual(self.choose("codex@h:b", "steamicc", "agent").status, 200)
         self.assertEqual(self.session_of("codex@h:b")["choices"], {"wiki": "left"})
-        self.assertEqual(self.db.take_topic_notices("codex@h:b"), {"steamicc": True, "wiki": False})
+        self.assertEqual(self.db.take_topic_notices("codex@h:b"), {"wiki": False}, "steamicc was given back")
 
     def test_the_agent_cannot_undo_it(self) -> None:
         self.choose("codex@h:b", "wiki", "left")
