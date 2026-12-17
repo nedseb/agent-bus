@@ -24,6 +24,7 @@ import {
   sessionsAwaiting,
   stops,
   subjectChange,
+  topicChoices,
   who,
   worthNotice,
 } from "../../agent_bus/web/logic.js";
@@ -423,3 +424,14 @@ test("the page has the texts that it uses, those that the server tells, and ever
   for (const key of texts) assert.ok(scripts.includes(`"${key}"`) || errors.includes(key) || key === "error_unreachable", `${key} is not used`);
 });
 
+
+test("each topic says whether the session follows it, and who decides", () => {
+  const session = { topics: ["cours", "steamicc"], choices: { steamicc: "member", wiki: "left" } };
+  assert.deepEqual(topicChoices(session, [{ name: "steamicc" }, { name: "docs" }, { name: "cours" }]), [
+    { name: "cours", choice: "agent", follows: true },
+    { name: "docs", choice: "agent", follows: false },
+    { name: "steamicc", choice: "member", follows: true },
+    { name: "wiki", choice: "left", follows: false },
+  ]);
+  assert.deepEqual(topicChoices({ topics: [], choices: {} }, []), []);
+});

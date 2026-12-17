@@ -147,6 +147,15 @@ def set_by_user(conn: sqlite3.Connection, session_key: str, name: str, member: b
     )
 
 
+def user_choices(conn: sqlite3.Connection, session_key: str) -> dict[str, str]:
+    """Return {topic: "member" or "left"} for the topics where the user decides instead of the agent."""
+    rows = conn.execute(
+        "SELECT topic, state FROM topic_members WHERE session_key = ? AND set_by = 'user' ORDER BY topic",
+        (session_key,),
+    ).fetchall()
+    return {str(r["topic"]): str(r["state"]) for r in rows}
+
+
 def take_notices(conn: sqlite3.Connection, session_key: str, keep: bool) -> dict[str, bool]:
     """Return {topic: placed} for the choices of the user not yet told, and forget them unless `keep` is set."""
     rows = conn.execute(

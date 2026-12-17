@@ -6,6 +6,8 @@ from typing import Any
 
 from agent_bus.watch import watch_once
 from tests.test_topics import HookTestCase, ToolsTestCase
+from tests.test_user_writes import WritingTestCase
+from tests.test_web import TOKEN, Reply
 
 PLACED = (
     "[agent-bus] The user placed this session in #cours: it receives the messages to #cours, "
@@ -82,3 +84,55 @@ class TopicNoticeToolTest(ToolsTestCase):
         text: Any = self.call(self.b, "bus_check_inbox")
         self.assertIn(PLACED, text)
         self.assertNotIn(PLACED, self.call(self.b, "bus_check_inbox"))
+
+
+class TopicChoiceTest(WritingTestCase):
+    """The page places a session in a topic, removes it, or gives the choice back to its agent."""
+
+    def key(self, agent_id: str) -> str:
+        return str(self.state(self.cookie)["agents"][agent_id]["session"])
+
+    def choose(self, agent_id: str, topic: str, choice: object, **sent: Any) -> Reply:
+        body = {"session": self.key(agent_id), "topic": topic, "choice": choice}
+        return self.request("POST", "/web/topic", body, **{"cookie": self.cookie, **sent})
+
+    def session_of(self, agent_id: str) -> dict[str, Any]:
+        (found,) = [s for s in self.state(self.cookie)["sessions"] if s["id"] == agent_id]
+        return dict(found)
+
+    def test_the_page_says_which_of_the_three_applies(self) -> None:
+        self.db.join_topic("codex@h:b", "cours", create=True)
+        self.assertEqual(self.choose("codex@h:b", "steamicc", "member").status, 200)
+        self.assertEqual(self.choose("codex@h:b", "wiki", "left").status, 200)
+        found = self.session_of("codex@h:b")
+        self.assertEqual(found["topics"], ["cours", "steamicc"])
+        self.assertEqual(found["choices"], {"steamicc": "member", "wiki": "left"})
+        self.assertEqual(self.choose("codex@h:b", "steamicc", "agent").status, 200)
+        self.assertEqual(self.session_of("codex@h:b")["choices"], {"wiki": "left"})
+        self.assertEqual(self.db.take_topic_notices("codex@h:b"), {"steamicc": True, "wiki": False})
+
+    def test_the_agent_cannot_undo_it(self) -> None:
+        self.choose("codex@h:b", "wiki", "left")
+        with self.assertRaisesRegex(ValueError, "The user removed this session from #wiki"):
+            self.db.join_topic("codex@h:b", "wiki")
+        self.choose("codex@h:b", "wiki", "agent")
+        self.assertEqual(self.db.join_topic("codex@h:b", "wiki"), ["wiki"])
+
+    def test_a_placed_idle_session_is_not_woken(self) -> None:
+        self.choose("codex@h:b", "cours", "member")
+        self.assertEqual(self.execute("SELECT COUNT(*) FROM messages"), [(0,)])
+        self.assertEqual(self.db.fetch_wake_pending(hostname="h"), [])
+
+    def test_a_wrong_choice_is_refused(self) -> None:
+        for topic, choice in (("wiki", "x"), ("wiki", None), ("all", "member"), ("", "member"), (3, "member")):
+            with self.subTest(topic=topic, choice=choice):
+                self.assertEqual(self.choose("codex@h:b", topic, choice).json, {"error": "bad_request"})
+        body = {"session": "nobody", "topic": "wiki", "choice": "member"}
+        self.assertEqual(self.request("POST", "/web/topic", body, cookie=self.cookie).status, 404)
+        self.assertEqual(self.execute("SELECT COUNT(*) FROM topic_notices"), [(0,)])
+
+    def test_only_the_signed_in_page_chooses(self) -> None:
+        self.assertEqual(self.choose("codex@h:b", "wiki", "left", cookie="").status, 401)
+        self.assertEqual(self.choose("codex@h:b", "wiki", "left", cookie="", token=TOKEN).status, 401)
+        self.assertEqual(self.choose("codex@h:b", "wiki", "left", origin="http://evil.example").status, 403)
+        self.assertEqual(self.execute("SELECT COUNT(*) FROM topic_notices"), [(0,)])

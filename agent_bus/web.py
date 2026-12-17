@@ -239,6 +239,9 @@ class WebPage:
             if not self.db.settle(number):
                 raise Refused(HTTPStatus.NOT_FOUND, "not_found")
             return _json({})
+        if path == "/web/topic":
+            self._choose_topic(body)
+            return _json({})
         if path == "/web/close":
             number = body.get("conversation")
             if type(number) is not int:
@@ -247,6 +250,21 @@ class WebPage:
                 lifetime.close_conversation(conn, number, self.db.clock())
             return _json({})
         raise Refused(HTTPStatus.NOT_FOUND, "not_found")
+
+    def _choose_topic(self, body: dict[str, Any]) -> None:
+        """Place a session in a topic, remove it, or give the choice back to its agent."""
+        key, name, choice = (body.get(field) for field in ("session", "topic", "choice"))
+        member = {"member": True, "left": False, "agent": None}
+        if not isinstance(key, str) or not isinstance(name, str) or not isinstance(choice, str) or choice not in member:
+            raise Refused(HTTPStatus.BAD_REQUEST, "bad_request")
+        try:
+            topic = topics.normalize_topic(name)
+        except ValueError:
+            raise Refused(HTTPStatus.BAD_REQUEST, "bad_request") from None
+        with self.db.transaction() as conn:
+            if conn.execute("SELECT 1 FROM agents WHERE session_key = ?", (key,)).fetchone() is None:
+                raise Refused(HTTPStatus.NOT_FOUND, "not_found")
+            topics.set_by_user(conn, key, topic, member[choice], self.db.clock())
 
     def _send(self, body: dict[str, Any]) -> int:
         """Send a message of the user, and return its number."""

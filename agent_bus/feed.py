@@ -117,6 +117,7 @@ def _session(
         "id": names[-1]["agent_id"],
         "state": state.activity,
         "topics": topics.member_topics(conn, key),
+        "choices": topics.user_choices(conn, key),  # where the user placed the session or removed it
         "last": last,
         "reachable": state.reachable,  # not absent
         "in_use": state.in_use,  # listed among the sessions in use, not in the offline group
