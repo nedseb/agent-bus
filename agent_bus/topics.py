@@ -141,6 +141,20 @@ def set_by_user(conn: sqlite3.Connection, session_key: str, name: str, member: b
     _set(conn, session_key, topic, "member" if member else "left", "user", now)
     if member:
         _leave_folder(conn, session_key, topic, now)
+    conn.execute(
+        "INSERT OR REPLACE INTO topic_notices (session_key, topic, member) VALUES (?, ?, ?)",
+        (session_key, topic, int(member)),
+    )
+
+
+def take_notices(conn: sqlite3.Connection, session_key: str, keep: bool) -> dict[str, bool]:
+    """Return {topic: placed} for the choices of the user not yet told, and forget them unless `keep` is set."""
+    rows = conn.execute(
+        "SELECT topic, member FROM topic_notices WHERE session_key = ? ORDER BY topic", (session_key,)
+    ).fetchall()
+    if rows and not keep:
+        conn.execute("DELETE FROM topic_notices WHERE session_key = ?", (session_key,))
+    return {str(r["topic"]): bool(r["member"]) for r in rows}
 
 
 def identify(conn: sqlite3.Connection, agent_id: str, old: str, new: str) -> None:
@@ -162,6 +176,7 @@ def identify(conn: sqlite3.Connection, agent_id: str, old: str, new: str) -> Non
         ("message_reminders", "session_key"),
         ("session_titles", "session_key"),
         ("user_waits", "session_key"),
+        ("topic_notices", "session_key"),
     ):
         conn.execute(f"UPDATE OR IGNORE {table} SET {key} = :new WHERE {key} = :old", params)
     conn.execute(
@@ -173,6 +188,7 @@ def identify(conn: sqlite3.Connection, agent_id: str, old: str, new: str) -> Non
         params,
     )
     conn.execute("DELETE FROM missed_notices WHERE session_key = :old", params)
+    conn.execute("DELETE FROM topic_notices WHERE session_key = :old", params)  # the target's own are more recent
     conn.execute("DELETE FROM topic_members WHERE session_key = :old", params)
 
 

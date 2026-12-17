@@ -19,7 +19,7 @@ request, reviewed by another agent.
 
 ## 3. Topics
 
-- [ ] 3.1 Place, remove and give back, with a notice told once and moved or removed with its session; verify each scenario, and that the notice does not end a watcher
+- [x] 3.1 Place, remove and give back, with a notice told once and moved or removed with its session; verify each scenario, and that the notice does not end a watcher
 - [ ] 3.2 Choice between agent, placed and removed for each session in the page; verify in a browser, then from an agent that tries to undo it
 
 ## 4. End
