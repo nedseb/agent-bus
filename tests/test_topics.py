@@ -658,11 +658,8 @@ class TopicHttpTest(TopicServerTestCase):
         self.assertEqual(inbox["wake_notes"], [])
 
 
-class MessageTextTest(TopicServerTestCase):
-    MISSED = (
-        "[agent-bus] You missed 2 message(s) in #wiki while you were away. "
-        'Use bus_history with topic="wiki" to read them.'
-    )
+class HookTestCase(TopicServerTestCase):
+    """Two sessions in #wiki, one of them behind the hook of Claude Code."""
 
     def setUp(self) -> None:
         super().setUp()
@@ -684,6 +681,13 @@ class MessageTextTest(TopicServerTestCase):
         payload = {"session_id": "s1", "hook_event_name": event, "cwd": str(self.base)}
         out = run_hook(payload, client_type="claude", config_path=str(self.config))
         return str(out.get("hookSpecificOutput", {}).get("additionalContext", ""))
+
+
+class MessageTextTest(HookTestCase):
+    MISSED = (
+        "[agent-bus] You missed 2 message(s) in #wiki while you were away. "
+        'Use bus_history with topic="wiki" to read them.'
+    )
 
     def test_exact_lines(self) -> None:
         body = ["  one", "  two"]
@@ -790,7 +794,9 @@ class MessageTextTest(TopicServerTestCase):
         )
 
 
-class TopicToolsTest(TopicServerTestCase):
+class ToolsTestCase(TopicServerTestCase):
+    """Two sessions behind the MCP server."""
+
     def setUp(self) -> None:
         super().setUp()
         environment = mock.patch.dict(os.environ)
@@ -827,6 +833,8 @@ class TopicToolsTest(TopicServerTestCase):
         self.assertTrue(result.get("isError"))
         return str(result["content"][0]["text"])
 
+
+class TopicToolsTest(ToolsTestCase):
     def test_tools_are_listed(self) -> None:
         response = self.a.handle_request({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
         assert response is not None

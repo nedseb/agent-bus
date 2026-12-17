@@ -188,6 +188,14 @@ class AgentBusDB:
                     PRIMARY KEY (session_key, topic)
                 );
 
+                -- Topics where the user placed a session or removed it, until the session is told
+                CREATE TABLE IF NOT EXISTS topic_notices (
+                    session_key TEXT NOT NULL,
+                    topic TEXT NOT NULL,
+                    member INTEGER NOT NULL,
+                    PRIMARY KEY (session_key, topic)
+                );
+
                 -- Titles of conversations
                 CREATE TABLE IF NOT EXISTS session_titles (
                     session_key TEXT PRIMARY KEY,
@@ -463,6 +471,12 @@ class AgentBusDB:
             key = topics.agent_key(conn, agent_id)
             topics.set_by_user(conn, key, topic, member, self.clock())
             return topics.member_topics(conn, key)
+
+    def take_topic_notices(self, agent_id: str, keep: bool = False) -> dict[str, bool]:
+        """Return {topic: placed} for the choices of the user that the session was not told, and forget them unless
+        `keep` is set."""
+        with self._lock, self._connect() as conn:
+            return topics.take_notices(conn, topics.agent_key(conn, agent_id), keep)
 
     def check_recipient_warning(self, to_agent: str, from_agent: str = "", reply_to: int | None = None) -> str:
         """Return a warning if nobody may read a message to `to_agent` now.

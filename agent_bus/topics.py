@@ -129,18 +129,43 @@ def leave(conn: sqlite3.Connection, session_key: str, name: str, now: float) -> 
 
 
 def set_by_user(conn: sqlite3.Connection, session_key: str, name: str, member: bool | None, now: float) -> None:
-    """Apply the user's choice, which the agent cannot change; None gives the choice back to the agent."""
+    """Apply the user's choice, which the agent cannot change; None gives the choice back to the agent.
+
+    Placing a session adds a topic: it stays in the others, that of its folder included."""
     topic = normalize_topic(name)
     if member is None:
         conn.execute(
             "UPDATE topic_members SET set_by = 'agent' WHERE session_key = ? AND topic = ? AND set_by = 'user'",
             (session_key, topic),
         )
+        # A notice not yet told would now be wrong: the agent decides again
+        conn.execute("DELETE FROM topic_notices WHERE session_key = ? AND topic = ?", (session_key, topic))
         return
     _create(conn, topic, now)
     _set(conn, session_key, topic, "member" if member else "left", "user", now)
-    if member:
-        _leave_folder(conn, session_key, topic, now)
+    conn.execute(
+        "INSERT OR REPLACE INTO topic_notices (session_key, topic, member) VALUES (?, ?, ?)",
+        (session_key, topic, int(member)),
+    )
+
+
+def user_choices(conn: sqlite3.Connection, session_key: str) -> dict[str, str]:
+    """Return {topic: "member" or "left"} for the topics where the user decides instead of the agent."""
+    rows = conn.execute(
+        "SELECT topic, state FROM topic_members WHERE session_key = ? AND set_by = 'user' ORDER BY topic",
+        (session_key,),
+    ).fetchall()
+    return {str(r["topic"]): str(r["state"]) for r in rows}
+
+
+def take_notices(conn: sqlite3.Connection, session_key: str, keep: bool) -> dict[str, bool]:
+    """Return {topic: placed} for the choices of the user not yet told, and forget them unless `keep` is set."""
+    rows = conn.execute(
+        "SELECT topic, member FROM topic_notices WHERE session_key = ? ORDER BY topic", (session_key,)
+    ).fetchall()
+    if rows and not keep:
+        conn.execute("DELETE FROM topic_notices WHERE session_key = ?", (session_key,))
+    return {str(r["topic"]): bool(r["member"]) for r in rows}
 
 
 def identify(conn: sqlite3.Connection, agent_id: str, old: str, new: str) -> None:
@@ -162,6 +187,7 @@ def identify(conn: sqlite3.Connection, agent_id: str, old: str, new: str) -> Non
         ("message_reminders", "session_key"),
         ("session_titles", "session_key"),
         ("user_waits", "session_key"),
+        ("topic_notices", "session_key"),
     ):
         conn.execute(f"UPDATE OR IGNORE {table} SET {key} = :new WHERE {key} = :old", params)
     conn.execute(
@@ -173,6 +199,7 @@ def identify(conn: sqlite3.Connection, agent_id: str, old: str, new: str) -> Non
         params,
     )
     conn.execute("DELETE FROM missed_notices WHERE session_key = :old", params)
+    conn.execute("DELETE FROM topic_notices WHERE session_key = :old", params)  # the target's own are more recent
     conn.execute("DELETE FROM topic_members WHERE session_key = :old", params)
 
 

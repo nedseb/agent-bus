@@ -25,6 +25,7 @@ import {
   sessionsAwaiting,
   stops,
   subjectChange,
+  topicChoices,
   USER,
   who,
   worthNotice,
@@ -294,9 +295,44 @@ function sessionHeader() {
   const { id, topics } = session;
   const text = [clientOf(id), data.agents[id].folder, stateText(session)].filter(Boolean).join(" · ");
   const follows = topics.length ? t("follows", { topics: topics.join(", ") }) : t("noTopic");
-  return keep("session header", [id, text, follows, data.agents[id]], () =>
-    h("div", { class: "about" }, h("p", {}, text), h("details", {}, h("summary", {}, t("details")), h("p", {}, follows), facts(...agentFacts(id)))),
+  const choices = topicChoices(session, data.topics);
+  return keep("session header", [id, text, follows, data.agents[id], choices], () =>
+    h(
+      "div",
+      { class: "about" },
+      h("p", {}, text),
+      h("details", {}, h("summary", {}, t("details")), h("p", {}, follows), topicsElement(data.agents[id].session, choices), facts(...agentFacts(id))),
+    ),
   );
+}
+
+/** Let the user place a session in a topic, remove it, or leave the choice to its agent. */
+function topicsElement(key, choices) {
+  if (choices.length === 0) return null;
+  const options = (follows) => [["agent", t(follows ? "topicAgentIn" : "topicAgentOut")], ["member", t("topicPlaced")], ["left", t("topicRemoved")]];
+  return h(
+    "fieldset",
+    { class: "topics" },
+    h("legend", {}, t("topicsChoice")),
+    h("p", {}, t("topicsChoiceHelp")),
+    choices.map(({ name, choice, follows }) =>
+      h(
+        "label",
+        { class: lineColor(name) },
+        h("span", {}, t("topicName", { name })),
+        h("select", { onchange: (event) => chooseTopic(event, key, name) }, options(follows).map(([value, text]) => h("option", { value, selected: value === choice }, text))),
+      ),
+    ),
+  );
+}
+
+/** Apply the choice of the user: the agent is told at its next turn, without being woken. */
+async function chooseTopic(event, session, topic) {
+  const select = event.target;
+  // Not disabled: it would lose the focus of the keyboard
+  const done = await attempt(() => call("/web/topic", { session, topic, choice: select.value }));
+  if (!done) select.value = [...select.options].find((option) => option.defaultSelected)?.value ?? "agent";
+  poll();
 }
 
 /** Choose between what the session of this tab sent, what it received, and both. */

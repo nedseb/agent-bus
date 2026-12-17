@@ -261,7 +261,7 @@ class AgentBusClient:
         """Return `messages`, the `wake_notes` if asked, and what was archived. Show them all.
 
         `missed` counts the messages that the session will not receive. `unread` holds those that it sent, and that
-        nobody read or answered.
+        nobody read or answered. `topic_notices` says where the user placed the session or removed it.
 
         The messages are then read, and the server tells the rest only once.
         """
@@ -270,7 +270,7 @@ class AgentBusClient:
     def watch_messages(self, agent_id: str, limit: int = 50, **session: Unpack[Session]) -> dict[str, Any]:
         """Take the messages, like `take_messages`, and say that a watcher will wake the session for the next ones.
 
-        `unread` is left for the next turn: it must not wake the session.
+        `unread` and `topic_notices` are left for the next turn: they must not wake the session.
         """
         return self._inbox(agent_id, limit, session, mark_read=True, missed=True, watching=True)
 
@@ -279,7 +279,7 @@ class AgentBusClient:
     ) -> dict[str, Any]:
         """Return the same as `take_messages`, when some messages may not fit.
 
-        Show `missed`, `unread` and `wake_notes`: the server tells them only once.
+        Show `missed`, `unread`, `topic_notices` and `wake_notes`: the server tells them only once.
         The messages stay unread until `ack_messages`, for those that were shown.
         """
         return self._inbox(
@@ -294,7 +294,7 @@ class AgentBusClient:
         )
 
     def look_at_messages(self, agent_id: str, limit: int = 50, **session: Unpack[Session]) -> dict[str, Any]:
-        """Return `messages`, `missed` and `unread`, and change nothing: the next reading returns them again."""
+        """Return `messages`, `missed`, `unread` and `topic_notices`, and change nothing: the next reading returns them again."""
         return self._inbox(agent_id, limit, session, mark_read=False, missed=True, unread=True)
 
     def give_sign_of_life(self, agent_id: str, **session: Unpack[Session]) -> dict[str, Any]:
@@ -328,6 +328,7 @@ class AgentBusClient:
             "watching": "1" if watching else "0",
             "include_missed": "1" if missed else "0",
             "include_unread": "1" if unread else "0",
+            "include_notices": "1" if unread else "0",  # the same clients show both
         }
         if consume_meta:  # the server otherwise does as for the messages
             params["consume_meta"] = "1"

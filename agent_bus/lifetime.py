@@ -573,7 +573,15 @@ def erase(conn: sqlite3.Connection, days: float, now: float) -> None:
     names = f"SELECT agent_id FROM agents WHERE session_key IN ({gone})"
     values = (before, json.dumps(sorted(presence.read(conn, now).open_sessions)))
     conn.execute(f"DELETE FROM wake_notes WHERE agent_id IN ({names})", values)
-    for table in ("session_titles", "topic_members", "user_waits", "missed_notices", "message_reminders", "agents"):
+    for table in (
+        "session_titles",
+        "topic_members",
+        "user_waits",
+        "missed_notices",
+        "topic_notices",
+        "message_reminders",
+        "agents",
+    ):
         conn.execute(f"DELETE FROM {table} WHERE session_key IN ({gone})", values)
 
 

@@ -228,6 +228,10 @@ class AgentBusHandler(BaseHTTPRequestHandler):
                 missed := self.server.db.take_missed(agent_id, keep=not consume_meta)
             ):
                 inbox["missed"] = missed
+            if qs.get("include_notices", ["0"])[0] in ("1", "true", "yes") and (
+                notices := self.server.db.take_topic_notices(agent_id, keep=not consume_meta)
+            ):
+                inbox["topic_notices"] = notices
             if qs.get("include_unread", ["0"])[0] in ("1", "true", "yes") and (
                 unread := self.server.db.take_unread(agent_id, keep=not consume_meta)
             ):

@@ -324,6 +324,12 @@ export function announced(answer, to, data, t) {
 
 const ALL = { kind: "all", value: "" };
 
+/** List the topics a session follows or could follow, each with who decides: its agent, or the user who placed or removed it. */
+export function topicChoices({ topics, choices }, listed) {
+  const names = new Set([...topics, ...Object.keys(choices), ...listed.map(({ name }) => name)]);
+  return [...names].sort().map((name) => ({ name, choice: choices[name] ?? "agent", follows: topics.includes(name) }));
+}
+
 export function address({ kind, value }, open = null) {
   return `#${kind}${kind === "all" ? "" : `/${encodeURIComponent(value)}`}${open ? `/${open}` : ""}`;
 }

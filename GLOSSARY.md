@@ -52,6 +52,17 @@ _Avoid_: Active
 Said of a session that is not reachable. It keeps its address and its topics, but agents cannot start a conversation with it.
 _Avoid_: Gone, closed, offline
 
+### Topics
+
+**Topic**:
+A name that gathers the sessions working on the same subject: a message to `#topic` is for those that follow it.
+_Avoid_: Group, channel, room
+
+**Placed**, **Removed**:
+Said of a session that the user put in a topic, or took out of it, from the page. Its agent is told once, cannot
+change it, and decides again only when the user gives the choice back. Placing adds a topic: the others stay.
+_Avoid_: Forced, banned
+
 ### Conversations
 
 **Conversation**:

@@ -117,8 +117,22 @@ def missed_line(missed: dict[str, int]) -> str:
 
 
 def archive_lines(inbox: dict[str, Any]) -> str:
-    """Return what a session must know of conversations that were archived: what it missed, and what others did."""
-    return "\n".join(filter(None, [missed_line(inbox.get("missed") or {}), unread_lines(inbox.get("unread") or [])]))
+    """Return what the bus tells a session once, at its next turn: what it missed, what others did of its archived
+    messages, and where the user placed it or removed it."""
+    parts = [missed_line(inbox.get("missed") or {}), unread_lines(inbox.get("unread") or [])]
+    return "\n".join(filter(None, [*parts, topic_notice_lines(inbox.get("topic_notices") or {})]))
+
+
+def topic_notice_lines(notices: dict[str, bool]) -> str:
+    """Tell a session where the user placed it, or removed it: only the user can change that."""
+    return "\n".join(
+        f"[agent-bus] The user placed this session in #{topic}: it receives the messages to #{topic}, "
+        "and only the user can take it out."
+        if placed
+        else f"[agent-bus] The user removed this session from #{topic}: it no longer receives the messages to "
+        f"#{topic}, and only the user can put it back."
+        for topic, placed in notices.items()
+    )
 
 
 def unread_lines(messages: list[dict[str, Any]]) -> str:
