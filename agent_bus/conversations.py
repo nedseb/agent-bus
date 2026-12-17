@@ -163,6 +163,18 @@ def message_title(conn: sqlite3.Connection, row: Row) -> str:
     return one_line(body.split("\n", 1)[0], MAX_TITLE)
 
 
+def _waits_for(row: Row) -> str:
+    """Who must reply: the user, every recipient of a group, anyone of a group, or the one session it was sent to.
+
+    The base turns `everyone` into `one` for a request to a single session or to the user.
+    """
+    if row["to_agent"] == USER:
+        return "user"
+    if row["expects_reply"] == "everyone":
+        return "everyone"
+    return "anyone" if _is_group(row["to_agent"]) else "recipient"
+
+
 def _pending(request: lifetime.Request) -> dict[str, Any]:
     row, status = request
     return {
@@ -172,6 +184,7 @@ def _pending(request: lifetime.Request) -> dict[str, Any]:
         "answered": status["answered"],
         "total": status["total"],
         "missing": [r["agent_id"] for r in status["recipients"] if not r["reply"]],
+        "waits_for": _waits_for(row),
     }
 
 

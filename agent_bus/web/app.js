@@ -183,9 +183,6 @@ const showTab = () => $("tabs").querySelector("[aria-current]")?.parentElement.s
 
 // Sessions
 
-// An open client says little of a conversation: one that is silent for a day is no longer in use
-const isActive = ({ state, reachable }) => state !== "offline" && (state !== "client_open" || reachable);
-
 function stateText({ state, last_seen: seen }) {
   if (state === "working") return t("working");
   if (state === "watching") return t("watching");
@@ -217,8 +214,8 @@ function sessionElement(session, where) {
 
 function renderSessions() {
   const order = (a, b) => (a.state === "working" ? 0 : 1) - (b.state === "working" ? 0 : 1) || textOf(a.id).localeCompare(textOf(b.id));
-  const active = data.sessions.filter(isActive).sort(order);
-  const offline = data.sessions.filter((session) => !isActive(session)).sort((a, b) => b.last_seen - a.last_seen);
+  const active = data.sessions.filter((session) => session.in_use).sort(order);
+  const offline = data.sessions.filter((session) => !session.in_use).sort((a, b) => b.last_seen - a.last_seen);
   const working = active.filter((session) => session.state === "working");
   sync(
     $("at-work"),

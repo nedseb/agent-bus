@@ -42,6 +42,25 @@ class LastContactTest(unittest.TestCase):
                 self.assertFalse(SessionState.of(row, NOW).watching)
 
 
+class InUseTest(unittest.TestCase):
+    """The page lists the sessions in use, the others in its offline group."""
+
+    def test_in_use(self) -> None:
+        cases = [
+            (state("busy"), True),
+            (state("idle", watched=1), True),
+            (state("idle"), True),
+            (state("active"), True),
+            (state("idle", silent=16 * MINUTE), False),
+            (replace(state("idle"), presence="closed"), False),
+            (replace(state("idle", silent=2 * HOUR), presence="client"), True),
+            (replace(state("idle", silent=25 * HOUR), presence="client"), False),
+        ]
+        for found, expected in cases:
+            with self.subTest(activity=found.activity, reachable=found.reachable):
+                self.assertEqual(found.in_use, expected)
+
+
 class ActivityTest(unittest.TestCase):
     def test_activity(self) -> None:
         cases = [
