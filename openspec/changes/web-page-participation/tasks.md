@@ -26,6 +26,6 @@ request, reviewed by another agent.
 
 In each group, a new route of `/web/` is refused without sign-in, with the token alone and from another origin.
 
-- [ ] 4.1 Full scenario on an isolated bus: "Who owns PR #123?" from the page, "Not mine", a reminder, "Mine", then settled
+- [x] 4.1 Full scenario on an isolated bus: "Who owns PR #123?" from the page, "Not mine", a reminder, "Mine", then settled
 - [ ] 4.2 Every new text in French and English; README and `GLOSSARY.md`
 - [ ] 4.3 Archive the change as the last commit of the last pull request
